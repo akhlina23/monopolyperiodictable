@@ -28,6 +28,7 @@ import {
   evaluateSignedSphericalHarmonic,
   sampleQuantumProbabilityCloud,
 } from '../utils/quantumWavefunctions';
+import { computePeriodicTableHighlights } from '../components/PeriodicTableExplorer';
 import { COMPOUNDS_DATABASE } from '../data/compounds';
 import {
   COMPOUND_STRUCTURES,
@@ -396,4 +397,103 @@ describe('V2 3D Electron Lab: Packed Nucleons, Quantum Wavefunctions & 118-Eleme
     expect(cl.funFact.en.toLowerCase()).toContain('bertholite');
   });
 });
+
+describe('Periodic Table Interactive Group & Period Highlighting', () => {
+  const baseParams = {
+    elements: ELEMENTS_LIST,
+    searchQuery: '',
+    selectedCategoryFilter: null as string | null,
+    selectedGroupFilter: null as number | null,
+    periodFilter: 'all',
+    blockFilter: 'all',
+    hoveredGroup: null as number | null,
+    hoveredPeriod: null as number | null,
+    hoveredSeries: null as 'Lantanida' | 'Aktinida' | null,
+  };
+
+  it('highlights Group 3 elements plus both 57–71 and 89–103 placeholders without dimming them', () => {
+    const res = computePeriodicTableHighlights({
+      ...baseParams,
+      hoveredGroup: 3,
+    });
+    expect(res.isPreviewActive).toBe(true);
+    expect(res.matchedAtomicNumbers?.has(21)).toBe(true); // Sc
+    expect(res.matchedAtomicNumbers?.has(39)).toBe(true); // Y
+    expect(res.matchedAtomicNumbers?.has(1)).toBe(false); // H dimmed
+    expect(res.isLanthanidePlaceholderDimmed).toBe(false);
+    expect(res.isActinidePlaceholderDimmed).toBe(false);
+
+    const group18 = computePeriodicTableHighlights({
+      ...baseParams,
+      selectedGroupFilter: 18,
+    });
+    expect(group18.hasLockedFilter).toBe(true);
+    expect(group18.matchedAtomicNumbers?.has(2)).toBe(true); // He
+    expect(group18.matchedAtomicNumbers?.has(18)).toBe(true); // Ar
+    expect(group18.matchedAtomicNumbers?.has(17)).toBe(false); // Cl
+    expect(group18.isLanthanidePlaceholderDimmed).toBe(true);
+    expect(group18.isActinidePlaceholderDimmed).toBe(true);
+  });
+
+  it('includes all Lanthanides (57–71) and placeholder for Period 6, and Actinides (89–103) and placeholder for Period 7', () => {
+    const p6 = computePeriodicTableHighlights({
+      ...baseParams,
+      periodFilter: '6',
+    });
+    expect(p6.matchedAtomicNumbers?.has(55)).toBe(true); // Cs
+    expect(p6.matchedAtomicNumbers?.has(57)).toBe(true); // La
+    expect(p6.matchedAtomicNumbers?.has(71)).toBe(true); // Lu
+    expect(p6.matchedAtomicNumbers?.has(86)).toBe(true); // Rn
+    expect(p6.matchedAtomicNumbers?.has(89)).toBe(false); // Ac
+    expect(p6.isLanthanidePlaceholderDimmed).toBe(false);
+    expect(p6.isActinidePlaceholderDimmed).toBe(true);
+
+    const p7 = computePeriodicTableHighlights({
+      ...baseParams,
+      hoveredPeriod: 7,
+    });
+    expect(p7.matchedAtomicNumbers?.has(87)).toBe(true); // Fr
+    expect(p7.matchedAtomicNumbers?.has(89)).toBe(true); // Ac
+    expect(p7.matchedAtomicNumbers?.has(103)).toBe(true); // Lr
+    expect(p7.matchedAtomicNumbers?.has(118)).toBe(true); // Og
+    expect(p7.matchedAtomicNumbers?.has(57)).toBe(false); // La
+    expect(p7.isLanthanidePlaceholderDimmed).toBe(true);
+    expect(p7.isActinidePlaceholderDimmed).toBe(false);
+  });
+
+  it('combines locked Group + Period + Category via intersection, while hover preview temporarily overrides', () => {
+    const locked = computePeriodicTableHighlights({
+      ...baseParams,
+      selectedGroupFilter: 18,
+      periodFilter: '3',
+    });
+    expect(locked.hasLockedFilter).toBe(true);
+    expect(Array.from(locked.matchedAtomicNumbers || [])).toEqual([18]); // Argon only
+
+    // Hovering Group 1 while Group 18 + Period 3 is locked temporarily previews Group 1
+    const hovered = computePeriodicTableHighlights({
+      ...baseParams,
+      selectedGroupFilter: 18,
+      periodFilter: '3',
+      hoveredGroup: 1,
+    });
+    expect(hovered.isPreviewActive).toBe(true);
+    expect(hovered.hasLockedFilter).toBe(true);
+    expect(hovered.matchedAtomicNumbers?.has(1)).toBe(true); // H
+    expect(hovered.matchedAtomicNumbers?.has(11)).toBe(true); // Na
+    expect(hovered.matchedAtomicNumbers?.has(18)).toBe(false); // Ar temporarily dimmed during Group 1 hover
+
+    // Hovering Lanthanides series highlights 57–71 and its placeholder
+    const laSeries = computePeriodicTableHighlights({
+      ...baseParams,
+      hoveredSeries: 'Lantanida',
+    });
+    expect(laSeries.matchedAtomicNumbers?.size).toBe(15);
+    expect(laSeries.matchedAtomicNumbers?.has(57)).toBe(true);
+    expect(laSeries.matchedAtomicNumbers?.has(71)).toBe(true);
+    expect(laSeries.isLanthanidePlaceholderDimmed).toBe(false);
+    expect(laSeries.isActinidePlaceholderDimmed).toBe(true);
+  });
+});
+
 

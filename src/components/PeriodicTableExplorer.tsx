@@ -50,6 +50,148 @@ interface PeriodicTableExplorerProps {
   selectedBoardElementId?: number | null;
 }
 
+export interface PeriodicTableHighlightParams {
+  elements: ChemicalElement[];
+  searchQuery: string;
+  selectedCategoryFilter: string | null;
+  selectedGroupFilter: number | null;
+  periodFilter: string;
+  blockFilter: string;
+  hoveredGroup: number | null;
+  hoveredPeriod: number | null;
+  hoveredSeries: 'Lantanida' | 'Aktinida' | null;
+}
+
+export interface PeriodicTableHighlightResult {
+  matchedAtomicNumbers: Set<number> | null;
+  isLanthanidePlaceholderDimmed: boolean;
+  isActinidePlaceholderDimmed: boolean;
+  hasLockedFilter: boolean;
+  isPreviewActive: boolean;
+}
+
+export function computePeriodicTableHighlights({
+  elements,
+  searchQuery,
+  selectedCategoryFilter,
+  selectedGroupFilter,
+  periodFilter,
+  blockFilter,
+  hoveredGroup,
+  hoveredPeriod,
+  hoveredSeries,
+}: PeriodicTableHighlightParams): PeriodicTableHighlightResult {
+  const q = searchQuery.toLowerCase().trim();
+  const hasLockedFilter = Boolean(
+    q ||
+      selectedCategoryFilter ||
+      selectedGroupFilter !== null ||
+      periodFilter !== 'all' ||
+      blockFilter !== 'all'
+  );
+  const isPreviewActive =
+    hoveredGroup !== null || hoveredPeriod !== null || hoveredSeries !== null;
+
+  if (isPreviewActive) {
+    const match = new Set<number>();
+    if (hoveredGroup !== null) {
+      elements.forEach((el) => {
+        if (el.groupNumber === hoveredGroup) match.add(el.atomicNumber);
+      });
+      return {
+        matchedAtomicNumbers: match,
+        isLanthanidePlaceholderDimmed: hoveredGroup !== 3,
+        isActinidePlaceholderDimmed: hoveredGroup !== 3,
+        hasLockedFilter,
+        isPreviewActive: true,
+      };
+    }
+
+    if (hoveredPeriod !== null) {
+      elements.forEach((el) => {
+        if (el.period === hoveredPeriod) match.add(el.atomicNumber);
+      });
+      return {
+        matchedAtomicNumbers: match,
+        isLanthanidePlaceholderDimmed: hoveredPeriod !== 6,
+        isActinidePlaceholderDimmed: hoveredPeriod !== 7,
+        hasLockedFilter,
+        isPreviewActive: true,
+      };
+    }
+
+    if (hoveredSeries !== null) {
+      elements.forEach((el) => {
+        if (el.category === hoveredSeries) match.add(el.atomicNumber);
+      });
+      return {
+        matchedAtomicNumbers: match,
+        isLanthanidePlaceholderDimmed: hoveredSeries !== 'Lantanida',
+        isActinidePlaceholderDimmed: hoveredSeries !== 'Aktinida',
+        hasLockedFilter,
+        isPreviewActive: true,
+      };
+    }
+  }
+
+  if (!hasLockedFilter) {
+    return {
+      matchedAtomicNumbers: null,
+      isLanthanidePlaceholderDimmed: false,
+      isActinidePlaceholderDimmed: false,
+      hasLockedFilter: false,
+      isPreviewActive: false,
+    };
+  }
+
+  const matchesSearch = (el: ChemicalElement) =>
+    !q ||
+    el.nameEn.toLowerCase().includes(q) ||
+    el.nameId.toLowerCase().includes(q) ||
+    el.symbol.toLowerCase().includes(q) ||
+    el.atomicNumber.toString() === q;
+
+  const match = new Set<number>();
+  let anyLanthanideMatchesSearch = !q;
+  let anyActinideMatchesSearch = !q;
+
+  elements.forEach((el) => {
+    const searchOk = matchesSearch(el);
+    if (el.isLanthanide && searchOk) anyLanthanideMatchesSearch = true;
+    if (el.isActinide && searchOk) anyActinideMatchesSearch = true;
+
+    const matchCat = !selectedCategoryFilter || el.category === selectedCategoryFilter;
+    const matchGroup = selectedGroupFilter === null || el.groupNumber === selectedGroupFilter;
+    const matchBlock = blockFilter === 'all' || el.block === blockFilter;
+    const matchPeriod = periodFilter === 'all' || String(el.period) === periodFilter;
+    if (searchOk && matchCat && matchGroup && matchBlock && matchPeriod) {
+      match.add(el.atomicNumber);
+    }
+  });
+
+  const laPlaceholderMatches =
+    (selectedGroupFilter === null || selectedGroupFilter === 3) &&
+    (periodFilter === 'all' || periodFilter === '6') &&
+    (selectedCategoryFilter === null || selectedCategoryFilter === 'Lantanida') &&
+    (blockFilter === 'all' || blockFilter === 'f') &&
+    anyLanthanideMatchesSearch;
+
+  const acPlaceholderMatches =
+    (selectedGroupFilter === null || selectedGroupFilter === 3) &&
+    (periodFilter === 'all' || periodFilter === '7') &&
+    (selectedCategoryFilter === null || selectedCategoryFilter === 'Aktinida') &&
+    (blockFilter === 'all' || blockFilter === 'f') &&
+    anyActinideMatchesSearch;
+
+  return {
+    matchedAtomicNumbers: match,
+    isLanthanidePlaceholderDimmed: !laPlaceholderMatches,
+    isActinidePlaceholderDimmed: !acPlaceholderMatches,
+    hasLockedFilter: true,
+    isPreviewActive: false,
+  };
+}
+
 export const PeriodicTableExplorer: React.FC<PeriodicTableExplorerProps> = ({
   selectedElement,
   onSelectElement,
@@ -65,8 +207,12 @@ export const PeriodicTableExplorer: React.FC<PeriodicTableExplorerProps> = ({
   const [activeTab, setActiveTab] = useState<ExplorerTab>('properties');
   const [tempUnit, setTempUnit] = useState<TemperatureUnit>('C');
   const [selectedCategoryFilter, setSelectedCategoryFilter] = useState<string | null>(null);
+  const [selectedGroupFilter, setSelectedGroupFilter] = useState<number | null>(null);
   const [blockFilter, setBlockFilter] = useState<string>('all');
   const [periodFilter, setPeriodFilter] = useState<string>('all');
+  const [hoveredGroup, setHoveredGroup] = useState<number | null>(null);
+  const [hoveredPeriod, setHoveredPeriod] = useState<number | null>(null);
+  const [hoveredSeries, setHoveredSeries] = useState<'Lantanida' | 'Aktinida' | null>(null);
   const [heatmapMetric, setHeatmapMetric] = useState<HeatmapMetric>('none');
   const [dossierLang, setDossierLang] = useState<DossierLanguage>('id');
 
@@ -90,26 +236,61 @@ export const PeriodicTableExplorer: React.FC<PeriodicTableExplorerProps> = ({
     return { gridMap: map, lanthanides: la, actinides: ac };
   }, []);
 
-  const filteredSet = useMemo(() => {
-    if (!searchQuery && !selectedCategoryFilter && blockFilter === 'all' && periodFilter === 'all') {
-      return null;
+  const highlightState = useMemo(
+    () =>
+      computePeriodicTableHighlights({
+        elements: ELEMENTS_LIST,
+        searchQuery,
+        selectedCategoryFilter,
+        selectedGroupFilter,
+        periodFilter,
+        blockFilter,
+        hoveredGroup,
+        hoveredPeriod,
+        hoveredSeries,
+      }),
+    [
+      searchQuery,
+      selectedCategoryFilter,
+      selectedGroupFilter,
+      periodFilter,
+      blockFilter,
+      hoveredGroup,
+      hoveredPeriod,
+      hoveredSeries,
+    ]
+  );
+
+  const filteredSet = highlightState.matchedAtomicNumbers;
+
+  const handleClearAllFilters = () => {
+    setSelectedCategoryFilter(null);
+    setSelectedGroupFilter(null);
+    setPeriodFilter('all');
+    setBlockFilter('all');
+    setSearchQuery('');
+  };
+
+  const activeFilterSummary = useMemo(() => {
+    const parts: string[] = [];
+    if (selectedGroupFilter !== null) {
+      parts.push(`Group ${selectedGroupFilter} (${GROUP_TRADITIONAL_LABELS[selectedGroupFilter]})`);
     }
-    const q = searchQuery.toLowerCase().trim();
-    const match = new Set<number>();
-    ELEMENTS_LIST.forEach((el) => {
-      const matchSearch =
-        !q ||
-        el.nameEn.toLowerCase().includes(q) ||
-        el.nameId.toLowerCase().includes(q) ||
-        el.symbol.toLowerCase().includes(q) ||
-        el.atomicNumber.toString() === q;
-      const matchCat = !selectedCategoryFilter || el.category === selectedCategoryFilter;
-      const matchBlock = blockFilter === 'all' || el.block === blockFilter;
-      const matchPeriod = periodFilter === 'all' || String(el.period) === periodFilter;
-      if (matchSearch && matchCat && matchBlock && matchPeriod) match.add(el.atomicNumber);
-    });
-    return match;
-  }, [searchQuery, selectedCategoryFilter, blockFilter, periodFilter]);
+    if (periodFilter !== 'all') {
+      parts.push(`Period ${periodFilter}`);
+    }
+    if (selectedCategoryFilter) {
+      const cat = CHEMICAL_CATEGORIES.find((c) => c.id === selectedCategoryFilter);
+      parts.push(cat ? cat.nameEn : selectedCategoryFilter);
+    }
+    if (blockFilter !== 'all') {
+      parts.push(`${blockFilter}-block`);
+    }
+    if (searchQuery.trim()) {
+      parts.push(`"${searchQuery.trim()}"`);
+    }
+    return parts.join(' · ');
+  }, [selectedGroupFilter, periodFilter, selectedCategoryFilter, blockFilter, searchQuery]);
 
   const heatmapRange = useMemo(() => {
     if (heatmapMetric === 'none') return null;
@@ -201,7 +382,7 @@ export const PeriodicTableExplorer: React.FC<PeriodicTableExplorerProps> = ({
           backgroundColor: bgColor,
           borderColor,
         }}
-        className={`relative cursor-pointer transition-transform duration-100 flex flex-col justify-between p-1 border rounded-md select-none text-left min-w-0 overflow-hidden ${
+        className={`relative cursor-pointer transition-all duration-150 flex flex-col justify-between p-1 border rounded-md select-none text-left min-w-0 overflow-hidden ${
           isSelected
             ? 'ring-2 ring-[#FF8733] z-20 scale-[1.07] shadow-lg'
             : isBoardTarget
@@ -211,7 +392,11 @@ export const PeriodicTableExplorer: React.FC<PeriodicTableExplorerProps> = ({
             : 'hover:scale-[1.08] hover:z-20 hover:border-white/50'
         }`}
       >
-        <div className="flex items-center justify-between w-full leading-none">
+        <div
+          className={`flex items-center justify-between w-full leading-none transition-opacity duration-150 ${
+            isSelected && isDimmed ? 'opacity-45' : ''
+          }`}
+        >
           <span className="font-mono text-[8px] font-bold text-[#A6A9B7] tabular-nums">
             {element.atomicNumber}
           </span>
@@ -223,16 +408,24 @@ export const PeriodicTableExplorer: React.FC<PeriodicTableExplorerProps> = ({
         </div>
 
         <div
-          className="font-display text-[13px] font-bold leading-tight tracking-tight truncate"
+          className="font-display text-[13px] font-bold leading-tight tracking-tight truncate transition-colors duration-150"
           style={{ color: symbolColor }}
         >
           {element.symbol}
         </div>
 
-        <div className="text-[7px] font-medium text-[#D1D5DB]/90 leading-none truncate w-full">
+        <div
+          className={`text-[7px] font-medium text-[#D1D5DB]/90 leading-none truncate w-full transition-opacity duration-150 ${
+            isSelected && isDimmed ? 'opacity-45' : ''
+          }`}
+        >
           {element.nameEn}
         </div>
-        <div className="font-mono text-[6.5px] text-[#A6A9B7] leading-none truncate w-full tabular-nums mt-0.5">
+        <div
+          className={`font-mono text-[6.5px] text-[#A6A9B7] leading-none truncate w-full tabular-nums mt-0.5 transition-opacity duration-150 ${
+            isSelected && isDimmed ? 'opacity-45' : ''
+          }`}
+        >
           {element.atomicMassDisplay}
         </div>
       </button>
@@ -473,73 +666,247 @@ export const PeriodicTableExplorer: React.FC<PeriodicTableExplorerProps> = ({
               </span>
             </div>
 
-            {/* 18-Column Grid with Modern 1-18 & Traditional IA-VIIIA/B Headers */}
-            <div className="min-w-[820px] flex flex-col gap-1">
-              <div className="grid grid-cols-[repeat(18,minmax(0,1fr))] gap-1 text-center pb-1">
+            {/* 19-Track Grid: Narrow Interactive Period Column (1-7) + 18 Interactive Group Columns (1 IA - 18 VIIIA) */}
+            <div className="min-w-[848px] flex flex-col gap-1">
+              <div className="grid grid-cols-[28px_repeat(18,minmax(0,1fr))] gap-1 text-center pb-1 items-stretch">
+                <div
+                  className="flex items-center justify-center font-mono text-[8px] font-semibold text-[#A6A9B7]/70 select-none tabular-nums"
+                  title="Period (rows 1–7) / Group (columns 1–18)"
+                >
+                  P/G
+                </div>
                 {Array.from({ length: 18 }).map((_, idx) => {
                   const g = idx + 1;
+                  const isGroupLocked = selectedGroupFilter === g;
+                  const isGroupHovered = hoveredGroup === g;
                   return (
-                    <div key={g} className="leading-tight">
-                      <div className="font-mono text-[10px] font-bold text-[#F4F1EA]">{g}</div>
-                      <div className="font-mono text-[8px] text-[#A6A9B7]">
+                    <button
+                      key={g}
+                      type="button"
+                      aria-label={`Group ${g} (${GROUP_TRADITIONAL_LABELS[g]})`}
+                      aria-pressed={isGroupLocked}
+                      title={`Group ${g} (${GROUP_TRADITIONAL_LABELS[g]}) — Hover to preview, click to lock`}
+                      onMouseEnter={() => setHoveredGroup(g)}
+                      onMouseLeave={() => setHoveredGroup(null)}
+                      onClick={() => setSelectedGroupFilter(isGroupLocked ? null : g)}
+                      className={`leading-tight py-1 px-0.5 rounded-md border cursor-pointer transition-all duration-150 flex flex-col items-center justify-center select-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#286BFF] ${
+                        isGroupLocked
+                          ? 'bg-[#286BFF]/25 border-[#286BFF] text-white shadow-[0_0_0_1px_rgba(40,107,255,0.35)]'
+                          : isGroupHovered
+                          ? 'bg-[#20222D] border-white/25 text-white'
+                          : 'bg-transparent border-transparent hover:bg-[#20222D] hover:border-white/20 text-[#F4F1EA]'
+                      }`}
+                    >
+                      <span
+                        className={`font-mono text-[10px] font-bold tabular-nums ${
+                          isGroupLocked ? 'text-[#93C5FD]' : 'text-[#F4F1EA]'
+                        }`}
+                      >
+                        {g}
+                      </span>
+                      <span
+                        className={`font-mono text-[8px] tabular-nums ${
+                          isGroupLocked ? 'text-white' : 'text-[#A6A9B7]'
+                        }`}
+                      >
                         {GROUP_TRADITIONAL_LABELS[g]}
-                      </div>
-                    </div>
+                      </span>
+                    </button>
                   );
                 })}
               </div>
 
-              <div className="grid grid-cols-[repeat(18,minmax(0,1fr))] gap-1">
+              <div className="grid grid-cols-[28px_repeat(18,minmax(0,1fr))] gap-1">
                 {Array.from({ length: 7 }).map((_, pIdx) => {
                   const period = pIdx + 1;
-                  return Array.from({ length: 18 }).map((__, gIdx) => {
-                    const group = gIdx + 1;
-                    if (period === 6 && group === 3) {
-                      return (
-                        <div
-                          key="la-slot"
-                          className="flex flex-col items-center justify-center rounded-md border border-[#1E6178] bg-[#12262E] p-1 text-center"
-                        >
-                          <span className="font-mono text-[8px] font-bold text-[#67E8F9]">57–71</span>
-                          <span className="text-[7px] font-semibold text-[#A6A9B7]">La–Lu</span>
-                        </div>
-                      );
-                    }
-                    if (period === 7 && group === 3) {
-                      return (
-                        <div
-                          key="ac-slot"
-                          className="flex flex-col items-center justify-center rounded-md border border-[#822744] bg-[#2E161E] p-1 text-center"
-                        >
-                          <span className="font-mono text-[8px] font-bold text-[#FDA4AF]">89–103</span>
-                          <span className="text-[7px] font-semibold text-[#A6A9B7]">Ac–Lr</span>
-                        </div>
-                      );
-                    }
-                    const el = gridMap[`${period}-${group}`];
-                    if (!el) return <div key={`empty-${period}-${group}`} />;
-                    return renderElementCell(el);
-                  });
+                  const isPeriodLocked = periodFilter === String(period);
+                  const isPeriodHovered = hoveredPeriod === period;
+                  const isLaLocked = selectedCategoryFilter === 'Lantanida';
+                  const isLaHovered = hoveredSeries === 'Lantanida';
+                  const isAcLocked = selectedCategoryFilter === 'Aktinida';
+                  const isAcHovered = hoveredSeries === 'Aktinida';
+
+                  return (
+                    <React.Fragment key={`period-row-${period}`}>
+                      <button
+                        type="button"
+                        aria-label={`Period ${period}`}
+                        aria-pressed={isPeriodLocked}
+                        title={
+                          period === 6
+                            ? 'Period 6 (includes Lanthanides 57–71) — Hover to preview, click to lock'
+                            : period === 7
+                            ? 'Period 7 (includes Actinides 89–103) — Hover to preview, click to lock'
+                            : `Period ${period} — Hover to preview, click to lock`
+                        }
+                        onMouseEnter={() => setHoveredPeriod(period)}
+                        onMouseLeave={() => setHoveredPeriod(null)}
+                        onClick={() => setPeriodFilter(isPeriodLocked ? 'all' : String(period))}
+                        className={`w-full h-full min-h-[42px] rounded-md border font-mono text-[11px] font-bold tabular-nums flex items-center justify-center cursor-pointer transition-all duration-150 select-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#286BFF] ${
+                          isPeriodLocked
+                            ? 'bg-[#286BFF]/25 border-[#286BFF] text-[#93C5FD] shadow-[0_0_0_1px_rgba(40,107,255,0.35)]'
+                            : isPeriodHovered
+                            ? 'bg-[#20222D] border-white/25 text-white'
+                            : 'bg-[#12131A]/70 border-white/5 text-[#A6A9B7] hover:bg-[#20222D] hover:border-white/20 hover:text-white'
+                        }`}
+                      >
+                        {period}
+                      </button>
+
+                      {Array.from({ length: 18 }).map((__, gIdx) => {
+                        const group = gIdx + 1;
+                        if (period === 6 && group === 3) {
+                          const isDimmed = highlightState.isLanthanidePlaceholderDimmed;
+                          return (
+                            <button
+                              key="la-slot"
+                              type="button"
+                              aria-label="Lanthanides 57 to 71"
+                              aria-pressed={isLaLocked}
+                              title="Lanthanides (57–71) — Hover to preview, click to toggle"
+                              onMouseEnter={() => setHoveredSeries('Lantanida')}
+                              onMouseLeave={() => setHoveredSeries(null)}
+                              onClick={() => setSelectedCategoryFilter(isLaLocked ? null : 'Lantanida')}
+                              className={`flex flex-col items-center justify-center rounded-md border p-1 text-center cursor-pointer select-none transition-all duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#67E8F9] ${
+                                isDimmed
+                                  ? 'opacity-30 bg-[#121218] border-white/5'
+                                  : isLaLocked
+                                  ? 'bg-[#163845] border-[#67E8F9] ring-1 ring-[#67E8F9] scale-[1.04] z-10'
+                                  : isLaHovered
+                                  ? 'bg-[#17333D] border-[#67E8F9]/80 scale-[1.04] z-10'
+                                  : 'bg-[#12262E] border-[#1E6178] hover:border-[#67E8F9]/70 hover:scale-[1.04] hover:z-10'
+                              }`}
+                            >
+                              <span
+                                className={`font-mono text-[8px] font-bold tabular-nums ${
+                                  isDimmed ? 'text-[#4B5563]' : 'text-[#67E8F9]'
+                                }`}
+                              >
+                                57–71
+                              </span>
+                              <span
+                                className={`text-[7px] font-semibold ${
+                                  isDimmed ? 'text-[#4B5563]' : 'text-[#A6A9B7]'
+                                }`}
+                              >
+                                La–Lu
+                              </span>
+                            </button>
+                          );
+                        }
+                        if (period === 7 && group === 3) {
+                          const isDimmed = highlightState.isActinidePlaceholderDimmed;
+                          return (
+                            <button
+                              key="ac-slot"
+                              type="button"
+                              aria-label="Actinides 89 to 103"
+                              aria-pressed={isAcLocked}
+                              title="Actinides (89–103) — Hover to preview, click to toggle"
+                              onMouseEnter={() => setHoveredSeries('Aktinida')}
+                              onMouseLeave={() => setHoveredSeries(null)}
+                              onClick={() => setSelectedCategoryFilter(isAcLocked ? null : 'Aktinida')}
+                              className={`flex flex-col items-center justify-center rounded-md border p-1 text-center cursor-pointer select-none transition-all duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FDA4AF] ${
+                                isDimmed
+                                  ? 'opacity-30 bg-[#121218] border-white/5'
+                                  : isAcLocked
+                                  ? 'bg-[#421B28] border-[#FDA4AF] ring-1 ring-[#FDA4AF] scale-[1.04] z-10'
+                                  : isAcHovered
+                                  ? 'bg-[#3A1924] border-[#FDA4AF]/80 scale-[1.04] z-10'
+                                  : 'bg-[#2E161E] border-[#822744] hover:border-[#FDA4AF]/70 hover:scale-[1.04] hover:z-10'
+                              }`}
+                            >
+                              <span
+                                className={`font-mono text-[8px] font-bold tabular-nums ${
+                                  isDimmed ? 'text-[#4B5563]' : 'text-[#FDA4AF]'
+                                }`}
+                              >
+                                89–103
+                              </span>
+                              <span
+                                className={`text-[7px] font-semibold ${
+                                  isDimmed ? 'text-[#4B5563]' : 'text-[#A6A9B7]'
+                                }`}
+                              >
+                                Ac–Lr
+                              </span>
+                            </button>
+                          );
+                        }
+                        const el = gridMap[`${period}-${group}`];
+                        if (!el) return <div key={`empty-${period}-${group}`} />;
+                        return renderElementCell(el);
+                      })}
+                    </React.Fragment>
+                  );
                 })}
               </div>
 
               {/* Lanthanides & Actinides positioned tightly beneath main grid */}
-              <div className="grid grid-cols-[repeat(18,minmax(0,1fr))] gap-1 mt-1.5">
-                <div className="col-span-2 flex items-center justify-end pr-2 text-[9px] font-bold text-[#67E8F9] uppercase tracking-wider">
-                  6 · Lanthanides
-                </div>
+              <div className="grid grid-cols-[28px_repeat(18,minmax(0,1fr))] gap-1 mt-1.5">
+                {(() => {
+                  const isLaLocked = selectedCategoryFilter === 'Lantanida';
+                  const isLaHovered = hoveredSeries === 'Lantanida';
+                  const isLaDimmed = highlightState.isLanthanidePlaceholderDimmed;
+                  return (
+                    <button
+                      type="button"
+                      aria-label="Highlight Lanthanides (Period 6)"
+                      aria-pressed={isLaLocked}
+                      title="Lanthanides (57–71) — Hover to preview, click to toggle"
+                      onMouseEnter={() => setHoveredSeries('Lantanida')}
+                      onMouseLeave={() => setHoveredSeries(null)}
+                      onClick={() => setSelectedCategoryFilter(isLaLocked ? null : 'Lantanida')}
+                      className={`col-span-3 flex items-center justify-end px-2 py-1 rounded-md border text-[9px] font-bold uppercase tracking-wider cursor-pointer select-none transition-all duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#67E8F9] ${
+                        isLaLocked
+                          ? 'bg-[#163845] border-[#67E8F9] text-[#67E8F9]'
+                          : isLaHovered
+                          ? 'bg-[#12262E] border-[#67E8F9]/60 text-[#67E8F9]'
+                          : isLaDimmed
+                          ? 'border-transparent text-[#67E8F9]/35 hover:text-[#67E8F9] hover:bg-[#12262E]/70'
+                          : 'border-transparent text-[#67E8F9] hover:bg-[#12262E]/80 hover:border-[#1E6178]'
+                      }`}
+                    >
+                      <span className="font-mono tabular-nums whitespace-nowrap">6 · Lanthanides</span>
+                    </button>
+                  );
+                })()}
                 {lanthanides.map((el) => renderElementCell(el))}
                 <div />
 
-                <div className="col-span-2 flex items-center justify-end pr-2 text-[9px] font-bold text-[#FDA4AF] uppercase tracking-wider">
-                  7 · Actinides
-                </div>
+                {(() => {
+                  const isAcLocked = selectedCategoryFilter === 'Aktinida';
+                  const isAcHovered = hoveredSeries === 'Aktinida';
+                  const isAcDimmed = highlightState.isActinidePlaceholderDimmed;
+                  return (
+                    <button
+                      type="button"
+                      aria-label="Highlight Actinides (Period 7)"
+                      aria-pressed={isAcLocked}
+                      title="Actinides (89–103) — Hover to preview, click to toggle"
+                      onMouseEnter={() => setHoveredSeries('Aktinida')}
+                      onMouseLeave={() => setHoveredSeries(null)}
+                      onClick={() => setSelectedCategoryFilter(isAcLocked ? null : 'Aktinida')}
+                      className={`col-span-3 flex items-center justify-end px-2 py-1 rounded-md border text-[9px] font-bold uppercase tracking-wider cursor-pointer select-none transition-all duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FDA4AF] ${
+                        isAcLocked
+                          ? 'bg-[#421B28] border-[#FDA4AF] text-[#FDA4AF]'
+                          : isAcHovered
+                          ? 'bg-[#2E161E] border-[#FDA4AF]/60 text-[#FDA4AF]'
+                          : isAcDimmed
+                          ? 'border-transparent text-[#FDA4AF]/35 hover:text-[#FDA4AF] hover:bg-[#2E161E]/70'
+                          : 'border-transparent text-[#FDA4AF] hover:bg-[#2E161E]/80 hover:border-[#822744]'
+                      }`}
+                    >
+                      <span className="font-mono tabular-nums whitespace-nowrap">7 · Actinides</span>
+                    </button>
+                  );
+                })()}
                 {actinides.map((el) => renderElementCell(el))}
                 <div />
               </div>
             </div>
 
-            {/* Interactive 10-Category Filter Legend */}
+            {/* Interactive 10-Category Filter Legend + Unified Clear Filter */}
             <div className="flex flex-wrap items-center justify-center gap-1.5 pt-2 border-t border-white/10">
               {CHEMICAL_CATEGORIES.map((cat) => {
                 const isSelected = selectedCategoryFilter === cat.id;
@@ -547,13 +914,14 @@ export const PeriodicTableExplorer: React.FC<PeriodicTableExplorerProps> = ({
                   <button
                     key={cat.id}
                     type="button"
+                    aria-pressed={isSelected}
                     onClick={() => setSelectedCategoryFilter(isSelected ? null : cat.id)}
                     style={{
                       backgroundColor: isSelected ? cat.accentHex : cat.surfaceHex,
                       borderColor: cat.borderHex,
                       color: isSelected ? '#09090D' : cat.textHex,
                     }}
-                    className="px-2 py-1 rounded-md border text-[10px] font-bold flex items-center gap-1.5 cursor-pointer transition-all"
+                    className="px-2 py-1 rounded-md border text-[10px] font-bold flex items-center gap-1.5 cursor-pointer transition-all duration-150"
                   >
                     <span
                       className="w-2 h-2 rounded-full"
@@ -563,14 +931,21 @@ export const PeriodicTableExplorer: React.FC<PeriodicTableExplorerProps> = ({
                   </button>
                 );
               })}
-              {selectedCategoryFilter && (
-                <button
-                  type="button"
-                  onClick={() => setSelectedCategoryFilter(null)}
-                  className="px-2 py-1 text-[10px] font-semibold text-[#A6A9B7] hover:text-white underline cursor-pointer"
-                >
-                  Clear Filter
-                </button>
+              {highlightState.hasLockedFilter && (
+                <div className="flex items-center gap-2 pl-2 ml-1 border-l border-white/15">
+                  {activeFilterSummary && (
+                    <span className="font-mono text-[10px] text-[#A6A9B7] tabular-nums">
+                      {activeFilterSummary}
+                    </span>
+                  )}
+                  <button
+                    type="button"
+                    onClick={handleClearAllFilters}
+                    className="px-2 py-1 text-[10px] font-semibold text-[#F4F1EA] hover:text-[#FF8733] underline cursor-pointer transition-colors duration-150 whitespace-nowrap"
+                  >
+                    Clear Filter
+                  </button>
+                </div>
               )}
             </div>
           </div>
