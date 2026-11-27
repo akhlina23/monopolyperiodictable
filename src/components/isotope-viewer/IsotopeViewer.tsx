@@ -396,7 +396,7 @@ export const IsotopeViewer: React.FC<IsotopeViewerProps> = ({ element, onSelectE
     CATEGORY_COLORS[element.category || 'Lainnya'] || CATEGORY_COLORS['Lainnya'];
 
   return (
-    <div className="bg-[#171820] border border-white/10 rounded-xl p-4 flex flex-col gap-3.5 h-full">
+    <div className="bg-[#10121B]/82 border border-white/10 rounded-xl p-4 flex flex-col gap-3.5 h-full">
       {/* 1. Header + Unified 3-Mode Selector (Isotop • Isobar • Isoton) */}
       <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-white/10">
         <div>

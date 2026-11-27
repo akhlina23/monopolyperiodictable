@@ -22,6 +22,7 @@ import { DossierLanguage } from '../data/elementDossier';
 import { OrbitalVisualizer3D } from './electron-visualization/OrbitalVisualizer3D';
 import { IsotopeViewer } from './isotope-viewer/IsotopeViewer';
 import { CompoundExplorer } from './compound-explorer/CompoundExplorer';
+import { GalaxyBackground } from './ui/GalaxyBackground';
 import {
   Atom,
   BarChart3,
@@ -433,9 +434,13 @@ export const PeriodicTableExplorer: React.FC<PeriodicTableExplorerProps> = ({
   };
 
   return (
-    <div className="w-full h-full flex flex-col gap-3 bg-[#09090D] text-[#F4F1EA]">
+    <div className="relative w-full h-full flex flex-col rounded-xl overflow-hidden bg-[#05060B] text-[#F4F1EA] p-2 sm:p-2.5 border border-white/10">
+      {/* Living Fluid Galaxy, Top-Right Nebula & Mouse-Parallax Starfield across all Research Tabs */}
+      <GalaxyBackground positioning="contained" intensity="observatory" />
+
+      <div className="relative z-10 flex-1 flex flex-col gap-3 min-h-0">
       {/* Top Ptable Header Bar: Tabs + Search + Temperature Simulation */}
-      <div className="bg-[#171820] border border-white/10 rounded-xl p-2.5 flex flex-wrap items-center justify-between gap-2.5">
+      <div className="bg-[#10121B]/82 border border-white/10 rounded-xl p-2.5 flex flex-wrap items-center justify-between gap-2.5">
         {/* 4 Navigation Tabs */}
         <div className="flex items-center bg-[#09090D] p-1 rounded-lg border border-white/10 gap-1">
           {[
@@ -648,7 +653,7 @@ export const PeriodicTableExplorer: React.FC<PeriodicTableExplorerProps> = ({
           </div>
 
           {/* Right Periodic Grid + Legends */}
-          <div className="flex-1 bg-[#171820] border border-white/10 rounded-xl p-3 flex flex-col justify-between gap-2.5 overflow-x-auto">
+          <div className="flex-1 bg-[#10121B]/80 border border-white/10 rounded-xl p-3 flex flex-col justify-between gap-2.5 overflow-x-auto">
             <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-white/10 text-[11px]">
               <div className="flex items-center gap-3">
                 {(['Solid', 'Liquid', 'Gas', 'Unknown'] as const).map((st) => {
@@ -987,6 +992,7 @@ export const PeriodicTableExplorer: React.FC<PeriodicTableExplorerProps> = ({
           />
         </div>
       )}
+      </div>
     </div>
   );
 };

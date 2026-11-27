@@ -29,7 +29,7 @@ export const ElementInspectorPanel: React.FC<ElementInspectorPanelProps> = ({
   };
 
   return (
-    <div className="bg-[#171820] border border-white/10 rounded-xl p-3 flex flex-col justify-between gap-2.5 h-full">
+    <div className="bg-[#10121B]/82 border border-white/10 rounded-xl p-3 flex flex-col justify-between gap-2.5 h-full">
       {/* Element Hero Card */}
       <div
         style={{ backgroundColor: catStyle.bg, borderColor: catStyle.border }}

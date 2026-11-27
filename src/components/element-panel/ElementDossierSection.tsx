@@ -46,7 +46,7 @@ export const ElementDossierSection: React.FC<ElementDossierSectionProps> = ({
   return (
     <section
       aria-label={labels.kicker}
-      className="bg-[#171820] border border-white/10 rounded-xl p-4 flex flex-col gap-3.5"
+      className="bg-[#10121B]/82 border border-white/10 rounded-xl p-4 flex flex-col gap-3.5"
     >
       {/* Header Row with Clean Unboxed Metadata & ID/EN Language Toggle */}
       <div className="flex flex-wrap items-center justify-between gap-3 pb-2.5 border-b border-white/10">

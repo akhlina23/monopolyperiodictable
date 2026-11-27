@@ -5,8 +5,11 @@ import * as THREE from 'three';
 import { ChemicalElement } from '../../types/game';
 import { parseExpandedElectronSubshells, SubshellOccupancy } from '../../utils/electronConfig';
 import {
+  AtomicVisualMetrics,
   buildNucleusCluster3D,
+  computeAtomicVisualMetrics,
   evaluateSignedSphericalHarmonic,
+  MAX_ATOMIC_RADIUS_PM,
   sampleQuantumProbabilityCloud,
 } from '../../utils/quantumWavefunctions';
 import { Camera, Eye, EyeOff, Info, MousePointerClick, RotateCcw } from 'lucide-react';
@@ -138,26 +141,26 @@ const OriginGridAndAxes: React.FC<{ visible: boolean; extent: number }> = ({
 const ElectronCameraController: React.FC<{
   angle: ElectronCameraAngle;
   trigger: number;
-  distanceScale: number;
-}> = ({ angle, trigger, distanceScale }) => {
+  referenceDistance: number;
+}> = ({ angle, trigger, referenceDistance }) => {
   const controlsRef = useRef<React.ComponentRef<typeof OrbitControls>>(null);
   const { camera } = useThree();
-  const targetPos = useRef(new THREE.Vector3(0, 2.2, 5.4));
+  const targetPos = useRef(new THREE.Vector3(4.9, 3.4, 5.6));
   const animating = useRef(false);
 
   useEffect(() => {
     animating.current = true;
-    const d = 5.2 * distanceScale;
+    const d = referenceDistance;
     if (angle === 'iso') {
-      targetPos.current.set(d * 0.68, d * 0.48, d * 0.78);
+      targetPos.current.set(d * 0.66, d * 0.46, d * 0.76);
     } else if (angle === 'front') {
       targetPos.current.set(0, 0.25, d * 1.05);
     } else if (angle === 'top') {
-      targetPos.current.set(0, d * 1.1, 0.15);
+      targetPos.current.set(0, d * 1.12, 0.15);
     } else if (angle === 'side') {
       targetPos.current.set(d * 1.05, 0.25, 0);
     }
-  }, [angle, trigger, distanceScale]);
+  }, [angle, trigger, referenceDistance]);
 
   useFrame((_, delta) => {
     const controls = controlsRef.current;
@@ -180,7 +183,7 @@ const ElectronCameraController: React.FC<{
       enableDamping
       enablePan
       dampingFactor={0.07}
-      minDistance={2.2}
+      minDistance={1.35}
       maxDistance={18}
       onStart={() => {
         animating.current = false;
@@ -192,10 +195,11 @@ const ElectronCameraController: React.FC<{
 const NucleusCluster3D: React.FC<{
   protons: number;
   neutrons: number;
-}> = ({ protons, neutrons }) => {
+  maxRadius: number;
+}> = ({ protons, neutrons, maxRadius }) => {
   const cluster = useMemo(
-    () => buildNucleusCluster3D(protons, neutrons, 0.34),
-    [protons, neutrons]
+    () => buildNucleusCluster3D(protons, neutrons, maxRadius),
+    [protons, neutrons, maxRadius]
   );
 
   const protonPositions = useMemo(
@@ -272,6 +276,16 @@ const NucleusCluster3D: React.FC<{
           />
         </instancedMesh>
       )}
+      {/* Subtle translucent nuclear glow halo so compact R ∝ A^(1/3) nuclei stay crisp at wide zoom */}
+      <mesh>
+        <sphereGeometry args={[Math.max(0.085, cluster.outerRadius * 1.42), 16, 16]} />
+        <meshBasicMaterial
+          color="#F87171"
+          transparent
+          opacity={0.14}
+          depthWrite={false}
+        />
+      </mesh>
     </group>
   );
 };
@@ -282,8 +296,12 @@ const QuantumOrbitalMesh: React.FC<{
   m: number;
   mode: VisualizationMode;
   autoRotate: boolean;
-}> = ({ n, l, m, mode, autoRotate }) => {
+  orbitalScaleFactor: number;
+  nucleusRadius: number;
+}> = ({ n, l, m, mode, autoRotate, orbitalScaleFactor, nucleusRadius }) => {
   const groupRef = useRef<THREE.Group>(null);
+  const orbitalScaleRef = useRef<THREE.Group>(null);
+  const currentScaleRef = useRef<number>(orbitalScaleFactor);
   const glowTexture = useMemo(() => createGlowSpriteTexture(), []);
 
   useEffect(() => {
@@ -352,53 +370,67 @@ const QuantumOrbitalMesh: React.FC<{
   }, [filledGeo, wireframeGeo, cloudGeo]);
 
   useFrame((_, delta) => {
+    const dt = Math.min(delta, 0.05);
     if (groupRef.current && autoRotate) {
-      groupRef.current.rotation.y += Math.min(delta, 0.05) * 0.4;
+      groupRef.current.rotation.y += dt * 0.4;
+    }
+    if (orbitalScaleRef.current) {
+      currentScaleRef.current = THREE.MathUtils.damp(
+        currentScaleRef.current,
+        orbitalScaleFactor,
+        7.5,
+        dt
+      );
+      orbitalScaleRef.current.scale.setScalar(currentScaleRef.current);
     }
   });
 
+  const coreRadius = THREE.MathUtils.clamp(nucleusRadius * 0.65, 0.042, 0.14);
+
   return (
     <group ref={groupRef}>
-      {/* Compact glowing atomic core at origin */}
+      {/* Compact glowing atomic core scaled by R ∝ A^(1/3) */}
       <mesh>
-        <sphereGeometry args={[0.1, 16, 16]} />
-        <meshStandardMaterial color="#F8FAFC" emissive="#F59E0B" emissiveIntensity={1.15} />
+        <sphereGeometry args={[coreRadius, 16, 16]} />
+        <meshStandardMaterial color="#F8FAFC" emissive="#F59E0B" emissiveIntensity={1.25} />
       </mesh>
 
-      {mode === 'probability' ? (
-        <points geometry={cloudGeo}>
-          <pointsMaterial
-            size={0.078}
-            map={glowTexture}
-            vertexColors
-            transparent
-            opacity={0.88}
-            depthWrite={false}
-            blending={THREE.AdditiveBlending}
-            sizeAttenuation
-          />
-        </points>
-      ) : mode === 'outline' ? (
-        <mesh geometry={wireframeGeo}>
-          <meshBasicMaterial
-            vertexColors
-            wireframe
-            transparent
-            opacity={0.78}
-          />
-        </mesh>
-      ) : (
-        <mesh geometry={filledGeo}>
-          <meshStandardMaterial
-            vertexColors
-            transparent
-            opacity={0.84}
-            roughness={0.26}
-            metalness={0.14}
-            side={THREE.DoubleSide}
-          />
-        </mesh>
-      )}
+      <group ref={orbitalScaleRef}>
+        {mode === 'probability' ? (
+          <points geometry={cloudGeo}>
+            <pointsMaterial
+              size={0.078}
+              map={glowTexture}
+              vertexColors
+              transparent
+              opacity={0.88}
+              depthWrite={false}
+              blending={THREE.AdditiveBlending}
+              sizeAttenuation
+            />
+          </points>
+        ) : mode === 'outline' ? (
+          <mesh geometry={wireframeGeo}>
+            <meshBasicMaterial
+              vertexColors
+              wireframe
+              transparent
+              opacity={0.78}
+            />
+          </mesh>
+        ) : (
+          <mesh geometry={filledGeo}>
+            <meshStandardMaterial
+              vertexColors
+              transparent
+              opacity={0.84}
+              roughness={0.26}
+              metalness={0.14}
+              side={THREE.DoubleSide}
+            />
+          </mesh>
+        )}
+      </group>
     </group>
   );
 };
@@ -416,6 +448,7 @@ const GYRO_SHELL_TILTS: [number, number, number][] = [
 
 const ShellModel3D: React.FC<{
   element: ChemicalElement;
+  metrics: AtomicVisualMetrics;
   autoRotate: boolean;
   isGyroscopic: boolean;
   selectedShellIdx: number | null;
@@ -424,6 +457,7 @@ const ShellModel3D: React.FC<{
   pointerDownScreenRef: React.MutableRefObject<{ x: number; y: number }>;
 }> = ({
   element,
+  metrics,
   autoRotate,
   isGyroscopic,
   selectedShellIdx,
@@ -433,12 +467,26 @@ const ShellModel3D: React.FC<{
 }) => {
   const shells =
     element.electronShells && element.electronShells.length > 0 ? element.electronShells : [1];
-  const protons = element.atomicNumber;
-  const neutrons = Math.max(0, Math.round(element.massValueForPricing) - element.atomicNumber);
 
   const outerRef = useRef<THREE.Group>(null);
+  const shellsScaleRef = useRef<THREE.Group>(null);
+  const prevOuterRadiusRef = useRef<number>(metrics.outerShellRadius);
+  const transitionScaleRef = useRef<number>(1);
   const tiltGroupRefs = useRef<(THREE.Group | null)[]>([]);
   const spinGroupRefs = useRef<(THREE.Group | null)[]>([]);
+
+  // Smoothly animate visible expansion/contraction when switching between elements of different radii
+  useEffect(() => {
+    const prevR = prevOuterRadiusRef.current;
+    const nextR = metrics.outerShellRadius;
+    if (prevR > 0 && nextR > 0 && Math.abs(prevR - nextR) > 0.001) {
+      transitionScaleRef.current = THREE.MathUtils.clamp(prevR / nextR, 0.42, 2.35);
+      if (shellsScaleRef.current) {
+        shellsScaleRef.current.scale.setScalar(transitionScaleRef.current);
+      }
+    }
+    prevOuterRadiusRef.current = nextR;
+  }, [metrics.outerShellRadius]);
 
   const handleAtomClick = (e: ThreeEvent<MouseEvent>, shellIdx?: number) => {
     e.stopPropagation();
@@ -457,6 +505,14 @@ const ShellModel3D: React.FC<{
     const dt = Math.min(delta, 0.05);
     if (outerRef.current && autoRotate) {
       outerRef.current.rotation.y += dt * 0.12;
+    }
+
+    if (shellsScaleRef.current && Math.abs(transitionScaleRef.current - 1) > 0.0005) {
+      transitionScaleRef.current = THREE.MathUtils.damp(transitionScaleRef.current, 1, 7.5, dt);
+      shellsScaleRef.current.scale.setScalar(transitionScaleRef.current);
+    } else if (shellsScaleRef.current && transitionScaleRef.current !== 1) {
+      transitionScaleRef.current = 1;
+      shellsScaleRef.current.scale.setScalar(1);
     }
 
     // Smooth ~0.6-0.8s quaternion interpolation between Planar [0,0,0] and Gyroscopic 3D tilts
@@ -487,7 +543,8 @@ const ShellModel3D: React.FC<{
     });
   });
 
-  const outermostRadius = 0.82 + (shells.length - 1) * 0.44 + 0.15;
+  const hitSphereRadius = metrics.outerShellRadius + 0.18;
+  const electronBaseSize = THREE.MathUtils.clamp(0.04 + metrics.outerShellRadius * 0.009, 0.044, 0.072);
 
   return (
     <group ref={outerRef}>
@@ -502,75 +559,85 @@ const ShellModel3D: React.FC<{
           document.body.style.cursor = 'default';
         }}
       >
-        <sphereGeometry args={[outermostRadius, 24, 24]} />
+        <sphereGeometry args={[hitSphereRadius, 24, 24]} />
         <meshBasicMaterial transparent opacity={0} depthWrite={false} />
       </mesh>
 
-      {/* Mass-Accurate 3D Packed Proton (#EF4444) & Neutron (#3B82F6) Nucleus Cluster */}
+      {/* Compact Mass-Accurate 3D Proton (#EF4444) & Neutron (#3B82F6) Nucleus Cluster (R ∝ A^(1/3)) */}
       <group onClick={(e) => handleAtomClick(e)}>
-        <NucleusCluster3D protons={protons} neutrons={neutrons} />
+        <NucleusCluster3D
+          protons={metrics.protons}
+          neutrons={metrics.neutrons}
+          maxRadius={metrics.nucleusTargetRadius}
+        />
       </group>
 
-      {shells.map((electronCount, shellIdx) => {
-        const radius = 0.82 + shellIdx * 0.44;
-        const isSelected = selectedShellIdx === shellIdx;
-        const ringColor = isSelected ? '#F59E0B' : '#38BDF8';
-        const electronColor = isSelected ? '#FDE047' : '#22D3EE';
+      <group ref={shellsScaleRef}>
+        {shells.map((electronCount, shellIdx) => {
+          const radius =
+            metrics.shellRadii[shellIdx] ??
+            Math.max(metrics.nucleusTargetRadius + 0.2, 0.65 + shellIdx * 0.35);
+          const isSelected = selectedShellIdx === shellIdx;
+          const ringColor = isSelected ? '#F59E0B' : '#38BDF8';
+          const electronColor = isSelected ? '#FDE047' : '#22D3EE';
 
-        return (
-          <group
-            key={shellIdx}
-            ref={(el) => {
-              tiltGroupRefs.current[shellIdx] = el;
-            }}
-          >
-            {/* Electron Shell Orbit Ring */}
-            <mesh
-              rotation={[Math.PI / 2, 0, 0]}
-              onClick={(e) => handleAtomClick(e, shellIdx)}
-              onPointerOver={(e) => {
-                e.stopPropagation();
-                document.body.style.cursor = 'pointer';
-              }}
-              onPointerOut={() => {
-                document.body.style.cursor = 'default';
-              }}
-            >
-              <torusGeometry args={[radius, isSelected ? 0.026 : 0.014, 12, 84]} />
-              <meshBasicMaterial
-                color={ringColor}
-                transparent
-                opacity={isSelected ? 0.92 : 0.52}
-              />
-            </mesh>
-
-            {/* Revolving Electrons */}
+          return (
             <group
+              key={shellIdx}
               ref={(el) => {
-                spinGroupRefs.current[shellIdx] = el;
+                tiltGroupRefs.current[shellIdx] = el;
               }}
             >
-              {Array.from({ length: electronCount }).map((_, eIdx) => {
-                const angle = (eIdx / electronCount) * Math.PI * 2;
-                return (
-                  <mesh
-                    key={eIdx}
-                    position={[Math.cos(angle) * radius, 0, Math.sin(angle) * radius]}
-                    onClick={(e) => handleAtomClick(e, shellIdx)}
-                  >
-                    <sphereGeometry args={[isSelected ? 0.08 : 0.062, 12, 12]} />
-                    <meshStandardMaterial
-                      color={electronColor}
-                      emissive={electronColor}
-                      emissiveIntensity={isSelected ? 1.35 : 0.95}
-                    />
-                  </mesh>
-                );
-              })}
+              {/* Electron Shell Orbit Ring */}
+              <mesh
+                rotation={[Math.PI / 2, 0, 0]}
+                onClick={(e) => handleAtomClick(e, shellIdx)}
+                onPointerOver={(e) => {
+                  e.stopPropagation();
+                  document.body.style.cursor = 'pointer';
+                }}
+                onPointerOut={() => {
+                  document.body.style.cursor = 'default';
+                }}
+              >
+                <torusGeometry args={[radius, isSelected ? 0.024 : 0.013, 12, 84]} />
+                <meshBasicMaterial
+                  color={ringColor}
+                  transparent
+                  opacity={isSelected ? 0.92 : 0.54}
+                />
+              </mesh>
+
+              {/* Revolving Electrons */}
+              <group
+                ref={(el) => {
+                  spinGroupRefs.current[shellIdx] = el;
+                }}
+              >
+                {Array.from({ length: electronCount }).map((_, eIdx) => {
+                  const angle = (eIdx / electronCount) * Math.PI * 2;
+                  return (
+                    <mesh
+                      key={eIdx}
+                      position={[Math.cos(angle) * radius, 0, Math.sin(angle) * radius]}
+                      onClick={(e) => handleAtomClick(e, shellIdx)}
+                    >
+                      <sphereGeometry
+                        args={[isSelected ? electronBaseSize * 1.24 : electronBaseSize, 12, 12]}
+                      />
+                      <meshStandardMaterial
+                        color={electronColor}
+                        emissive={electronColor}
+                        emissiveIntensity={isSelected ? 1.35 : 0.95}
+                      />
+                    </mesh>
+                  );
+                })}
+              </group>
             </group>
-          </group>
-        );
-      })}
+          );
+        })}
+      </group>
     </group>
   );
 };
@@ -615,10 +682,14 @@ export const OrbitalVisualizer3D: React.FC<OrbitalVisualizer3DProps> = ({ elemen
   const safeM = THREE.MathUtils.clamp(m, -safeL, safeL);
   const subshellLetter = ['s', 'p', 'd', 'f'][safeL] || 's';
   const shells = element.electronShells || [];
-  const protons = element.atomicNumber;
-  const neutrons = Math.max(0, Math.round(element.massValueForPricing) - element.atomicNumber);
-  const distanceScale = viewType === 'shells' ? Math.max(1, shells.length * 0.26) : 1.05;
-  const axesExtent = viewType === 'shells' ? Math.max(3.4, shells.length * 0.68 + 1.2) : 3.2;
+
+  const atomicMetrics = useMemo(() => computeAtomicVisualMetrics(element), [element]);
+  const { protons, neutrons, massNumber, radiusPm, isEstimated, normalizedSizePercent } =
+    atomicMetrics;
+
+  // Fixed reference camera distance so periodic radius contraction/expansion is immediately visible
+  const referenceCameraDistance = viewType === 'shells' ? 7.4 : 6.0;
+  const axesExtent = viewType === 'shells' ? 3.8 : 3.4;
 
   const handleSelectSubshell = (sub: SubshellOccupancy) => {
     setViewType('orbital');
@@ -641,14 +712,15 @@ export const OrbitalVisualizer3D: React.FC<OrbitalVisualizer3DProps> = ({ elemen
   return (
     <div className="grid grid-cols-1 lg:grid-cols-12 gap-3 min-h-[460px]">
       {/* Left Quantum, Subshell Aufbau & Bohr Shell Controls */}
-      <div className="lg:col-span-5 bg-[#171820] border border-white/10 rounded-xl p-3.5 flex flex-col gap-3 overflow-y-auto max-h-[660px]">
+      <div className="lg:col-span-5 bg-[#10121B]/82 border border-white/10 rounded-xl p-3.5 flex flex-col gap-3 overflow-y-auto max-h-[660px]">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
             <span className="text-xs font-bold uppercase tracking-wider text-[#F4F1EA] block">
               Electrons · {element.symbol} (Z={element.atomicNumber})
             </span>
             <span className="text-[11px] font-mono text-[#A6A9B7] tabular-nums">
-              {protons} p⁺ · {neutrons} n⁰ · {protons} e⁻ (Valence {subshellData.valenceElectrons})
+              {protons} p⁺ · {neutrons} n⁰ · {protons} e⁻ · r = {isEstimated ? '~' : ''}
+              {radiusPm} pm
             </span>
           </div>
           <div className="flex bg-[#09090D] p-1 rounded-lg border border-white/10 text-[11px] font-semibold gap-1">
@@ -964,26 +1036,26 @@ export const OrbitalVisualizer3D: React.FC<OrbitalVisualizer3DProps> = ({ elemen
         </label>
       </div>
 
-      {/* Right Interactive 3D Viewport */}
+      {/* Right Interactive 3D Viewport (Transparent WebGL over Fluid Galaxy & Nebula) */}
       <div
         onPointerDown={(e) => {
           pointerDownScreenRef.current = { x: e.clientX, y: e.clientY };
         }}
-        className="lg:col-span-7 relative bg-[#09090D] border border-white/10 rounded-xl overflow-hidden min-h-[420px]"
+        className="lg:col-span-7 relative bg-[#05060B]/35 border border-white/10 rounded-xl overflow-hidden min-h-[420px]"
       >
         {/* Top-Left HUD Title + Clickable Orbit Mode Hint */}
         <div className="absolute top-3 left-3 z-10 flex flex-col items-start gap-1.5">
-          <div className="px-2.5 py-1 rounded-md bg-[#171820] border border-white/10 text-xs font-mono font-bold text-[#F4F1EA] pointer-events-none">
+          <div className="px-2.5 py-1 rounded-md bg-[#10121B]/88 border border-white/10 text-xs font-mono font-bold text-[#F4F1EA] pointer-events-none">
             {viewType === 'orbital'
               ? `${n}${subshellLetter} Orbital · ${getMagneticLabel(safeL, safeM)} (n=${n}, l=${safeL}, mₗ=${safeM})`
-              : `${element.nameEn} (${element.symbol}) · ${protons}p⁺ ${neutrons}n⁰ · ${shells.length} Shells`}
+              : `${element.nameEn} (${element.symbol}) · ${shells.length} Shells · Fixed Scale`}
           </div>
 
           {viewType === 'shells' && (
             <button
               type="button"
               onClick={() => setIsGyroscopic((prev) => !prev)}
-              className="px-2.5 py-1 rounded-md bg-[#171820] border border-[#38BDF8]/40 hover:border-[#38BDF8] text-[11px] font-semibold text-[#F4F1EA] flex items-center gap-1.5 cursor-pointer transition-colors"
+              className="px-2.5 py-1 rounded-md bg-[#10121B]/88 border border-[#38BDF8]/40 hover:border-[#38BDF8] text-[11px] font-semibold text-[#F4F1EA] flex items-center gap-1.5 cursor-pointer transition-colors"
             >
               <MousePointerClick className="w-3.5 h-3.5 text-[#38BDF8]" />
               <span>
@@ -996,7 +1068,7 @@ export const OrbitalVisualizer3D: React.FC<OrbitalVisualizer3DProps> = ({ elemen
           )}
 
           {viewType === 'orbital' && (
-            <div className="px-2.5 py-1 rounded-md bg-[#171820] border border-white/10 text-[10px] font-mono text-[#A6A9B7] flex items-center gap-3 pointer-events-none">
+            <div className="px-2.5 py-1 rounded-md bg-[#10121B]/88 border border-white/10 text-[10px] font-mono text-[#A6A9B7] flex items-center gap-3 pointer-events-none">
               <span className="flex items-center gap-1.5">
                 <span className="w-2 h-2 rounded-full bg-[#F59E0B]" />
                 Phase +
@@ -1011,7 +1083,7 @@ export const OrbitalVisualizer3D: React.FC<OrbitalVisualizer3DProps> = ({ elemen
         </div>
 
         {/* Top-Right Viewport Controls: Camera Angles + Centered Grid & Axes Toggle */}
-        <div className="absolute top-3 right-3 z-10 flex flex-wrap items-center gap-1 bg-[#171820] border border-white/10 p-1 rounded-lg text-[10px] font-bold">
+        <div className="absolute top-3 right-3 z-10 flex flex-wrap items-center gap-1 bg-[#10121B]/88 border border-white/10 p-1 rounded-lg text-[10px] font-bold">
           <Camera className="w-3 h-3 text-[#A6A9B7] mx-1" aria-hidden="true" />
           {(
             [
@@ -1065,7 +1137,7 @@ export const OrbitalVisualizer3D: React.FC<OrbitalVisualizer3DProps> = ({ elemen
 
         {/* Bottom-Left Axis Legend when Grid & Axes visible */}
         {showGridAndAxes && (
-          <div className="absolute bottom-3 left-3 z-10 px-2.5 py-1 rounded-md bg-[#171820] border border-white/10 text-[10px] font-mono text-[#A6A9B7] flex items-center gap-3 pointer-events-none">
+          <div className="absolute bottom-3 left-3 z-10 px-2.5 py-1 rounded-md bg-[#10121B]/88 border border-white/10 text-[10px] font-mono text-[#A6A9B7] flex items-center gap-3 pointer-events-none">
             <span className="text-[#F43F5E]">X</span>
             <span className="text-[#10B981]">Y</span>
             <span className="text-[#3B82F6]">Z</span>
@@ -1073,16 +1145,49 @@ export const OrbitalVisualizer3D: React.FC<OrbitalVisualizer3DProps> = ({ elemen
           </div>
         )}
 
+        {/* Bottom-Right Live Atomic Radius (pm) & Nucleon Proportion Readout */}
+        <div
+          aria-label="Atomic radius and nucleon scale readout"
+          className="absolute bottom-3 right-3 z-10 px-3 py-2 rounded-lg bg-[#10121B]/90 border border-white/12 text-[10px] font-mono tabular-nums pointer-events-none flex flex-col gap-1 min-w-[208px]"
+        >
+          <div className="flex items-center justify-between gap-3">
+            <span className="text-[#A6A9B7]">Atomic Radius</span>
+            <span className="text-[#38BDF8] font-bold">
+              {isEstimated ? '~' : ''}
+              {radiusPm} pm{isEstimated ? ' (est.)' : ''}
+            </span>
+          </div>
+          <div
+            className="w-full h-1.5 rounded-full bg-white/10 overflow-hidden"
+            title={`Relative to Francium (${MAX_ATOMIC_RADIUS_PM} pm)`}
+          >
+            <div
+              className="h-full rounded-full bg-gradient-to-r from-[#2563EB] via-[#22D3EE] to-[#A855F7] transition-all duration-300"
+              style={{ width: `${normalizedSizePercent}%` }}
+            />
+          </div>
+          <div className="flex items-center justify-between gap-3 text-[#A6A9B7] pt-0.5">
+            <span>
+              <strong className="text-[#EF4444]">{protons} p⁺</strong>
+              <span aria-hidden="true"> · </span>
+              <strong className="text-[#3B82F6]">{neutrons} n⁰</strong>
+            </span>
+            <span>A={massNumber} · R∝A¹/³</span>
+          </div>
+        </div>
+
         {contextLost && (
-          <div className="absolute inset-0 z-20 flex items-center justify-center bg-[#09090D]/90 text-xs text-[#F4F1EA]">
+          <div className="absolute inset-0 z-20 flex items-center justify-center bg-[#05060B]/90 text-xs text-[#F4F1EA]">
             Restoring 3D electron viewport...
           </div>
         )}
 
         <Canvas
-          camera={{ position: [3.4, 2.3, 4.1], fov: 44 }}
+          camera={{ position: [4.9, 3.4, 5.6], fov: 44 }}
           dpr={[1, 2]}
+          gl={{ alpha: true, antialias: true, powerPreference: 'high-performance' }}
           onCreated={({ gl }) => {
+            gl.setClearColor(0x000000, 0);
             gl.domElement.addEventListener('webglcontextlost', (e) => {
               e.preventDefault();
               setContextLost(true);
@@ -1092,25 +1197,33 @@ export const OrbitalVisualizer3D: React.FC<OrbitalVisualizer3DProps> = ({ elemen
             });
           }}
         >
-          <color attach="background" args={['#09090D']} />
-          <ambientLight intensity={0.62} />
-          <hemisphereLight args={['#E0F2FE', '#0F172A', 0.45]} />
-          <directionalLight position={[5, 6, 4]} intensity={1.3} color="#FFFBEB" />
-          <pointLight position={[-4, -3, -4]} intensity={0.75} color="#38BDF8" />
+          <ambientLight intensity={0.65} />
+          <hemisphereLight args={['#E0F2FE', '#0F172A', 0.48]} />
+          <directionalLight position={[5, 6, 4]} intensity={1.35} color="#FFFBEB" />
+          <pointLight position={[-4, -3, -4]} intensity={0.78} color="#38BDF8" />
 
           <ElectronCameraController
             angle={cameraAngle}
             trigger={cameraTrigger}
-            distanceScale={distanceScale}
+            referenceDistance={referenceCameraDistance}
           />
 
           <OriginGridAndAxes visible={showGridAndAxes} extent={axesExtent} />
 
           {viewType === 'orbital' ? (
-            <QuantumOrbitalMesh n={n} l={safeL} m={safeM} mode={visMode} autoRotate={autoRotate} />
+            <QuantumOrbitalMesh
+              n={n}
+              l={safeL}
+              m={safeM}
+              mode={visMode}
+              autoRotate={autoRotate}
+              orbitalScaleFactor={atomicMetrics.orbitalScaleFactor}
+              nucleusRadius={atomicMetrics.nucleusTargetRadius}
+            />
           ) : (
             <ShellModel3D
               element={element}
+              metrics={atomicMetrics}
               autoRotate={autoRotate}
               isGyroscopic={isGyroscopic}
               selectedShellIdx={selectedShellIdx}

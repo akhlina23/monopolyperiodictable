@@ -65,7 +65,7 @@ export const CompoundExplorer: React.FC<CompoundExplorerProps> = ({
   };
 
   return (
-    <div className="bg-[#171820] border border-white/10 rounded-xl p-4 flex flex-col gap-4 h-full">
+    <div className="bg-[#10121B]/82 border border-white/10 rounded-xl p-4 flex flex-col gap-4 h-full">
       {/* Header & Filters */}
       <div className="flex flex-wrap items-center justify-between gap-2.5 pb-3 border-b border-white/10">
         <div>

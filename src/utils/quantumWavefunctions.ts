@@ -13,10 +13,148 @@ export interface NucleusClusterData {
   particles: NucleonParticle[];
 }
 
+export interface EffectiveAtomicRadius {
+  radiusPm: number;
+  isEstimated: boolean;
+}
+
+export interface AtomicVisualMetrics {
+  radiusPm: number;
+  isEstimated: boolean;
+  protons: number;
+  neutrons: number;
+  massNumber: number;
+  outerShellRadius: number;
+  shellRadii: number[];
+  nucleusTargetRadius: number;
+  orbitalScaleFactor: number;
+  normalizedSizePercent: number;
+}
+
+export const MIN_ATOMIC_RADIUS_PM = 31; // Helium (He)
+export const MAX_ATOMIC_RADIUS_PM = 348; // Francium (Fr)
+
+// Calibrated periodic-trend estimates (pm) for superheavy elements lacking empirical values (Z=96..118)
+const ESTIMATED_SUPERHEAVY_RADIUS_PM: Record<number, number> = {
+  96: 174, // Cm
+  97: 170, // Bk
+  98: 169, // Cf
+  99: 168, // Es
+  100: 167, // Fm
+  101: 166, // Md
+  102: 165, // No
+  103: 161, // Lr
+  104: 157, // Rf
+  105: 149, // Db
+  106: 143, // Sg
+  107: 141, // Bh
+  108: 134, // Hs
+  109: 129, // Mt
+  110: 128, // Ds
+  111: 121, // Rg
+  112: 122, // Cn
+  113: 136, // Nh
+  114: 143, // Fl
+  115: 162, // Mc
+  116: 175, // Lv
+  117: 165, // Ts
+  118: 157, // Og
+};
+
+/**
+ * Resolves an element's empirical/calculated atomic radius (pm), falling back to a calibrated
+ * periodic-trend estimate for superheavy elements (Z=96..118).
+ */
+export function getEffectiveAtomicRadiusPm(element: {
+  atomicNumber: number;
+  atomicRadiusPm?: number | null;
+  period?: number;
+  groupNumber?: number | null;
+}): EffectiveAtomicRadius {
+  if (
+    typeof element.atomicRadiusPm === 'number' &&
+    !Number.isNaN(element.atomicRadiusPm) &&
+    element.atomicRadiusPm > 0
+  ) {
+    return { radiusPm: element.atomicRadiusPm, isEstimated: false };
+  }
+  const tableEst = ESTIMATED_SUPERHEAVY_RADIUS_PM[element.atomicNumber];
+  if (typeof tableEst === 'number') {
+    return { radiusPm: tableEst, isEstimated: true };
+  }
+  const period = Math.max(1, Math.min(7, element.period ?? 4));
+  const group = element.groupNumber ?? 10;
+  const fallback = Math.round(Math.max(45, Math.min(310, 60 + period * 32 - group * 5.2)));
+  return { radiusPm: fallback, isEstimated: true };
+}
+
+/**
+ * Computes physically proportional 3D visual radii for an atom:
+ * - Outer Bohr shell radius scaled linearly from real atomic radius (31 pm He -> 348 pm Fr)
+ * - Compact 3D nucleus radius scaled monotonically by nuclear radius law R ∝ A^(1/3)
+ * - Inner shells evenly distributed safely outside the nucleus up to the outer shell
+ * - Quantum orbital scale factor proportional to atomic radius
+ */
+export function computeAtomicVisualMetrics(element: {
+  atomicNumber: number;
+  massValueForPricing: number;
+  atomicRadiusPm?: number | null;
+  electronShells?: number[];
+  period?: number;
+  groupNumber?: number | null;
+}): AtomicVisualMetrics {
+  const { radiusPm, isEstimated } = getEffectiveAtomicRadiusPm(element);
+  const protons = Math.max(1, Math.round(element.atomicNumber));
+  const neutrons = Math.max(0, Math.round(element.massValueForPricing) - protons);
+  const massNumber = Math.max(1, protons + neutrons);
+
+  // Linear normalized atomic radius across the periodic table (He 31 pm .. Fr 348 pm)
+  const rNorm = Math.max(
+    0,
+    Math.min(1, (radiusPm - MIN_ATOMIC_RADIUS_PM) / (MAX_ATOMIC_RADIUS_PM - MIN_ATOMIC_RADIUS_PM))
+  );
+  const outerShellRadius = Number((0.72 + rNorm * 2.78).toFixed(4));
+
+  // Nuclear radius law: R ∝ A^(1/3), compact relative to electron shells (0.055 for H .. 0.210 for Og)
+  const maxCbrtA = Math.cbrt(294);
+  const aNorm = Math.max(0, Math.min(1, (Math.cbrt(massNumber) - 1) / (maxCbrtA - 1)));
+  const nucleusTargetRadius = Number((0.055 + aNorm * 0.155).toFixed(4));
+
+  const shellCount = Math.max(1, element.electronShells?.length || 1);
+  const shellRadii: number[] = [];
+  if (shellCount === 1) {
+    shellRadii.push(outerShellRadius);
+  } else {
+    const minInner = nucleusTargetRadius + 0.16;
+    const desiredInner = Math.min(0.46, outerShellRadius * 0.34);
+    const innerStart = Math.min(outerShellRadius - 0.14, Math.max(minInner, desiredInner));
+    for (let i = 0; i < shellCount; i++) {
+      const frac = i / (shellCount - 1);
+      shellRadii.push(Number((innerStart + (outerShellRadius - innerStart) * frac).toFixed(4)));
+    }
+  }
+
+  const orbitalScaleFactor = Number((0.48 + rNorm * 0.9).toFixed(4));
+  const normalizedSizePercent = Math.round(Math.max(4, Math.min(100, (radiusPm / MAX_ATOMIC_RADIUS_PM) * 100)));
+
+  return {
+    radiusPm,
+    isEstimated,
+    protons,
+    neutrons,
+    massNumber,
+    outerShellRadius,
+    shellRadii,
+    nucleusTargetRadius,
+    orbitalScaleFactor,
+    normalizedSizePercent,
+  };
+}
+
 /**
  * Generates a solid, full 360-degree tightly packed concentric 3D spherical cluster
  * of Z protons and N neutrons using multi-shell Fibonacci sphere distribution
- * from the center outward, scaled cleanly inside the innermost 1s Bohr shell (r = 0.82).
+ * from the center outward, scaled cleanly inside maxClusterRadius.
  */
 export function buildNucleusCluster3D(
   protons: number,
@@ -28,11 +166,12 @@ export function buildNucleusCluster3D(
   const total = Math.max(1, safeP + safeN);
 
   if (total === 1) {
+    const singleR = Math.min(0.145, Math.max(0.032, maxClusterRadius));
     return {
       protons: safeP,
       neutrons: safeN,
-      nucleonRadius: 0.145,
-      outerRadius: 0.145,
+      nucleonRadius: singleR,
+      outerRadius: singleR,
       particles: [{ x: 0, y: 0, z: 0, kind: safeP >= 1 ? 'p' : 'n' }],
     };
   }
@@ -130,7 +269,7 @@ export function buildNucleusCluster3D(
   }
 
   const nucleonRadius = Math.max(
-    0.036,
+    0.014,
     Math.min(0.115, maxClusterRadius / (maxUnitDist + 1))
   );
 

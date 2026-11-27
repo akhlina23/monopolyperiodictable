@@ -25,7 +25,9 @@ import {
 import { getElementDossier } from '../data/elementDossier';
 import {
   buildNucleusCluster3D,
+  computeAtomicVisualMetrics,
   evaluateSignedSphericalHarmonic,
+  getEffectiveAtomicRadiusPm,
   sampleQuantumProbabilityCloud,
 } from '../utils/quantumWavefunctions';
 import { computePeriodicTableHighlights } from '../components/PeriodicTableExplorer';
@@ -495,5 +497,60 @@ describe('Periodic Table Interactive Group & Period Highlighting', () => {
     expect(laSeries.isActinidePlaceholderDimmed).toBe(true);
   });
 });
+
+describe('3D Electron Tab: Dynamic Atomic Radius & R ∝ A^(1/3) Nucleus Scaling', () => {
+  it('contracts atomic radius across Period 2 (Li -> C -> Ne) and expands down Group 1 (Li -> Na -> K -> Cs -> Fr)', () => {
+    const li = computeAtomicVisualMetrics(ELEMENTS_BY_ID[3]);
+    const c = computeAtomicVisualMetrics(ELEMENTS_BY_ID[6]);
+    const ne = computeAtomicVisualMetrics(ELEMENTS_BY_ID[10]);
+    const na = computeAtomicVisualMetrics(ELEMENTS_BY_ID[11]);
+    const k = computeAtomicVisualMetrics(ELEMENTS_BY_ID[19]);
+    const cs = computeAtomicVisualMetrics(ELEMENTS_BY_ID[55]);
+    const fr = computeAtomicVisualMetrics(ELEMENTS_BY_ID[87]);
+
+    // Period 2 contraction
+    expect(li.outerShellRadius).toBeGreaterThan(c.outerShellRadius);
+    expect(c.outerShellRadius).toBeGreaterThan(ne.outerShellRadius);
+    expect(li.orbitalScaleFactor).toBeGreaterThan(ne.orbitalScaleFactor);
+
+    // Group 1 expansion
+    expect(li.outerShellRadius).toBeLessThan(na.outerShellRadius);
+    expect(na.outerShellRadius).toBeLessThan(k.outerShellRadius);
+    expect(k.outerShellRadius).toBeLessThan(cs.outerShellRadius);
+    expect(cs.outerShellRadius).toBeLessThan(fr.outerShellRadius);
+    expect(cs.orbitalScaleFactor).toBeGreaterThan(li.orbitalScaleFactor);
+  });
+
+  it('scales compact nucleus radius monotonically with A^(1/3) and fits strictly inside the innermost shell for all 118 elements', () => {
+    const h = computeAtomicVisualMetrics(ELEMENTS_BY_ID[1]);
+    const li = computeAtomicVisualMetrics(ELEMENTS_BY_ID[3]);
+    const ne = computeAtomicVisualMetrics(ELEMENTS_BY_ID[10]);
+    const cs = computeAtomicVisualMetrics(ELEMENTS_BY_ID[55]);
+    const u = computeAtomicVisualMetrics(ELEMENTS_BY_ID[92]);
+    const og = computeAtomicVisualMetrics(ELEMENTS_BY_ID[118]);
+
+    expect(h.nucleusTargetRadius).toBeLessThan(li.nucleusTargetRadius);
+    expect(li.nucleusTargetRadius).toBeLessThan(ne.nucleusTargetRadius);
+    expect(ne.nucleusTargetRadius).toBeLessThan(cs.nucleusTargetRadius);
+    expect(cs.nucleusTargetRadius).toBeLessThan(u.nucleusTargetRadius);
+    expect(u.nucleusTargetRadius).toBeLessThan(og.nucleusTargetRadius);
+
+    // Empirical vs estimated flags
+    expect(getEffectiveAtomicRadiusPm(ELEMENTS_BY_ID[3]).isEstimated).toBe(false);
+    expect(getEffectiveAtomicRadiusPm(ELEMENTS_BY_ID[118]).isEstimated).toBe(true);
+
+    ELEMENTS_LIST.forEach((el) => {
+      const m = computeAtomicVisualMetrics(el);
+      expect(m.radiusPm).toBeGreaterThanOrEqual(31);
+      expect(m.radiusPm).toBeLessThanOrEqual(348);
+      expect(m.shellRadii.length).toBe(Math.max(1, el.electronShells?.length || 1));
+      // Compact nucleus stays cleanly inside innermost shell (empty-space proportion)
+      expect(m.nucleusTargetRadius).toBeLessThan(m.shellRadii[0] - 0.14);
+      const packed = buildNucleusCluster3D(m.protons, m.neutrons, m.nucleusTargetRadius);
+      expect(packed.outerRadius).toBeLessThanOrEqual(m.nucleusTargetRadius + 0.01);
+    });
+  });
+});
+
 
 

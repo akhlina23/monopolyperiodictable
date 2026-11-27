@@ -158,3 +158,36 @@
   animation-delay: var(--bubble-delay, 0s);
 }
 
+@keyframes nebulaBreathe {
+  0%, 100% {
+    transform: translate3d(0px, 0px, 0px) scale(1);
+    opacity: 0.92;
+  }
+  50% {
+    transform: translate3d(-14px, 10px, 0px) scale(1.06);
+    opacity: 1;
+  }
+}
+
+@keyframes nebulaDrift {
+  0%, 100% {
+    transform: translate3d(0px, 0px, 0px) scale(1);
+    opacity: 0.78;
+  }
+  50% {
+    transform: translate3d(12px, -8px, 0px) scale(1.08);
+    opacity: 0.96;
+  }
+}
+
+.ptm-nebula-breathe {
+  animation: nebulaBreathe 18s ease-in-out infinite;
+  will-change: transform, opacity;
+}
+
+.ptm-nebula-drift {
+  animation: nebulaDrift 24s ease-in-out infinite;
+  will-change: transform, opacity;
+}
+
+
