@@ -23,15 +23,21 @@ import { OrbitalVisualizer3D } from './electron-visualization/OrbitalVisualizer3
 import { IsotopeViewer } from './isotope-viewer/IsotopeViewer';
 import { CompoundExplorer } from './compound-explorer/CompoundExplorer';
 import { ChemistryMaterialModule } from './chemistry-material/ChemistryMaterialModule';
+import { FlameTestModal } from './chemistry-tools/FlameTestModal';
+import { BondBuilderModal } from './chemistry-tools/BondBuilderModal';
+import { ElementComparatorModal } from './chemistry-tools/ElementComparatorModal';
 import {
   Atom,
   BarChart3,
   BookOpen,
+  Flame,
   FlaskConical,
   Layers,
+  Link2,
   Minus,
   Plus,
   RotateCcw,
+  Scale,
   Search,
   Sparkles,
   Thermometer,
@@ -217,6 +223,8 @@ export const PeriodicTableExplorer: React.FC<PeriodicTableExplorerProps> = ({
   const [hoveredSeries, setHoveredSeries] = useState<'Lantanida' | 'Aktinida' | null>(null);
   const [heatmapMetric, setHeatmapMetric] = useState<HeatmapMetric>('none');
   const [dossierLang, setDossierLang] = useState<DossierLanguage>('id');
+  const [activeToolModal, setActiveToolModal] = useState<'none' | 'flame' | 'bond' | 'compare'>('none');
+  const [focusedCompoundId, setFocusedCompoundId] = useState<string | null>(null);
 
   const { gridMap, lanthanides, actinides } = useMemo(() => {
     const map: Record<string, ChemicalElement> = {};
@@ -634,6 +642,39 @@ export const PeriodicTableExplorer: React.FC<PeriodicTableExplorerProps> = ({
               <option value="atomicRadiusPm" className="bg-[#171820]">Trend: Atomic Radius</option>
             </select>
           </div>
+
+          {/* Interactive Research Lab Chemistry Tools */}
+          <div className="flex items-center gap-1.5 pl-1.5 border-l border-white/10">
+            <button
+              type="button"
+              onClick={() => setActiveToolModal('flame')}
+              className="px-2.5 py-1.5 rounded-lg bg-[#1A1314] hover:bg-[#2A1916] border border-[#FF8733]/35 hover:border-[#FF8733] text-[11px] font-bold text-[#FDBA74] flex items-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap shrink-0"
+              title="Buka Simulator Uji Nyala Api (Flame Test)"
+            >
+              <Flame className="w-3.5 h-3.5 text-[#FF8733] shrink-0" />
+              <span>Uji Nyala Api</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setActiveToolModal('bond')}
+              className="px-2.5 py-1.5 rounded-lg bg-[#101928] hover:bg-[#16243A] border border-[#38BDF8]/35 hover:border-[#38BDF8] text-[11px] font-bold text-[#BAE6FD] flex items-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap shrink-0"
+              title="Buka Simulasi Ikatan Ionik & Kovalen (Bond Builder)"
+            >
+              <Link2 className="w-3.5 h-3.5 text-[#38BDF8] shrink-0" />
+              <span>Simulasi Ikatan</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setActiveToolModal('compare')}
+              className="px-2.5 py-1.5 rounded-lg bg-[#0F1E1A] hover:bg-[#142B24] border border-[#32C48D]/35 hover:border-[#32C48D] text-[11px] font-bold text-[#A7F3D0] flex items-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap shrink-0"
+              title="Bandingkan Sifat Dua Unsur (Element Comparator)"
+            >
+              <Scale className="w-3.5 h-3.5 text-[#32C48D] shrink-0" />
+              <span>Bandingkan</span>
+            </button>
+          </div>
         </div>
       </div>
 
@@ -984,6 +1025,7 @@ export const PeriodicTableExplorer: React.FC<PeriodicTableExplorerProps> = ({
         <div className="flex-1 min-h-[380px]">
           <CompoundExplorer
             selectedElement={selectedElement}
+            initialCompoundId={focusedCompoundId}
             onSelectElement={(el) => {
               onSelectElement(el);
               setActiveTab('properties');
@@ -998,6 +1040,30 @@ export const PeriodicTableExplorer: React.FC<PeriodicTableExplorerProps> = ({
         </div>
       )}
       </div>
+
+      {/* Interactive Chemistry Tool Modals */}
+      <FlameTestModal
+        isOpen={activeToolModal === 'flame'}
+        initialElement={selectedElement}
+        onClose={() => setActiveToolModal('none')}
+        onSelectElement={onSelectElement}
+      />
+
+      <BondBuilderModal
+        isOpen={activeToolModal === 'bond'}
+        initialElement={selectedElement}
+        onClose={() => setActiveToolModal('none')}
+        onOpenCompound3D={(compoundId) => {
+          setFocusedCompoundId(compoundId);
+          setActiveTab('compounds');
+        }}
+      />
+
+      <ElementComparatorModal
+        isOpen={activeToolModal === 'compare'}
+        initialElement={selectedElement}
+        onClose={() => setActiveToolModal('none')}
+      />
     </div>
   );
 };

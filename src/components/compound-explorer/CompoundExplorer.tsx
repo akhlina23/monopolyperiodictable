@@ -12,6 +12,7 @@ const LazyCompoundViewer3D = lazy(() =>
 interface CompoundExplorerProps {
   selectedElement: ChemicalElement;
   onSelectElement: (el: ChemicalElement) => void;
+  initialCompoundId?: string | null;
 }
 
 type StructureFilter = 'all' | 'covalent' | 'lattice';
@@ -19,11 +20,24 @@ type StructureFilter = 'all' | 'covalent' | 'lattice';
 export const CompoundExplorer: React.FC<CompoundExplorerProps> = ({
   selectedElement,
   onSelectElement,
+  initialCompoundId = null,
 }) => {
   const [query, setQuery] = useState('');
   const [filterBySelected, setFilterBySelected] = useState(false);
   const [structureFilter, setStructureFilter] = useState<StructureFilter>('all');
-  const [selectedCompoundId, setSelectedCompoundId] = useState<string>('c8h10n4o2');
+  const [selectedCompoundId, setSelectedCompoundId] = useState<string>(
+    initialCompoundId || 'c8h10n4o2'
+  );
+
+  // When jumped to from Bond Builder with a specific compound ID, ensure filters are cleared and focus it
+  useEffect(() => {
+    if (initialCompoundId && COMPOUNDS_DATABASE.some((c) => c.id === initialCompoundId)) {
+      setQuery('');
+      setFilterBySelected(false);
+      setStructureFilter('all');
+      setSelectedCompoundId(initialCompoundId);
+    }
+  }, [initialCompoundId]);
 
   const filtered = useMemo(() => {
     const q = query.toLowerCase().trim();

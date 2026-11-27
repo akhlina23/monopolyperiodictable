@@ -297,10 +297,76 @@ class SoundManager {
       // Ignore autoplay / environment AudioContext blocks gracefully
     }
   }
+
+  /**
+   * Procedural Web Audio Bunsen burner soft gas whoosh + brief thermal sample-dip hiss.
+   * Respects global mute and volume settings with zero external audio files.
+   */
+  playFlameDipSizzle(isFlameActive = true): void {
+    if (this.muted) return;
+    try {
+      const ctx = this.ensureAudioContext();
+      if (!ctx) return;
+
+      const now = ctx.currentTime;
+      const masterScale = Math.max(0.05, Math.min(1, this.volume));
+      const noiseBuf = this.getWhiteNoiseBuffer(ctx);
+
+      // 1. Soft Bunsen gas jet whoosh (low-mid bandpass rumble)
+      const jetSrc = ctx.createBufferSource();
+      jetSrc.buffer = noiseBuf;
+      const jetFilter = ctx.createBiquadFilter();
+      jetFilter.type = 'bandpass';
+      jetFilter.Q.setValueAtTime(1.4, now);
+      jetFilter.frequency.setValueAtTime(380, now);
+      jetFilter.frequency.exponentialRampToValueAtTime(isFlameActive ? 740 : 520, now + 0.2);
+      jetFilter.frequency.exponentialRampToValueAtTime(310, now + 0.95);
+
+      const jetGain = ctx.createGain();
+      jetGain.gain.setValueAtTime(0.0006, now);
+      jetGain.gain.exponentialRampToValueAtTime(0.085 * masterScale, now + 0.14);
+      jetGain.gain.exponentialRampToValueAtTime(0.045 * masterScale, now + 0.52);
+      jetGain.gain.exponentialRampToValueAtTime(0.0006, now + 0.96);
+
+      jetSrc.connect(jetFilter);
+      jetFilter.connect(jetGain);
+      jetGain.connect(ctx.destination);
+      jetSrc.start(now);
+      jetSrc.stop(now + 0.98);
+
+      // 2. Subtle thermal sample-dip sizzle (high-pass crisp shimmer)
+      const sizzleSrc = ctx.createBufferSource();
+      sizzleSrc.buffer = noiseBuf;
+      const sizzleFilter = ctx.createBiquadFilter();
+      sizzleFilter.type = 'highpass';
+      sizzleFilter.frequency.setValueAtTime(isFlameActive ? 3200 : 2800, now + 0.04);
+      sizzleFilter.frequency.exponentialRampToValueAtTime(2100, now + 0.72);
+
+      const sizzleGain = ctx.createGain();
+      sizzleGain.gain.setValueAtTime(0.0005, now + 0.04);
+      sizzleGain.gain.exponentialRampToValueAtTime(
+        (isFlameActive ? 0.068 : 0.036) * masterScale,
+        now + 0.13
+      );
+      sizzleGain.gain.exponentialRampToValueAtTime(0.0005, now + 0.74);
+
+      sizzleSrc.connect(sizzleFilter);
+      sizzleFilter.connect(sizzleGain);
+      sizzleGain.connect(ctx.destination);
+      sizzleSrc.start(now + 0.04);
+      sizzleSrc.stop(now + 0.76);
+    } catch {
+      // Ignore autoplay / environment AudioContext blocks gracefully
+    }
+  }
 }
 
 export const soundManager = new SoundManager();
 
 export function playFlaskSwirlSound(): void {
   soundManager.playFlaskSwirl();
+}
+
+export function playFlameDipSizzleSound(isFlameActive = true): void {
+  soundManager.playFlameDipSizzle(isFlameActive);
 }

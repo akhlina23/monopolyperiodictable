@@ -41,7 +41,10 @@ import {
   computeNuclideStats,
   generateQuantumConfigForZ,
 } from '../components/chemistry-material/chemistryMaterialData';
-import { buildShellPauliOrbitPlan } from '../components/electron-visualization/OrbitalVisualizer3D';
+import {
+  buildShellPauliOrbitPlan,
+  computeLocalPlanarElectronPosition,
+} from '../components/electron-visualization/OrbitalVisualizer3D';
 import {
   ELECTRON_AFFINITY_DATA_Z1_86,
   getElectronegativityHeatmapColor,
@@ -57,7 +60,13 @@ import {
   NOBLE_GAS_BLOCK_TABLE,
 } from '../components/chemistry-material/SubTabQuantumConfig';
 import { buildSyncedFluidPalette } from '../components/ui/GalaxyBackground';
-import { playFlaskSwirlSound } from '../utils/sound';
+import { playFlameDipSizzleSound, playFlaskSwirlSound } from '../utils/sound';
+import {
+  analyzeChemicalBond,
+  buildElementComparison,
+  FLAME_ACTIVE_PROFILES,
+  getFlameTestProfile,
+} from '../components/chemistry-tools/chemistryToolsData';
 
 describe('V2 Local Multiplayer Auction System', () => {
   function setupOwnedCleanElement() {
@@ -631,21 +640,35 @@ describe('Grade 10 Chemistry Materi Tab: Nuclide Calculator & Quantum Config Gen
     }
   });
 
-  it('alternates shell orbit directions and splits paired electrons into opposite Pauli spins (↑ vs ↓)', () => {
+  it('alternates shell orbital revolution CW/CCW across shells with uniform collision-free spacing within each shell and opposite intrinsic spins (↑ vs ↓)', () => {
     const shell0He = buildShellPauliOrbitPlan(0, 2);
     const shell1Ne = buildShellPauliOrbitPlan(1, 8);
     const shell2Na = buildShellPauliOrbitPlan(2, 1);
+    const shell3Kr = buildShellPauliOrbitPlan(3, 18);
 
-    // Concentric shells alternate primary rotation direction
+    // Concentric shells alternate orbital revolution direction: K CW (-1), L CCW (+1), M CW (-1), N CCW (+1)
     expect(shell0He.primaryDirection).toBe(-1);
     expect(shell1Ne.primaryDirection).toBe(1);
     expect(shell2Na.primaryDirection).toBe(-1);
+    expect(shell3Kr.primaryDirection).toBe(1);
 
-    // Helium 1s² has 1 spin-up and 1 spin-down electron orbiting oppositely
+    // All electrons in the same shell share the exact same orbitalDirection and even angular spacing (no collisions)
+    expect(shell1Ne.electrons).toHaveLength(8);
+    expect(shell1Ne.electrons.every((e) => e.orbitalDirection === 1)).toBe(true);
+    const expectedStep = (Math.PI * 2) / 8;
+    for (let i = 1; i < shell1Ne.electrons.length; i++) {
+      expect(shell1Ne.electrons[i].initialAngle - shell1Ne.electrons[i - 1].initialAngle).toBeCloseTo(
+        expectedStep,
+        8
+      );
+    }
+
+    // Helium 1s² has 1 spin-up (+1/2) and 1 spin-down (-1/2) electron revolving uniformly on Shell K
     expect(shell0He.spinUpAngles).toHaveLength(1);
     expect(shell0He.spinDownAngles).toHaveLength(1);
+    expect(shell0He.electrons.every((e) => e.orbitalDirection === -1)).toBe(true);
 
-    // Neon 2s²2p⁶ has 4 spin-up and 4 spin-down electrons
+    // Neon 2s²2p⁶ has 4 spin-up and 4 spin-down electrons interleaved evenly
     expect(shell1Ne.spinUpAngles).toHaveLength(4);
     expect(shell1Ne.spinDownAngles).toHaveLength(4);
   });
@@ -775,6 +798,91 @@ describe('Grade 10 Chemistry Materi Tab: Nuclide Calculator & Quantum Config Gen
 
     // Safe no-op in headless Node/Vitest environment without Web Audio API
     expect(() => playFlaskSwirlSound()).not.toThrow();
+    expect(() => playFlameDipSizzleSound(true)).not.toThrow();
+  });
+
+  it('locks 3D Gyroscopic electrons strictly onto local planar shell coordinates (y=0, sqrt(x^2+z^2)=r)', () => {
+    const radii = [0.82, 1.35, 2.48, 3.6];
+    const angles = [0, Math.PI / 6, Math.PI / 2, 2.35, -1.7, 5.9];
+    for (const r of radii) {
+      for (const ang of angles) {
+        const [x, y, z] = computeLocalPlanarElectronPosition(r, ang);
+        expect(y).toBe(0);
+        expect(Math.hypot(x, z)).toBeCloseTo(r, 8);
+      }
+    }
+  });
+
+  it('provides authentic Flame Test emission profiles for 10 elements and graceful non-flame-active fallback', () => {
+    expect(FLAME_ACTIVE_PROFILES).toHaveLength(10);
+    const symbols = FLAME_ACTIVE_PROFILES.map((p) => p.symbol);
+    expect(symbols).toEqual(['Li', 'Na', 'K', 'Ca', 'Sr', 'Ba', 'Cu', 'B', 'Cs', 'Rb']);
+
+    const naFlame = getFlameTestProfile(ELEMENTS_BY_ID[11]);
+    expect(naFlame.isFlameActive).toBe(true);
+    expect(naFlame.dominantWavelengthNm).toBe(589);
+    expect(naFlame.scientificNote).toContain('ΔE = hν');
+
+    const cuFlame = getFlameTestProfile(ELEMENTS_BY_ID[29]);
+    expect(cuFlame.isFlameActive).toBe(true);
+    expect(cuFlame.dominantWavelengthNm).toBe(510);
+
+    const feFlame = getFlameTestProfile(ELEMENTS_BY_ID[26]);
+    expect(feFlame.isFlameActive).toBe(false);
+    expect(feFlame.dominantWavelengthNm).toBeNull();
+  });
+
+  it('computes accurate Ionic & Covalent bonds, Lewis bond orders, and 3D Compounds matches', () => {
+    // Na + Cl -> Ionic NaCl (matched to 3D compound 'nacl')
+    const nacl = analyzeChemicalBond(ELEMENTS_BY_ID[11], ELEMENTS_BY_ID[17]);
+    expect(nacl.classification).toBe('ionic');
+    expect(nacl.formula).toBe('NaCl');
+    expect(nacl.ionic?.metalCharge).toBe(1);
+    expect(nacl.ionic?.nonmetalCharge).toBe(-1);
+    expect(nacl.matchedCompound?.id).toBe('nacl');
+
+    // Mg + O -> Ionic MgO (2 electrons transferred)
+    const mgo = analyzeChemicalBond(ELEMENTS_BY_ID[12], ELEMENTS_BY_ID[8]);
+    expect(mgo.classification).toBe('ionic');
+    expect(mgo.formula).toBe('MgO');
+    expect(mgo.ionic?.totalElectronsTransferred).toBe(2);
+
+    // H + O -> Polar Covalent H2O (matched to 'h2o')
+    const h2o = analyzeChemicalBond(ELEMENTS_BY_ID[1], ELEMENTS_BY_ID[8]);
+    expect(h2o.classification).toBe('polar_covalent');
+    expect(h2o.formula).toBe('H₂O');
+    expect(h2o.covalent?.central.symbol).toBe('O');
+    expect(h2o.covalent?.centralLonePairs).toBe(2);
+    expect(h2o.matchedCompound?.id).toBe('h2o');
+
+    // C + O -> Double bond CO2 (matched to 'co2')
+    const co2 = analyzeChemicalBond(ELEMENTS_BY_ID[6], ELEMENTS_BY_ID[8]);
+    expect(co2.formula).toBe('CO₂');
+    expect(co2.covalent?.maxBondOrder).toBe(2);
+    expect(co2.matchedCompound?.id).toBe('co2');
+
+    // N + N -> Nonpolar triple bond N2
+    const n2 = analyzeChemicalBond(ELEMENTS_BY_ID[7], ELEMENTS_BY_ID[7]);
+    expect(n2.classification).toBe('nonpolar_covalent');
+    expect(n2.formula).toBe('N₂');
+    expect(n2.covalent?.maxBondOrder).toBe(3);
+
+    // Noble gas He + Cl -> inert
+    const inert = analyzeChemicalBond(ELEMENTS_BY_ID[2], ELEMENTS_BY_ID[17]);
+    expect(inert.classification).toBe('noble_gas_inert');
+  });
+
+  it('compares two elements accurately across atomic radius, ionization energy, electronegativity, melting/boiling points, and valence electrons', () => {
+    const cmp = buildElementComparison(ELEMENTS_BY_ID[11], ELEMENTS_BY_ID[17]); // Na vs Cl
+    expect(cmp.valenceA).toBe(1);
+    expect(cmp.valenceB).toBe(7);
+
+    const byId = Object.fromEntries(cmp.rows.map((r) => [r.id, r]));
+    expect(byId.atomicRadius.winner).toBe('A'); // Na radius > Cl radius
+    expect(byId.ionizationEnergy.winner).toBe('B'); // Cl IE > Na IE
+    expect(byId.electronegativity.winner).toBe('B'); // Cl EN > Na EN
+    expect(byId.meltingPoint.winner).toBe('A'); // Na melts at 97.7°C > Cl -101.5°C
+    expect(byId.boilingPoint.winner).toBe('A'); // Na boils at 883°C > Cl -34°C
   });
 });
 

@@ -446,11 +446,19 @@ const GYRO_SHELL_TILTS: [number, number, number][] = [
   [0.42, -0.5, -0.88],
 ];
 
+export interface ShellElectronPlanEntry {
+  indexInShell: number;
+  initialAngle: number;
+  orbitalDirection: 1 | -1; // Uniform for all electrons in the same shell (alternates by shell)
+  spin: 1 | -1; // +1 = s=+1/2 (CCW self-spin, ↑), -1 = s=-1/2 (CW self-spin, ↓)
+}
+
 export interface ShellPauliOrbitPlan {
   shellIndex: number;
   primaryDirection: 1 | -1; // -1 = CW (Shell 1, 3, 5, 7), +1 = CCW (Shell 2, 4, 6)
   spinUpAngles: number[];
   spinDownAngles: number[];
+  electrons: ShellElectronPlanEntry[];
 }
 
 export function buildShellPauliOrbitPlan(
@@ -458,20 +466,30 @@ export function buildShellPauliOrbitPlan(
   electronCount: number
 ): ShellPauliOrbitPlan {
   const safeCount = Math.max(0, Math.round(electronCount));
-  // Alternate primary orbit direction between concentric shells: Shell 1 CW (-1), Shell 2 CCW (+1), ...
+  // Alternate orbital revolution direction per shell ("selang-seling per kulit"):
+  // Shell 1 (K, idx 0): CW (-1), Shell 2 (L, idx 1): CCW (+1), Shell 3 (M, idx 2): CW (-1), ...
   const primaryDirection: 1 | -1 = shellIndex % 2 === 0 ? -1 : 1;
-  const spinUpCount = Math.ceil(safeCount / 2);
-  const spinDownCount = Math.floor(safeCount / 2);
 
   const spinUpAngles: number[] = [];
-  for (let i = 0; i < spinUpCount; i++) {
-    spinUpAngles.push((i / Math.max(1, spinUpCount)) * Math.PI * 2);
-  }
-
   const spinDownAngles: number[] = [];
-  const halfStepOffset = Math.PI / Math.max(1, spinDownCount);
-  for (let i = 0; i < spinDownCount; i++) {
-    spinDownAngles.push((i / Math.max(1, spinDownCount)) * Math.PI * 2 + halfStepOffset);
+  const electrons: ShellElectronPlanEntry[] = [];
+
+  // Every electron in the same shell is evenly spaced around 2π and shares the EXACT same orbitalDirection
+  // so electrons on the same shell never collide or pass through each other.
+  for (let i = 0; i < safeCount; i++) {
+    const angle = (i / Math.max(1, safeCount)) * Math.PI * 2;
+    const spin: 1 | -1 = i % 2 === 0 ? 1 : -1;
+    if (spin === 1) {
+      spinUpAngles.push(angle);
+    } else {
+      spinDownAngles.push(angle);
+    }
+    electrons.push({
+      indexInShell: i,
+      initialAngle: angle,
+      orbitalDirection: primaryDirection,
+      spin,
+    });
   }
 
   return {
@@ -479,7 +497,122 @@ export function buildShellPauliOrbitPlan(
     primaryDirection,
     spinUpAngles,
     spinDownAngles,
+    electrons,
   };
+}
+
+export function computeLocalPlanarElectronPosition(
+  radius: number,
+  angle: number
+): [number, number, number] {
+  return [radius * Math.cos(angle), 0, radius * Math.sin(angle)];
+}
+
+/**
+ * Procedural CanvasTexture with high-contrast equatorial band & meridian stripes
+ * so local self-axis rotation (rotation.y) is unmistakably visible on each electron sphere.
+ */
+function createElectronSpinTexture(spin: 1 | -1): THREE.CanvasTexture | null {
+  if (typeof document === 'undefined') return null;
+  const width = 128;
+  const height = 64;
+  const canvas = document.createElement('canvas');
+  canvas.width = width;
+  canvas.height = height;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return null;
+
+  const isUp = spin === 1;
+  // Base pole-to-equator shading
+  const grad = ctx.createLinearGradient(0, 0, 0, height);
+  if (isUp) {
+    // s = +1/2: Luminous cyan with crisp white/ice-blue stripes
+    grad.addColorStop(0, '#0284C7');
+    grad.addColorStop(0.25, '#38BDF8');
+    grad.addColorStop(0.5, '#7DD3FC');
+    grad.addColorStop(0.75, '#38BDF8');
+    grad.addColorStop(1, '#0284C7');
+  } else {
+    // s = -1/2: Warm amber with crisp gold/cream stripes
+    grad.addColorStop(0, '#B45309');
+    grad.addColorStop(0.25, '#F59E0B');
+    grad.addColorStop(0.5, '#FCD34D');
+    grad.addColorStop(0.75, '#F59E0B');
+    grad.addColorStop(1, '#B45309');
+  }
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, width, height);
+
+  // Crisp luminous equatorial band
+  ctx.fillStyle = isUp ? 'rgba(224, 242, 254, 0.88)' : 'rgba(254, 243, 199, 0.88)';
+  ctx.fillRect(0, height * 0.5 - 3.5, width, 7);
+
+  // Two opposing bold meridian stripes (0° and 180°) + subtle 90°/270° accents for clear axial spin perception
+  ctx.fillStyle = isUp ? '#FFFFFF' : '#FFFBEB';
+  ctx.fillRect(10, 0, 10, height);
+  ctx.fillRect(width * 0.5 + 10, 0, 10, height);
+
+  ctx.fillStyle = isUp ? 'rgba(186, 230, 253, 0.72)' : 'rgba(253, 230, 138, 0.72)';
+  ctx.fillRect(width * 0.25 + 12, 0, 5, height);
+  ctx.fillRect(width * 0.75 + 12, 0, 5, height);
+
+  // Subtle darker contrast flanks next to primary meridians to sharpen self-spin motion read
+  ctx.fillStyle = isUp ? 'rgba(12, 74, 110, 0.85)' : 'rgba(120, 53, 15, 0.85)';
+  ctx.fillRect(3, 0, 7, height);
+  ctx.fillRect(width * 0.5 + 3, 0, 7, height);
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 4;
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.ClampToEdgeWrapping;
+  tex.minFilter = THREE.LinearFilter;
+  tex.magFilter = THREE.LinearFilter;
+  tex.needsUpdate = true;
+  return tex;
+}
+
+/**
+ * Shared unit-radius 4-arc dashed equatorial ring geometry (y = 0) surrounding each electron
+ * to visualize brisk local CCW (+1/2) vs CW (-1/2) intrinsic self-rotation.
+ */
+function createMicroSpinHaloGeometry(): THREE.BufferGeometry {
+  const positions: number[] = [];
+  const arcCount = 4;
+  const subSegments = 6;
+  const arcSpan = Math.PI * 0.31; // ~56° solid arc + ~34° gap per quadrant
+
+  for (let a = 0; a < arcCount; a++) {
+    const startAngle = (a / arcCount) * Math.PI * 2;
+    for (let s = 0; s < subSegments; s++) {
+      const t0 = startAngle + (s / subSegments) * arcSpan;
+      const t1 = startAngle + ((s + 1) / subSegments) * arcSpan;
+      positions.push(
+        Math.cos(t0),
+        0,
+        Math.sin(t0),
+        Math.cos(t1),
+        0,
+        Math.sin(t1)
+      );
+    }
+  }
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  return geo;
+}
+
+// Brisk, clearly perceptible self-axis spin speed (rad/s) faster than shell orbital revolution
+const SELF_SPIN_RAD_PER_SEC = 4.8;
+
+export interface ShellElectronNode {
+  key: string;
+  shellIdx: number;
+  spin: 1 | -1; // +1 = s=+1/2 (CCW self-spin, ↑), -1 = s=-1/2 (CW self-spin, ↓)
+  initialAngle: number;
+  orbitalVelocity: number; // identical for every electron on the same shell; alternates sign across shells
+  selfSpinVelocity: number; // local axis rotation.y velocity (+4.8 CCW for +1/2, -4.8 CW for -1/2)
 }
 
 const ShellModel3D: React.FC<{
@@ -513,13 +646,49 @@ const ShellModel3D: React.FC<{
     [shells]
   );
 
+  // Shared procedural surface textures & micro equatorial spin halo geometry (disposed cleanly on unmount)
+  const { spinUpTexture, spinDownTexture, microHaloGeo } = useMemo(() => {
+    return {
+      spinUpTexture: createElectronSpinTexture(1),
+      spinDownTexture: createElectronSpinTexture(-1),
+      microHaloGeo: createMicroSpinHaloGeometry(),
+    };
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      spinUpTexture?.dispose();
+      spinDownTexture?.dispose();
+      microHaloGeo.dispose();
+    };
+  }, [spinUpTexture, spinDownTexture, microHaloGeo]);
+
+  // Build direct electron descriptors per shell:
+  // - Same shell = identical orbitalVelocity (alternates CW/CCW between shells) -> zero collisions!
+  // - Opposite intrinsic spin (+1/2 vs -1/2) = opposite local-axis selfSpinVelocity
+  const shellElectrons = useMemo<ShellElectronNode[][]>(() => {
+    return pauliPlans.map((plan, shellIdx) => {
+      const baseSpeed = 1.45 / (shellIdx * 0.72 + 1);
+      const uniformShellVelocity = baseSpeed * plan.primaryDirection;
+      return plan.electrons.map((entry) => ({
+        key: `s${shellIdx}-e${entry.indexInShell}`,
+        shellIdx,
+        spin: entry.spin,
+        initialAngle: entry.initialAngle,
+        orbitalVelocity: uniformShellVelocity,
+        selfSpinVelocity: entry.spin * SELF_SPIN_RAD_PER_SEC,
+      }));
+    });
+  }, [pauliPlans]);
+
   const outerRef = useRef<THREE.Group>(null);
   const shellsScaleRef = useRef<THREE.Group>(null);
   const prevOuterRadiusRef = useRef<number>(metrics.outerShellRadius);
   const transitionScaleRef = useRef<number>(1);
   const tiltGroupRefs = useRef<(THREE.Group | null)[]>([]);
-  const spinUpGroupRefs = useRef<(THREE.Group | null)[]>([]);
-  const spinDownGroupRefs = useRef<(THREE.Group | null)[]>([]);
+  const electronGroupRefs = useRef<Record<string, THREE.Group | null>>({});
+  const electronSpinRefs = useRef<Record<string, THREE.Group | null>>({});
+  const orbitClockRef = useRef<number>(0);
 
   // Smoothly animate visible expansion/contraction when switching between elements of different radii
   useEffect(() => {
@@ -553,6 +722,11 @@ const ShellModel3D: React.FC<{
       outerRef.current.rotation.y += dt * 0.08;
     }
 
+    if (autoRotate) {
+      orbitClockRef.current += dt;
+    }
+    const elapsed = orbitClockRef.current;
+
     if (shellsScaleRef.current && Math.abs(transitionScaleRef.current - 1) > 0.0005) {
       transitionScaleRef.current = THREE.MathUtils.damp(transitionScaleRef.current, 1, 7.5, dt);
       shellsScaleRef.current.scale.setScalar(transitionScaleRef.current);
@@ -564,7 +738,7 @@ const ShellModel3D: React.FC<{
     // Smooth ~0.6-0.8s quaternion interpolation between Planar [0,0,0] and Gyroscopic 3D tilts
     const slerpAlpha = 1 - Math.exp(-5.4 * dt);
 
-    pauliPlans.forEach((plan, idx) => {
+    shellElectrons.forEach((nodes, idx) => {
       const tiltGrp = tiltGroupRefs.current[idx];
       if (tiltGrp) {
         if (isGyroscopic) {
@@ -581,16 +755,23 @@ const ShellModel3D: React.FC<{
         }
       }
 
-      if (autoRotate) {
-        const baseSpeed = 1.45 / (idx * 0.72 + 1);
-        const upGrp = spinUpGroupRefs.current[idx];
-        const downGrp = spinDownGroupRefs.current[idx];
-        // Spin-up (s = +1/2) orbits in shell's primary direction; Spin-down (s = -1/2) orbits in the opposite direction
-        if (upGrp) {
-          upGrp.rotation.y += dt * baseSpeed * plan.primaryDirection;
+      const radius =
+        metrics.shellRadii[idx] ??
+        Math.max(metrics.nucleusTargetRadius + 0.2, 0.65 + idx * 0.35);
+
+      // 1. Update every electron's orbital position strictly on its tilted shell's local XZ plane (y = 0)
+      // 2. Rotate each electron (+ micro spin halo when visible) briskly on its own local Y-axis for intrinsic spin
+      //    Unconditionally active from frame 1 in both Planar and 3D Gyroscopic modes.
+      for (let i = 0; i < nodes.length; i++) {
+        const node = nodes[i];
+        const electronGrp = electronGroupRefs.current[node.key];
+        if (electronGrp) {
+          const angle = node.initialAngle + elapsed * node.orbitalVelocity;
+          electronGrp.position.set(radius * Math.cos(angle), 0, radius * Math.sin(angle));
         }
-        if (downGrp) {
-          downGrp.rotation.y -= dt * (baseSpeed * 0.96) * plan.primaryDirection;
+        const spinGrp = electronSpinRefs.current[node.key];
+        if (spinGrp) {
+          spinGrp.rotation.y = (elapsed * node.selfSpinVelocity) % (Math.PI * 2);
         }
       }
     });
@@ -598,9 +779,9 @@ const ShellModel3D: React.FC<{
 
   const hitSphereRadius = metrics.outerShellRadius + 0.18;
   const electronBaseSize = THREE.MathUtils.clamp(
-    0.042 + metrics.outerShellRadius * 0.009,
-    0.045,
-    0.072
+    0.044 + metrics.outerShellRadius * 0.0095,
+    0.048,
+    0.076
   );
 
   return (
@@ -630,18 +811,19 @@ const ShellModel3D: React.FC<{
       </group>
 
       <group ref={shellsScaleRef}>
-        {pauliPlans.map((plan, shellIdx) => {
+        {shellElectrons.map((nodes, shellIdx) => {
           const radius =
             metrics.shellRadii[shellIdx] ??
             Math.max(metrics.nucleusTargetRadius + 0.2, 0.65 + shellIdx * 0.35);
           const isSelected = selectedShellIdx === shellIdx;
           const ringColor = isSelected ? '#F59E0B' : '#38BDF8';
-          const sphereR = isSelected ? electronBaseSize * 1.2 : electronBaseSize;
-          const hasPairedDown = plan.spinDownAngles.length > 0;
-          const laneDelta = hasPairedDown ? Math.min(0.024, radius * 0.032) : 0;
-          const shaftLen = sphereR * 1.95;
-          const coneR = sphereR * 0.62;
-          const coneH = sphereR * 1.15;
+          const sphereR = isSelected ? electronBaseSize * 1.18 : electronBaseSize;
+          const haloScale = sphereR * 1.62;
+          // Through-center polar magnetic dipole needle dimensions
+          const needleShaftLen = sphereR * 3.4;
+          const needleConeR = sphereR * 0.56;
+          const needleConeH = sphereR * 1.12;
+          const needleTipY = needleShaftLen * 0.5 + needleConeH * 0.42;
 
           return (
             <group
@@ -650,7 +832,7 @@ const ShellModel3D: React.FC<{
                 tiltGroupRefs.current[shellIdx] = el;
               }}
             >
-              {/* Electron Shell Orbit Ring */}
+              {/* Electron Shell Orbit Ring on exact local XZ plane (y = 0) */}
               <mesh
                 rotation={[Math.PI / 2, 0, 0]}
                 onClick={(e) => handleAtomClick(e, shellIdx)}
@@ -670,91 +852,95 @@ const ShellModel3D: React.FC<{
                 />
               </mesh>
 
-              {/* Spin-Up Electrons (s = +1/2, ↑ Amber-Gold) orbiting in primary shell direction */}
-              <group
-                ref={(el) => {
-                  spinUpGroupRefs.current[shellIdx] = el;
-                }}
-              >
-                {plan.spinUpAngles.map((angle, eIdx) => {
-                  const rUp = radius + laneDelta;
-                  return (
+              {/* Direct electron children locked strictly to local planar coords (r*cos(θ), 0, r*sin(θ)) */}
+              {nodes.map((node) => {
+                const isUp = node.spin === 1;
+                const initialPos = computeLocalPlanarElectronPosition(radius, node.initialAngle);
+                const tex = isUp ? spinUpTexture : spinDownTexture;
+                return (
+                  <group
+                    key={node.key}
+                    ref={(el) => {
+                      if (el) {
+                        electronGroupRefs.current[node.key] = el;
+                      } else {
+                        delete electronGroupRefs.current[node.key];
+                      }
+                    }}
+                    position={initialPos}
+                    onClick={(e) => handleAtomClick(e, shellIdx)}
+                  >
+                    {/* Self-Axis Spinning Group: rotates briskly CCW (+1/2) or CW (-1/2) on local Y */}
                     <group
-                      key={`up-${eIdx}`}
-                      position={[Math.cos(angle) * rUp, 0, Math.sin(angle) * rUp]}
-                      onClick={(e) => handleAtomClick(e, shellIdx)}
+                      ref={(el) => {
+                        if (el) {
+                          electronSpinRefs.current[node.key] = el;
+                        } else {
+                          delete electronSpinRefs.current[node.key];
+                        }
+                      }}
                     >
+                      {/* Always-Visible Textured Electron Sphere with Equatorial Band & Meridian Stripes */}
                       <mesh>
-                        <sphereGeometry args={[sphereR, 12, 12]} />
+                        <sphereGeometry args={[sphereR, 16, 12]} />
                         <meshStandardMaterial
-                          color="#FBBF24"
-                          emissive="#F59E0B"
-                          emissiveIntensity={isSelected ? 1.4 : 1.05}
+                          map={tex ?? undefined}
+                          color={tex ? '#FFFFFF' : isUp ? '#38BDF8' : '#FBBF24'}
+                          emissive={isUp ? '#0284C7' : '#D97706'}
+                          emissiveIntensity={isSelected ? 0.34 : 0.24}
+                          roughness={0.32}
+                          metalness={0.12}
                         />
                       </mesh>
-                      {/* Spin-Up Arrow Indicator (↑ +Y) when enabled */}
+
+                      {/* Micro Dashed Equatorial Spin Halo (Tied to Spin Arrows toggle, Default OFF) */}
                       {showSpinArrows && (
-                        <>
-                          <mesh position={[0, shaftLen * 0.55, 0]}>
-                            <cylinderGeometry args={[sphereR * 0.22, sphereR * 0.22, shaftLen, 6]} />
-                            <meshBasicMaterial color="#FDE68A" />
-                          </mesh>
-                          <mesh position={[0, shaftLen + coneH * 0.45, 0]}>
-                            <coneGeometry args={[coneR, coneH, 8]} />
-                            <meshBasicMaterial color="#F59E0B" />
-                          </mesh>
-                        </>
+                        <lineSegments
+                          geometry={microHaloGeo}
+                          scale={[haloScale, haloScale, haloScale]}
+                        >
+                          <lineBasicMaterial
+                            color={isUp ? '#7DD3FC' : '#FDE68A'}
+                            transparent
+                            opacity={isSelected ? 0.88 : 0.65}
+                          />
+                        </lineSegments>
                       )}
                     </group>
-                  );
-                })}
-              </group>
 
-              {/* Spin-Down Electrons (s = -1/2, ↓ Sky Cyan) orbiting in OPPOSITE direction */}
-              {hasPairedDown && (
-                <group
-                  ref={(el) => {
-                    spinDownGroupRefs.current[shellIdx] = el;
-                  }}
-                  rotation={isGyroscopic ? [0.14, 0, -0.1] : [0, 0, 0]}
-                >
-                  {plan.spinDownAngles.map((angle, eIdx) => {
-                    const rDown = Math.max(metrics.nucleusTargetRadius + 0.08, radius - laneDelta);
-                    return (
-                      <group
-                        key={`down-${eIdx}`}
-                        position={[Math.cos(angle) * rDown, 0, Math.sin(angle) * rDown]}
-                        onClick={(e) => handleAtomClick(e, shellIdx)}
-                      >
-                        <mesh>
-                          <sphereGeometry args={[sphereR, 12, 12]} />
-                          <meshStandardMaterial
-                            color="#38BDF8"
-                            emissive="#0EA5E9"
-                            emissiveIntensity={isSelected ? 1.4 : 1.05}
+                    {/* Polar Magnetic Dipole Axis Needle passing straight through sphere center (Spin Arrows Toggle) */}
+                    {showSpinArrows && isUp && (
+                      <>
+                        <mesh position={[0, 0, 0]}>
+                          <cylinderGeometry
+                            args={[sphereR * 0.16, sphereR * 0.16, needleShaftLen, 6]}
                           />
+                          <meshBasicMaterial color="#E0F2FE" />
                         </mesh>
-                        {/* Spin-Down Arrow Indicator (↓ -Y) when enabled */}
-                        {showSpinArrows && (
-                          <>
-                            <mesh position={[0, -shaftLen * 0.55, 0]}>
-                              <cylinderGeometry args={[sphereR * 0.22, sphereR * 0.22, shaftLen, 6]} />
-                              <meshBasicMaterial color="#BAE6FD" />
-                            </mesh>
-                            <mesh
-                              position={[0, -(shaftLen + coneH * 0.45), 0]}
-                              rotation={[Math.PI, 0, 0]}
-                            >
-                              <coneGeometry args={[coneR, coneH, 8]} />
-                              <meshBasicMaterial color="#38BDF8" />
-                            </mesh>
-                          </>
-                        )}
-                      </group>
-                    );
-                  })}
-                </group>
-              )}
+                        <mesh position={[0, needleTipY, 0]}>
+                          <coneGeometry args={[needleConeR, needleConeH, 8]} />
+                          <meshBasicMaterial color="#38BDF8" />
+                        </mesh>
+                      </>
+                    )}
+
+                    {showSpinArrows && !isUp && (
+                      <>
+                        <mesh position={[0, 0, 0]}>
+                          <cylinderGeometry
+                            args={[sphereR * 0.16, sphereR * 0.16, needleShaftLen, 6]}
+                          />
+                          <meshBasicMaterial color="#FEF3C7" />
+                        </mesh>
+                        <mesh position={[0, -needleTipY, 0]} rotation={[Math.PI, 0, 0]}>
+                          <coneGeometry args={[needleConeR, needleConeH, 8]} />
+                          <meshBasicMaterial color="#FBBF24" />
+                        </mesh>
+                      </>
+                    )}
+                  </group>
+                );
+              })}
             </group>
           );
         })}
@@ -1190,15 +1376,17 @@ export const OrbitalVisualizer3D: React.FC<OrbitalVisualizer3DProps> = ({ elemen
               </button>
 
               {showSpinArrows && (
-                <div className="px-2.5 py-1 rounded-md bg-[#10121B]/90 border border-white/10 text-[10px] font-mono text-[#C7CAD6] flex items-center gap-2.5 pointer-events-none">
-                  <span className="flex items-center gap-1 text-[#FBBF24] font-bold">
+                <div className="px-2.5 py-1 rounded-md bg-[#10121B]/90 border border-white/10 text-[10px] font-mono text-[#C7CAD6] flex flex-wrap items-center gap-2 pointer-events-none max-w-[360px]">
+                  <span className="flex items-center gap-1 text-[#38BDF8] font-bold">
                     ↑ s = +½
                   </span>
                   <span className="text-white/25">|</span>
-                  <span className="flex items-center gap-1 text-[#38BDF8] font-bold">
-                    ↓ s = −½
+                  <span className="flex items-center gap-1 text-[#FBBF24] font-bold">
+                    ↓ s = -½
                   </span>
-                  <span className="text-[#A6A9B7] hidden sm:inline">· Opposite Pauli Orbits</span>
+                  <span className="text-[#A6A9B7]">
+                    · Rotasi Poros Elektron (Revolusi Selang-Seling per Kulit)
+                  </span>
                 </div>
               )}
             </>
@@ -1277,8 +1465,8 @@ export const OrbitalVisualizer3D: React.FC<OrbitalVisualizer3DProps> = ({ elemen
             aria-pressed={showSpinArrows}
             title={
               showSpinArrows
-                ? 'Hide 3D electron spin arrows (↑ / ↓)'
-                : 'Show 3D electron spin arrows (↑ / ↓)'
+                ? 'Hide 3D electron spin arrows (↑ / ↓) & equatorial spin halos'
+                : 'Show 3D electron spin arrows (↑ / ↓) & equatorial spin halos'
             }
             className={`px-2 py-1 rounded flex items-center gap-1 cursor-pointer whitespace-nowrap transition-colors ${
               showSpinArrows
