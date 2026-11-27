@@ -613,7 +613,9 @@ export const CompoundViewer3D: React.FC<CompoundViewer3DProps> = ({
           shadows={!isSoftwareGl}
           dpr={[1, 2]}
           camera={{ position: [4.5, 3.2, 5.8], fov: 40, near: 0.1, far: 100 }}
+          gl={{ alpha: false, antialias: true, powerPreference: 'high-performance' }}
           onCreated={({ gl }) => {
+            gl.setClearColor('#07080F', 1);
             gl.toneMapping = THREE.ACESFilmicToneMapping;
             gl.toneMappingExposure = 1.05;
             gl.domElement.addEventListener('webglcontextlost', (e) => {
@@ -625,7 +627,7 @@ export const CompoundViewer3D: React.FC<CompoundViewer3DProps> = ({
             });
           }}
         >
-          <color attach="background" args={['#09090D']} />
+          <color attach="background" args={['#07080F']} />
           <StudioEnv onSoftwareGl={setIsSoftwareGl} />
           <ambientLight intensity={0.45} color="#CBD5E1" />
           <directionalLight position={[6, 9, 6]} intensity={1.45} color="#FFF7ED" />

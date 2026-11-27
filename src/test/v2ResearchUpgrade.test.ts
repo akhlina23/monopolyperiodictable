@@ -36,6 +36,28 @@ import {
   COMPOUND_STRUCTURES,
   getCompoundStructure3D,
 } from '../data/compoundStructures';
+import {
+  ATOMIC_THEORIES,
+  computeNuclideStats,
+  generateQuantumConfigForZ,
+} from '../components/chemistry-material/chemistryMaterialData';
+import { buildShellPauliOrbitPlan } from '../components/electron-visualization/OrbitalVisualizer3D';
+import {
+  ELECTRON_AFFINITY_DATA_Z1_86,
+  getElectronegativityHeatmapColor,
+  IONIZATION_ENERGY_DATA_Z1_20,
+  PAULING_EN_BY_Z,
+} from '../components/chemistry-material/PeriodicTrendVisualizations';
+import {
+  buildSloshWavePaths,
+  deriveFlaskReagentPalette,
+} from '../components/ui/InteractiveErlenmeyerFlask';
+import {
+  computeMadelungReturnGeometry,
+  NOBLE_GAS_BLOCK_TABLE,
+} from '../components/chemistry-material/SubTabQuantumConfig';
+import { buildSyncedFluidPalette } from '../components/ui/GalaxyBackground';
+import { playFlaskSwirlSound } from '../utils/sound';
 
 describe('V2 Local Multiplayer Auction System', () => {
   function setupOwnedCleanElement() {
@@ -551,6 +573,211 @@ describe('3D Electron Tab: Dynamic Atomic Radius & R ∝ A^(1/3) Nucleus Scaling
     });
   });
 });
+
+describe('Grade 10 Chemistry Materi Tab: Nuclide Calculator & Quantum Config Generator', () => {
+  it('computes neutral atom, anion (Cl-), and cation (Al3+) statistics accurately', () => {
+    const clNeutral = computeNuclideStats(17, 18, 0);
+    expect(clNeutral.massNumber).toBe(35);
+    expect(clNeutral.protons).toBe(17);
+    expect(clNeutral.neutrons).toBe(18);
+    expect(clNeutral.electrons).toBe(17);
+    expect(clNeutral.ionType).toBe('Netral');
+
+    const clAnion = computeNuclideStats(17, 18, -1);
+    expect(clAnion.electrons).toBe(18);
+    expect(clAnion.ionType).toBe('Anion');
+    expect(clAnion.chargeDisplay).toBe('−');
+
+    const alCation = computeNuclideStats(13, 14, 3);
+    expect(alCation.massNumber).toBe(27);
+    expect(alCation.electrons).toBe(10);
+    expect(alCation.ionType).toBe('Kation');
+    expect(alCation.chargeDisplay).toBe('3+');
+  });
+
+  it('generates Aufbau vs Urutan Kulit configs, d5/d10 exceptions, and exact last-electron (n,l,m,s) for all 118 elements', () => {
+    // All 5 atomic theories present with portraits
+    expect(ATOMIC_THEORIES).toHaveLength(5);
+    expect(ATOMIC_THEORIES[4].scientists).toHaveLength(2); // Heisenberg + Schrodinger
+
+    // Chlorine (Z=17): 3p5 -> n=3, l=1, m=0, s=-1/2
+    const cl = generateQuantumConfigForZ(17);
+    expect(cl.nobleGasAufbau).toBe('[Ne] 3s² 3p⁵');
+    expect(cl.lastElectron).toMatchObject({ n: 3, l: 1, m: 0, s: -0.5 });
+
+    // Chromium (Z=24): half-filled d5 exception, Aufbau vs Shell order toggle
+    const cr = generateQuantumConfigForZ(24);
+    expect(cr.isAnomaly).toBe(true);
+    expect(cr.nobleGasAufbau).toBe('[Ar] 4s¹ 3d⁵');
+    expect(cr.nobleGasShellOrder).toBe('[Ar] 3d⁵ 4s¹');
+    expect(cr.lastElectron).toMatchObject({ n: 3, l: 2, m: 2, s: 0.5 });
+
+    // Copper (Z=29): full d10 exception
+    const cu = generateQuantumConfigForZ(29);
+    expect(cu.isAnomaly).toBe(true);
+    expect(cu.nobleGasAufbau).toBe('[Ar] 4s¹ 3d¹⁰');
+    expect(cu.nobleGasShellOrder).toBe('[Ar] 3d¹⁰ 4s¹');
+    expect(cu.lastElectron).toMatchObject({ n: 3, l: 2, m: 2, s: -0.5 });
+
+    // Verify all Z=1..118 sum to exact Z electrons and have valid (n, l, m, s)
+    for (let z = 1; z <= 118; z++) {
+      const cfg = generateQuantumConfigForZ(z);
+      const totalE = cfg.aufbauSubshells.reduce((sum, s) => sum + s.electrons, 0);
+      expect(totalE).toBe(z);
+      expect(cfg.lastElectron.n).toBeGreaterThanOrEqual(1);
+      expect(cfg.lastElectron.l).toBeGreaterThanOrEqual(0);
+      expect(Math.abs(cfg.lastElectron.m)).toBeLessThanOrEqual(cfg.lastElectron.l);
+      expect([0.5, -0.5]).toContain(cfg.lastElectron.s);
+    }
+  });
+
+  it('alternates shell orbit directions and splits paired electrons into opposite Pauli spins (↑ vs ↓)', () => {
+    const shell0He = buildShellPauliOrbitPlan(0, 2);
+    const shell1Ne = buildShellPauliOrbitPlan(1, 8);
+    const shell2Na = buildShellPauliOrbitPlan(2, 1);
+
+    // Concentric shells alternate primary rotation direction
+    expect(shell0He.primaryDirection).toBe(-1);
+    expect(shell1Ne.primaryDirection).toBe(1);
+    expect(shell2Na.primaryDirection).toBe(-1);
+
+    // Helium 1s² has 1 spin-up and 1 spin-down electron orbiting oppositely
+    expect(shell0He.spinUpAngles).toHaveLength(1);
+    expect(shell0He.spinDownAngles).toHaveLength(1);
+
+    // Neon 2s²2p⁶ has 4 spin-up and 4 spin-down electrons
+    expect(shell1Ne.spinUpAngles).toHaveLength(4);
+    expect(shell1Ne.spinDownAngles).toHaveLength(4);
+  });
+
+  it('provides accurate AE (Z=1-86), EI (Z=1-20 kJ/mol & eV anomalies), and Pauling EN heatmap data', () => {
+    expect(ELECTRON_AFFINITY_DATA_Z1_86).toHaveLength(86);
+    const clAe = ELECTRON_AFFINITY_DATA_Z1_86.find((p) => p.symbol === 'Cl')!;
+    const fAe = ELECTRON_AFFINITY_DATA_Z1_86.find((p) => p.symbol === 'F')!;
+    const neAe = ELECTRON_AFFINITY_DATA_Z1_86.find((p) => p.symbol === 'Ne')!;
+    expect(clAe.eaEv).toBeGreaterThan(3.5);
+    expect(fAe.isHalogen).toBe(true);
+    expect(neAe.isNobleGas).toBe(true);
+    expect(neAe.eaEv).toBe(0);
+
+    expect(IONIZATION_ENERGY_DATA_Z1_20).toHaveLength(20);
+    const bySym = Object.fromEntries(IONIZATION_ENERGY_DATA_Z1_20.map((p) => [p.symbol, p]));
+    // Verify all 4 required periodic anomalies in both kJ/mol and eV
+    expect(bySym.Be.eiKjMol).toBeGreaterThan(bySym.B.eiKjMol);
+    expect(bySym.Be.eiEv).toBeGreaterThan(bySym.B.eiEv);
+    expect(bySym.N.eiKjMol).toBeGreaterThan(bySym.O.eiKjMol);
+    expect(bySym.N.eiEv).toBeGreaterThan(bySym.O.eiEv);
+    expect(bySym.Mg.eiKjMol).toBeGreaterThan(bySym.Al.eiKjMol);
+    expect(bySym.P.eiKjMol).toBeGreaterThan(bySym.S.eiKjMol);
+    expect(bySym.He.eiKjMol).toBeGreaterThan(bySym.Ne.eiKjMol);
+
+    // Pauling EN Heatmap checks: Fr = 0.7, F = 4.0, Noble Gases = null
+    expect(PAULING_EN_BY_Z[87]).toBe(0.7);
+    expect(PAULING_EN_BY_Z[9]).toBe(4.0);
+    expect(PAULING_EN_BY_Z[2]).toBeNull();
+    expect(PAULING_EN_BY_Z[10]).toBeNull();
+    expect(getElectronegativityHeatmapColor(4.0).text).toBe('#FFFFFF');
+    expect(getElectronegativityHeatmapColor(0.7).text).toBe('#181004');
+  });
+
+  it('derives dynamic Erlenmeyer flask reagent palettes per category and builds sloshing dual-wave paths', () => {
+    const postTransition = deriveFlaskReagentPalette('Logam pascatransisi');
+    const alkali = deriveFlaskReagentPalette('Logam alkali');
+    const lanthanide = deriveFlaskReagentPalette('Lantanida');
+    const fallback = deriveFlaskReagentPalette(undefined);
+
+    expect(postTransition.baseHex).toBe('#10B981');
+    expect(alkali.baseHex).toBe('#FF6B6B');
+    expect(lanthanide.baseHex).toBe('#06B6D4');
+    expect(fallback.baseHex).toBe('#7029FF');
+    expect(postTransition.glowRgba).toContain('rgba(');
+    expect(postTransition.deepHex).toMatch(/^#[0-9a-f]{6}$/i);
+
+    const idleWaves = buildSloshWavePaths(0.4, 2.8, 0);
+    const activeSwirlWaves = buildSloshWavePaths(1.8, 11.4, 0.9);
+    expect(idleWaves.frontWavePath.startsWith('M 16 ')).toBe(true);
+    expect(idleWaves.frontWavePath.endsWith('L 194 232 L 16 232 Z')).toBe(true);
+    expect(idleWaves.backWavePath).not.toBe(idleWaves.frontWavePath);
+    expect(activeSwirlWaves.foamRimPath).not.toBe(idleWaves.foamRimPath);
+  });
+
+  it('computes strictly parallel downward Madelung dashed return lines with full orbital node clearance and complete Noble Gas table', () => {
+    const geom = computeMadelungReturnGeometry();
+    expect(geom.diagonals).toHaveLength(8);
+    expect(geom.returnPaths).toHaveLength(7);
+    // Normal must point strictly down-right into the corridor below diagonal k
+    expect(geom.nx).toBeGreaterThan(0);
+    expect(geom.ny).toBeGreaterThan(0);
+
+    const pointToSegmentDist = (
+      px: number,
+      py: number,
+      ax: number,
+      ay: number,
+      bx: number,
+      by: number
+    ) => {
+      const abx = bx - ax;
+      const aby = by - ay;
+      const lenSq = abx * abx + aby * aby;
+      const t = lenSq > 0 ? Math.max(0, Math.min(1, ((px - ax) * abx + (py - ay) * aby) / lenSq)) : 0;
+      return Math.hypot(px - (ax + abx * t), py - (ay + aby * t));
+    };
+
+    for (const ret of geom.returnPaths) {
+      // Curves strictly downward from tip p0 into the empty corridor below diagonal k
+      expect(ret.p1.y).toBeGreaterThan(ret.p0.y);
+      expect(ret.p1.x).toBeGreaterThan(ret.p0.x);
+
+      // Straight corridor segment p1 -> p2 is strictly parallel to solid diagonal (ux, uy)
+      const dx = ret.p2.x - ret.p1.x;
+      const dy = ret.p2.y - ret.p1.y;
+      const segLen = Math.hypot(dx, dy);
+      expect(segLen).toBeGreaterThan(10);
+      const cross = Math.abs((dx / segLen) * geom.uy - (dy / segLen) * geom.ux);
+      expect(cross).toBeLessThan(1e-6);
+
+      // Zero intersection with any orbital node circle
+      for (const node of geom.nodePositions) {
+        const dist = pointToSegmentDist(
+          node.x,
+          node.y,
+          ret.p1.x,
+          ret.p1.y,
+          ret.p2.x,
+          ret.p2.y
+        );
+        expect(dist).toBeGreaterThan(geom.nodeRadius + 2);
+      }
+    }
+
+    // Complete 7-period Noble Gas shorthand mapping (He..Og)
+    expect(NOBLE_GAS_BLOCK_TABLE.map((row) => row.symbol)).toEqual([
+      'He',
+      'Ne',
+      'Ar',
+      'Kr',
+      'Xe',
+      'Rn',
+      'Og',
+    ]);
+    expect(NOBLE_GAS_BLOCK_TABLE.map((row) => row.z)).toEqual([2, 10, 18, 36, 54, 86, 118]);
+  });
+
+  it('blends active element hex with deep cosmic blue in fluid palette and executes Web Audio flask swirl safely', () => {
+    const emeraldPalette = buildSyncedFluidPalette('#10B981');
+    expect(emeraldPalette.primaryBand[0][1]).toBeGreaterThan(0.65); // dominant emerald green channel
+    expect(emeraldPalette.cosmicDepthBand[0][2]).toBeGreaterThan(0.75); // deep cosmic blue anchor
+    expect(emeraldPalette.all.length).toBeGreaterThanOrEqual(8);
+
+    const fallbackPalette = buildSyncedFluidPalette(undefined);
+    expect(fallbackPalette.all.length).toBeGreaterThanOrEqual(9);
+
+    // Safe no-op in headless Node/Vitest environment without Web Audio API
+    expect(() => playFlaskSwirlSound()).not.toThrow();
+  });
+});
+
 
 
 

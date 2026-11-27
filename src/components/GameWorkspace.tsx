@@ -9,6 +9,7 @@ import {
   GameState,
   Team,
 } from '../types/game';
+import { CATEGORY_META_BY_ID } from '../data/categories';
 import {
   BOARD_TILES,
   ELEMENTS_BY_ID,
@@ -103,6 +104,7 @@ export interface GameWorkspaceProps {
   initialAction?: 'resume' | 'new-game' | 'ptable' | null;
   onInitialActionHandled?: () => void;
   onActiveGameSaved?: (state: GameState) => void;
+  onActiveAccentChange?: (hex: string) => void;
 }
 
 export const GameWorkspace: React.FC<GameWorkspaceProps> = ({
@@ -110,6 +112,7 @@ export const GameWorkspace: React.FC<GameWorkspaceProps> = ({
   initialAction = null,
   onInitialActionHandled,
   onActiveGameSaved,
+  onActiveAccentChange,
 }) => {
   const [gameState, setGameState] = useState<GameState | null>(null);
   const [selectedTile, setSelectedTile] = useState<BoardTile | null>(null);
@@ -184,6 +187,13 @@ export const GameWorkspace: React.FC<GameWorkspaceProps> = ({
   useEffect(() => {
     latestStateRef.current = gameState;
   }, [gameState]);
+
+  useEffect(() => {
+    const accentHex =
+      (selectedElement?.category && CATEGORY_META_BY_ID[selectedElement.category]?.accentHex) ||
+      '#7029FF';
+    onActiveAccentChange?.(accentHex);
+  }, [selectedElement?.category, onActiveAccentChange]);
 
   useEffect(() => {
     if (typeof document !== 'undefined') {
@@ -1012,7 +1022,7 @@ export const GameWorkspace: React.FC<GameWorkspaceProps> = ({
 
   if (!gameState || !activeTeam) {
     return (
-      <div className="min-h-screen bg-[#09090D] flex items-center justify-center text-[#F4F1EA]">
+      <div className="min-h-screen bg-transparent flex items-center justify-center text-[#F4F1EA]">
         <div className="flex flex-col items-center gap-3">
           <Atom className="w-10 h-10 text-[#286BFF] animate-spin" />
           <p className="font-display text-sm font-bold tracking-wide">
@@ -1024,9 +1034,9 @@ export const GameWorkspace: React.FC<GameWorkspaceProps> = ({
   }
 
   return (
-    <div className="min-h-screen bg-[#09090D] text-[#F4F1EA] flex flex-col overflow-x-hidden">
+    <div className="min-h-screen bg-transparent text-[#F4F1EA] flex flex-col overflow-x-hidden">
       {/* Top 3-Zone Command Bar (V2 Research Edition Direct Entry) */}
-      <header className="bg-[#171820] border-b border-white/10 px-4 py-2.5 flex flex-wrap items-center justify-between gap-3">
+      <header className="bg-[#171820]/92 backdrop-blur-md border-b border-white/10 px-4 py-2.5 flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-3">
           {onBackToHome && (
             <button

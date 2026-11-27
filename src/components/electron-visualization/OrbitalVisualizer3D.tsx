@@ -12,7 +12,7 @@ import {
   MAX_ATOMIC_RADIUS_PM,
   sampleQuantumProbabilityCloud,
 } from '../../utils/quantumWavefunctions';
-import { Camera, Eye, EyeOff, Info, MousePointerClick, RotateCcw } from 'lucide-react';
+import { ArrowUpDown, Camera, Eye, EyeOff, Info, MousePointerClick, RotateCcw } from 'lucide-react';
 
 interface OrbitalVisualizer3DProps {
   element: ChemicalElement;
@@ -446,11 +446,48 @@ const GYRO_SHELL_TILTS: [number, number, number][] = [
   [0.42, -0.5, -0.88],
 ];
 
+export interface ShellPauliOrbitPlan {
+  shellIndex: number;
+  primaryDirection: 1 | -1; // -1 = CW (Shell 1, 3, 5, 7), +1 = CCW (Shell 2, 4, 6)
+  spinUpAngles: number[];
+  spinDownAngles: number[];
+}
+
+export function buildShellPauliOrbitPlan(
+  shellIndex: number,
+  electronCount: number
+): ShellPauliOrbitPlan {
+  const safeCount = Math.max(0, Math.round(electronCount));
+  // Alternate primary orbit direction between concentric shells: Shell 1 CW (-1), Shell 2 CCW (+1), ...
+  const primaryDirection: 1 | -1 = shellIndex % 2 === 0 ? -1 : 1;
+  const spinUpCount = Math.ceil(safeCount / 2);
+  const spinDownCount = Math.floor(safeCount / 2);
+
+  const spinUpAngles: number[] = [];
+  for (let i = 0; i < spinUpCount; i++) {
+    spinUpAngles.push((i / Math.max(1, spinUpCount)) * Math.PI * 2);
+  }
+
+  const spinDownAngles: number[] = [];
+  const halfStepOffset = Math.PI / Math.max(1, spinDownCount);
+  for (let i = 0; i < spinDownCount; i++) {
+    spinDownAngles.push((i / Math.max(1, spinDownCount)) * Math.PI * 2 + halfStepOffset);
+  }
+
+  return {
+    shellIndex,
+    primaryDirection,
+    spinUpAngles,
+    spinDownAngles,
+  };
+}
+
 const ShellModel3D: React.FC<{
   element: ChemicalElement;
   metrics: AtomicVisualMetrics;
   autoRotate: boolean;
   isGyroscopic: boolean;
+  showSpinArrows: boolean;
   selectedShellIdx: number | null;
   onToggleGyroscopic: () => void;
   onSelectShell: (idx: number) => void;
@@ -460,20 +497,29 @@ const ShellModel3D: React.FC<{
   metrics,
   autoRotate,
   isGyroscopic,
+  showSpinArrows,
   selectedShellIdx,
   onToggleGyroscopic,
   onSelectShell,
   pointerDownScreenRef,
 }) => {
-  const shells =
-    element.electronShells && element.electronShells.length > 0 ? element.electronShells : [1];
+  const shells = useMemo(
+    () =>
+      element.electronShells && element.electronShells.length > 0 ? element.electronShells : [1],
+    [element.electronShells]
+  );
+  const pauliPlans = useMemo(
+    () => shells.map((count, idx) => buildShellPauliOrbitPlan(idx, count)),
+    [shells]
+  );
 
   const outerRef = useRef<THREE.Group>(null);
   const shellsScaleRef = useRef<THREE.Group>(null);
   const prevOuterRadiusRef = useRef<number>(metrics.outerShellRadius);
   const transitionScaleRef = useRef<number>(1);
   const tiltGroupRefs = useRef<(THREE.Group | null)[]>([]);
-  const spinGroupRefs = useRef<(THREE.Group | null)[]>([]);
+  const spinUpGroupRefs = useRef<(THREE.Group | null)[]>([]);
+  const spinDownGroupRefs = useRef<(THREE.Group | null)[]>([]);
 
   // Smoothly animate visible expansion/contraction when switching between elements of different radii
   useEffect(() => {
@@ -504,7 +550,7 @@ const ShellModel3D: React.FC<{
   useFrame((_, delta) => {
     const dt = Math.min(delta, 0.05);
     if (outerRef.current && autoRotate) {
-      outerRef.current.rotation.y += dt * 0.12;
+      outerRef.current.rotation.y += dt * 0.08;
     }
 
     if (shellsScaleRef.current && Math.abs(transitionScaleRef.current - 1) > 0.0005) {
@@ -518,7 +564,7 @@ const ShellModel3D: React.FC<{
     // Smooth ~0.6-0.8s quaternion interpolation between Planar [0,0,0] and Gyroscopic 3D tilts
     const slerpAlpha = 1 - Math.exp(-5.4 * dt);
 
-    shells.forEach((_, idx) => {
+    pauliPlans.forEach((plan, idx) => {
       const tiltGrp = tiltGroupRefs.current[idx];
       if (tiltGrp) {
         if (isGyroscopic) {
@@ -535,16 +581,27 @@ const ShellModel3D: React.FC<{
         }
       }
 
-      const spinGrp = spinGroupRefs.current[idx];
-      if (spinGrp && autoRotate) {
-        const speed = (1.35 / (idx + 1)) * (idx % 2 === 0 ? 1 : -0.85);
-        spinGrp.rotation.y += dt * speed;
+      if (autoRotate) {
+        const baseSpeed = 1.45 / (idx * 0.72 + 1);
+        const upGrp = spinUpGroupRefs.current[idx];
+        const downGrp = spinDownGroupRefs.current[idx];
+        // Spin-up (s = +1/2) orbits in shell's primary direction; Spin-down (s = -1/2) orbits in the opposite direction
+        if (upGrp) {
+          upGrp.rotation.y += dt * baseSpeed * plan.primaryDirection;
+        }
+        if (downGrp) {
+          downGrp.rotation.y -= dt * (baseSpeed * 0.96) * plan.primaryDirection;
+        }
       }
     });
   });
 
   const hitSphereRadius = metrics.outerShellRadius + 0.18;
-  const electronBaseSize = THREE.MathUtils.clamp(0.04 + metrics.outerShellRadius * 0.009, 0.044, 0.072);
+  const electronBaseSize = THREE.MathUtils.clamp(
+    0.042 + metrics.outerShellRadius * 0.009,
+    0.045,
+    0.072
+  );
 
   return (
     <group ref={outerRef}>
@@ -573,13 +630,18 @@ const ShellModel3D: React.FC<{
       </group>
 
       <group ref={shellsScaleRef}>
-        {shells.map((electronCount, shellIdx) => {
+        {pauliPlans.map((plan, shellIdx) => {
           const radius =
             metrics.shellRadii[shellIdx] ??
             Math.max(metrics.nucleusTargetRadius + 0.2, 0.65 + shellIdx * 0.35);
           const isSelected = selectedShellIdx === shellIdx;
           const ringColor = isSelected ? '#F59E0B' : '#38BDF8';
-          const electronColor = isSelected ? '#FDE047' : '#22D3EE';
+          const sphereR = isSelected ? electronBaseSize * 1.2 : electronBaseSize;
+          const hasPairedDown = plan.spinDownAngles.length > 0;
+          const laneDelta = hasPairedDown ? Math.min(0.024, radius * 0.032) : 0;
+          const shaftLen = sphereR * 1.95;
+          const coneR = sphereR * 0.62;
+          const coneH = sphereR * 1.15;
 
           return (
             <group
@@ -600,40 +662,99 @@ const ShellModel3D: React.FC<{
                   document.body.style.cursor = 'default';
                 }}
               >
-                <torusGeometry args={[radius, isSelected ? 0.024 : 0.013, 12, 84]} />
+                <torusGeometry args={[radius, isSelected ? 0.022 : 0.012, 12, 84]} />
                 <meshBasicMaterial
                   color={ringColor}
                   transparent
-                  opacity={isSelected ? 0.92 : 0.54}
+                  opacity={isSelected ? 0.92 : 0.52}
                 />
               </mesh>
 
-              {/* Revolving Electrons */}
+              {/* Spin-Up Electrons (s = +1/2, ↑ Amber-Gold) orbiting in primary shell direction */}
               <group
                 ref={(el) => {
-                  spinGroupRefs.current[shellIdx] = el;
+                  spinUpGroupRefs.current[shellIdx] = el;
                 }}
               >
-                {Array.from({ length: electronCount }).map((_, eIdx) => {
-                  const angle = (eIdx / electronCount) * Math.PI * 2;
+                {plan.spinUpAngles.map((angle, eIdx) => {
+                  const rUp = radius + laneDelta;
                   return (
-                    <mesh
-                      key={eIdx}
-                      position={[Math.cos(angle) * radius, 0, Math.sin(angle) * radius]}
+                    <group
+                      key={`up-${eIdx}`}
+                      position={[Math.cos(angle) * rUp, 0, Math.sin(angle) * rUp]}
                       onClick={(e) => handleAtomClick(e, shellIdx)}
                     >
-                      <sphereGeometry
-                        args={[isSelected ? electronBaseSize * 1.24 : electronBaseSize, 12, 12]}
-                      />
-                      <meshStandardMaterial
-                        color={electronColor}
-                        emissive={electronColor}
-                        emissiveIntensity={isSelected ? 1.35 : 0.95}
-                      />
-                    </mesh>
+                      <mesh>
+                        <sphereGeometry args={[sphereR, 12, 12]} />
+                        <meshStandardMaterial
+                          color="#FBBF24"
+                          emissive="#F59E0B"
+                          emissiveIntensity={isSelected ? 1.4 : 1.05}
+                        />
+                      </mesh>
+                      {/* Spin-Up Arrow Indicator (↑ +Y) when enabled */}
+                      {showSpinArrows && (
+                        <>
+                          <mesh position={[0, shaftLen * 0.55, 0]}>
+                            <cylinderGeometry args={[sphereR * 0.22, sphereR * 0.22, shaftLen, 6]} />
+                            <meshBasicMaterial color="#FDE68A" />
+                          </mesh>
+                          <mesh position={[0, shaftLen + coneH * 0.45, 0]}>
+                            <coneGeometry args={[coneR, coneH, 8]} />
+                            <meshBasicMaterial color="#F59E0B" />
+                          </mesh>
+                        </>
+                      )}
+                    </group>
                   );
                 })}
               </group>
+
+              {/* Spin-Down Electrons (s = -1/2, ↓ Sky Cyan) orbiting in OPPOSITE direction */}
+              {hasPairedDown && (
+                <group
+                  ref={(el) => {
+                    spinDownGroupRefs.current[shellIdx] = el;
+                  }}
+                  rotation={isGyroscopic ? [0.14, 0, -0.1] : [0, 0, 0]}
+                >
+                  {plan.spinDownAngles.map((angle, eIdx) => {
+                    const rDown = Math.max(metrics.nucleusTargetRadius + 0.08, radius - laneDelta);
+                    return (
+                      <group
+                        key={`down-${eIdx}`}
+                        position={[Math.cos(angle) * rDown, 0, Math.sin(angle) * rDown]}
+                        onClick={(e) => handleAtomClick(e, shellIdx)}
+                      >
+                        <mesh>
+                          <sphereGeometry args={[sphereR, 12, 12]} />
+                          <meshStandardMaterial
+                            color="#38BDF8"
+                            emissive="#0EA5E9"
+                            emissiveIntensity={isSelected ? 1.4 : 1.05}
+                          />
+                        </mesh>
+                        {/* Spin-Down Arrow Indicator (↓ -Y) when enabled */}
+                        {showSpinArrows && (
+                          <>
+                            <mesh position={[0, -shaftLen * 0.55, 0]}>
+                              <cylinderGeometry args={[sphereR * 0.22, sphereR * 0.22, shaftLen, 6]} />
+                              <meshBasicMaterial color="#BAE6FD" />
+                            </mesh>
+                            <mesh
+                              position={[0, -(shaftLen + coneH * 0.45), 0]}
+                              rotation={[Math.PI, 0, 0]}
+                            >
+                              <coneGeometry args={[coneR, coneH, 8]} />
+                              <meshBasicMaterial color="#38BDF8" />
+                            </mesh>
+                          </>
+                        )}
+                      </group>
+                    );
+                  })}
+                </group>
+              )}
             </group>
           );
         })}
@@ -647,6 +768,7 @@ export const OrbitalVisualizer3D: React.FC<OrbitalVisualizer3DProps> = ({ elemen
   const [viewType, setViewType] = useState<AtomicViewType>('shells');
   const [isGyroscopic, setIsGyroscopic] = useState<boolean>(false);
   const [showGridAndAxes, setShowGridAndAxes] = useState<boolean>(true);
+  const [showSpinArrows, setShowSpinArrows] = useState<boolean>(false);
   const [n, setN] = useState<number>(Math.min(4, Math.max(1, element.period || 2)));
   const [l, setL] = useState<number>(
     element.block === 'f' ? 3 : element.block === 'd' ? 2 : element.block === 'p' ? 1 : 0
@@ -1036,35 +1158,50 @@ export const OrbitalVisualizer3D: React.FC<OrbitalVisualizer3DProps> = ({ elemen
         </label>
       </div>
 
-      {/* Right Interactive 3D Viewport (Transparent WebGL over Fluid Galaxy & Nebula) */}
+      {/* Right Interactive 3D Viewport (Strictly Opaque #07080F Canvas — Fluid Excluded) */}
       <div
         onPointerDown={(e) => {
           pointerDownScreenRef.current = { x: e.clientX, y: e.clientY };
         }}
-        className="lg:col-span-7 relative bg-[#05060B]/35 border border-white/10 rounded-xl overflow-hidden min-h-[420px]"
+        className="lg:col-span-7 relative bg-[#07080F] border border-white/10 rounded-xl overflow-hidden min-h-[420px]"
       >
-        {/* Top-Left HUD Title + Clickable Orbit Mode Hint */}
+        {/* Top-Left HUD Title + Clickable Orbit Mode Hint + Pauli Spin Legend */}
         <div className="absolute top-3 left-3 z-10 flex flex-col items-start gap-1.5">
-          <div className="px-2.5 py-1 rounded-md bg-[#10121B]/88 border border-white/10 text-xs font-mono font-bold text-[#F4F1EA] pointer-events-none">
+          <div className="px-2.5 py-1 rounded-md bg-[#10121B]/90 border border-white/10 text-xs font-mono font-bold text-[#F4F1EA] pointer-events-none">
             {viewType === 'orbital'
               ? `${n}${subshellLetter} Orbital · ${getMagneticLabel(safeL, safeM)} (n=${n}, l=${safeL}, mₗ=${safeM})`
               : `${element.nameEn} (${element.symbol}) · ${shells.length} Shells · Fixed Scale`}
           </div>
 
           {viewType === 'shells' && (
-            <button
-              type="button"
-              onClick={() => setIsGyroscopic((prev) => !prev)}
-              className="px-2.5 py-1 rounded-md bg-[#10121B]/88 border border-[#38BDF8]/40 hover:border-[#38BDF8] text-[11px] font-semibold text-[#F4F1EA] flex items-center gap-1.5 cursor-pointer transition-colors"
-            >
-              <MousePointerClick className="w-3.5 h-3.5 text-[#38BDF8]" />
-              <span>
-                Klik atom untuk mengubah mode orbit ·{' '}
-                <strong className="text-[#38BDF8]">
-                  {isGyroscopic ? '3D Gyroscopic' : 'Planar'}
-                </strong>
-              </span>
-            </button>
+            <>
+              <button
+                type="button"
+                onClick={() => setIsGyroscopic((prev) => !prev)}
+                className="px-2.5 py-1 rounded-md bg-[#10121B]/90 border border-[#38BDF8]/40 hover:border-[#38BDF8] text-[11px] font-semibold text-[#F4F1EA] flex items-center gap-1.5 cursor-pointer transition-colors"
+              >
+                <MousePointerClick className="w-3.5 h-3.5 text-[#38BDF8]" />
+                <span>
+                  Klik atom untuk mengubah mode orbit ·{' '}
+                  <strong className="text-[#38BDF8]">
+                    {isGyroscopic ? '3D Gyroscopic' : 'Planar'}
+                  </strong>
+                </span>
+              </button>
+
+              {showSpinArrows && (
+                <div className="px-2.5 py-1 rounded-md bg-[#10121B]/90 border border-white/10 text-[10px] font-mono text-[#C7CAD6] flex items-center gap-2.5 pointer-events-none">
+                  <span className="flex items-center gap-1 text-[#FBBF24] font-bold">
+                    ↑ s = +½
+                  </span>
+                  <span className="text-white/25">|</span>
+                  <span className="flex items-center gap-1 text-[#38BDF8] font-bold">
+                    ↓ s = −½
+                  </span>
+                  <span className="text-[#A6A9B7] hidden sm:inline">· Opposite Pauli Orbits</span>
+                </div>
+              )}
+            </>
           )}
 
           {viewType === 'orbital' && (
@@ -1133,6 +1270,25 @@ export const OrbitalVisualizer3D: React.FC<OrbitalVisualizer3DProps> = ({ elemen
             {showGridAndAxes ? <Eye className="w-3 h-3" /> : <EyeOff className="w-3 h-3" />}
             <span>{showGridAndAxes ? 'Grid & Axes' : 'Grid Off'}</span>
           </button>
+
+          <button
+            type="button"
+            onClick={() => setShowSpinArrows((prev) => !prev)}
+            aria-pressed={showSpinArrows}
+            title={
+              showSpinArrows
+                ? 'Hide 3D electron spin arrows (↑ / ↓)'
+                : 'Show 3D electron spin arrows (↑ / ↓)'
+            }
+            className={`px-2 py-1 rounded flex items-center gap-1 cursor-pointer whitespace-nowrap transition-colors ${
+              showSpinArrows
+                ? 'bg-[#20222D] text-[#38BDF8] border border-[#38BDF8]/40'
+                : 'text-[#A6A9B7] hover:text-white hover:bg-[#20222D]'
+            }`}
+          >
+            <ArrowUpDown className="w-3 h-3" />
+            <span>Spin Arrows</span>
+          </button>
         </div>
 
         {/* Bottom-Left Axis Legend when Grid & Axes visible */}
@@ -1185,9 +1341,9 @@ export const OrbitalVisualizer3D: React.FC<OrbitalVisualizer3DProps> = ({ elemen
         <Canvas
           camera={{ position: [4.9, 3.4, 5.6], fov: 44 }}
           dpr={[1, 2]}
-          gl={{ alpha: true, antialias: true, powerPreference: 'high-performance' }}
+          gl={{ alpha: false, antialias: true, powerPreference: 'high-performance' }}
           onCreated={({ gl }) => {
-            gl.setClearColor(0x000000, 0);
+            gl.setClearColor('#07080F', 1);
             gl.domElement.addEventListener('webglcontextlost', (e) => {
               e.preventDefault();
               setContextLost(true);
@@ -1197,6 +1353,7 @@ export const OrbitalVisualizer3D: React.FC<OrbitalVisualizer3DProps> = ({ elemen
             });
           }}
         >
+          <color attach="background" args={['#07080F']} />
           <ambientLight intensity={0.65} />
           <hemisphereLight args={['#E0F2FE', '#0F172A', 0.48]} />
           <directionalLight position={[5, 6, 4]} intensity={1.35} color="#FFFBEB" />
@@ -1226,6 +1383,7 @@ export const OrbitalVisualizer3D: React.FC<OrbitalVisualizer3DProps> = ({ elemen
               metrics={atomicMetrics}
               autoRotate={autoRotate}
               isGyroscopic={isGyroscopic}
+              showSpinArrows={showSpinArrows}
               selectedShellIdx={selectedShellIdx}
               onToggleGyroscopic={() => setIsGyroscopic((prev) => !prev)}
               onSelectShell={setSelectedShellIdx}

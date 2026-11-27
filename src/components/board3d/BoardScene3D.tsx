@@ -473,8 +473,9 @@ export const BoardScene3D: React.FC<BoardScene3DProps> = ({
         shadows={!isSoftwareGl}
         dpr={[1, 2]}
         camera={{ position: [0, 27, 24.5], fov: 42, near: 0.5, far: 160 }}
-        gl={{ antialias: true, powerPreference: 'high-performance' }}
+        gl={{ alpha: false, antialias: true, powerPreference: 'high-performance' }}
         onCreated={({ gl }) => {
+          gl.setClearColor('#07080F', 1);
           gl.toneMapping = THREE.ACESFilmicToneMapping;
           gl.toneMappingExposure = 1.05;
           gl.domElement.addEventListener('webglcontextlost', (e) => {
@@ -486,8 +487,8 @@ export const BoardScene3D: React.FC<BoardScene3DProps> = ({
           });
         }}
       >
-        <color attach="background" args={['#09090D']} />
-        <fog attach="fog" args={['#09090D', 48, 105]} />
+        <color attach="background" args={['#07080F']} />
+        <fog attach="fog" args={['#07080F', 48, 105]} />
 
         <StudioEnvironment onSoftwareGlDetected={setIsSoftwareGl} />
 

@@ -179,6 +179,128 @@ class SoundManager {
   getVolume(): number {
     return this.volume;
   }
+
+  private audioCtx: AudioContext | null = null;
+  private noiseBuffer: AudioBuffer | null = null;
+
+  private ensureAudioContext(): AudioContext | null {
+    if (typeof window === 'undefined') return null;
+    const AudioCtxCtor =
+      window.AudioContext ||
+      (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+    if (!AudioCtxCtor) return null;
+    if (!this.audioCtx) {
+      this.audioCtx = new AudioCtxCtor();
+    }
+    if (this.audioCtx.state === 'suspended') {
+      this.audioCtx.resume().catch(() => {});
+    }
+    return this.audioCtx;
+  }
+
+  private getWhiteNoiseBuffer(ctx: AudioContext): AudioBuffer {
+    if (this.noiseBuffer && this.noiseBuffer.sampleRate === ctx.sampleRate) {
+      return this.noiseBuffer;
+    }
+    const durationSec = 1.4;
+    const length = Math.floor(ctx.sampleRate * durationSec);
+    const buffer = ctx.createBuffer(1, length, ctx.sampleRate);
+    const data = buffer.getChannelData(0);
+    for (let i = 0; i < length; i++) {
+      data[i] = Math.random() * 2 - 1;
+    }
+    this.noiseBuffer = buffer;
+    return buffer;
+  }
+
+  /**
+   * Procedural Web Audio laboratory Erlenmeyer swirl + bubbles + chemical vapor hiss.
+   * Respects global mute and volume settings with zero external audio files.
+   */
+  playFlaskSwirl(): void {
+    if (this.muted) return;
+    try {
+      const ctx = this.ensureAudioContext();
+      if (!ctx) return;
+
+      const now = ctx.currentTime;
+      const masterScale = Math.max(0.05, Math.min(1, this.volume));
+      const noiseBuf = this.getWhiteNoiseBuffer(ctx);
+
+      // 1. Liquid Swirl (0.0s - 0.6s): Smooth bandpass-filtered noise sweep simulating liquid sloshing against glass
+      const sloshSrc = ctx.createBufferSource();
+      sloshSrc.buffer = noiseBuf;
+      const sloshFilter = ctx.createBiquadFilter();
+      sloshFilter.type = 'bandpass';
+      sloshFilter.Q.setValueAtTime(3.1, now);
+      sloshFilter.frequency.setValueAtTime(320, now);
+      sloshFilter.frequency.exponentialRampToValueAtTime(860, now + 0.22);
+      sloshFilter.frequency.exponentialRampToValueAtTime(410, now + 0.58);
+
+      const sloshGain = ctx.createGain();
+      sloshGain.gain.setValueAtTime(0.0008, now);
+      sloshGain.gain.exponentialRampToValueAtTime(0.16 * masterScale, now + 0.14);
+      sloshGain.gain.exponentialRampToValueAtTime(0.095 * masterScale, now + 0.34);
+      sloshGain.gain.exponentialRampToValueAtTime(0.0008, now + 0.6);
+
+      sloshSrc.connect(sloshFilter);
+      sloshFilter.connect(sloshGain);
+      sloshGain.connect(ctx.destination);
+      sloshSrc.start(now);
+      sloshSrc.stop(now + 0.62);
+
+      // 2. Gentle Effervescent Bubbles (0.06s - 0.52s): 3-4 randomized high-pitched sine blips with upward pitch chirp
+      const bubbleCount = Math.random() > 0.45 ? 4 : 3;
+      for (let i = 0; i < bubbleCount; i++) {
+        const startOffset = 0.06 + i * 0.105 + Math.random() * 0.05;
+        const startTime = now + startOffset;
+        const dur = 0.06 + Math.random() * 0.032;
+        const baseFreq = 640 + Math.random() * 440;
+
+        const osc = ctx.createOscillator();
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(baseFreq, startTime);
+        osc.frequency.exponentialRampToValueAtTime(baseFreq * 1.48, startTime + dur);
+
+        const bGain = ctx.createGain();
+        bGain.gain.setValueAtTime(0.0005, startTime);
+        bGain.gain.exponentialRampToValueAtTime(0.052 * masterScale, startTime + dur * 0.28);
+        bGain.gain.exponentialRampToValueAtTime(0.0005, startTime + dur);
+
+        osc.connect(bGain);
+        bGain.connect(ctx.destination);
+        osc.start(startTime);
+        osc.stop(startTime + dur + 0.01);
+      }
+
+      // 3. Chemical Smoke / Vapor Hiss (0.25s - 1.1s): Soft, airy high-pass white-noise hiss fading smoothly
+      const hissStart = now + 0.25;
+      const hissSrc = ctx.createBufferSource();
+      hissSrc.buffer = noiseBuf;
+      const hissFilter = ctx.createBiquadFilter();
+      hissFilter.type = 'highpass';
+      hissFilter.Q.setValueAtTime(0.75, hissStart);
+      hissFilter.frequency.setValueAtTime(2750, hissStart);
+      hissFilter.frequency.exponentialRampToValueAtTime(1950, now + 1.1);
+
+      const hissGain = ctx.createGain();
+      hissGain.gain.setValueAtTime(0.0005, hissStart);
+      hissGain.gain.exponentialRampToValueAtTime(0.072 * masterScale, hissStart + 0.12);
+      hissGain.gain.exponentialRampToValueAtTime(0.0005, now + 1.1);
+
+      hissSrc.connect(hissFilter);
+      hissFilter.connect(hissGain);
+      hissGain.connect(ctx.destination);
+      hissSrc.start(hissStart);
+      hissSrc.stop(now + 1.14);
+    } catch {
+      // Ignore autoplay / environment AudioContext blocks gracefully
+    }
+  }
 }
 
 export const soundManager = new SoundManager();
+
+export function playFlaskSwirlSound(): void {
+  soundManager.playFlaskSwirl();
+}

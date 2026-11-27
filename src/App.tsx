@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { GameWorkspace } from './components/GameWorkspace';
 import { HomeScreen, SavedSessionSummary } from './components/HomeScreen';
+import { GalaxyBackground } from './components/ui/GalaxyBackground';
 import { loadLocalGame } from './storage/indexedDB';
 import { GameState } from './types/game';
 
@@ -20,6 +21,8 @@ export function App() {
   const [view, setView] = useState<'home' | 'workspace'>('home');
   const [workspaceIntent, setWorkspaceIntent] = useState<'resume' | 'new-game' | 'ptable' | null>('resume');
   const [savedSession, setSavedSession] = useState<SavedSessionSummary | null>(null);
+  // Active element/flask accent hex synced across Homepage & Research Lab (defaults to Tungsten Transition Metal blue)
+  const [activeAccentHex, setActiveAccentHex] = useState<string>('#3B82F6');
 
   useEffect(() => {
     let cancelled = false;
@@ -51,24 +54,36 @@ export function App() {
     setSavedSession(extractSessionSummary(state));
   }, []);
 
-  if (view === 'home') {
-    return (
-      <HomeScreen
-        savedSession={savedSession}
-        onPlay={() => enterWorkspace('resume')}
-        onNewGame={() => enterWorkspace('new-game')}
-        onOpenResearchLab={() => enterWorkspace('ptable')}
-      />
-    );
-  }
-
   return (
-    <GameWorkspace
-      onBackToHome={handleBackToHome}
-      initialAction={workspaceIntent}
-      onInitialActionHandled={handleInitialActionHandled}
-      onActiveGameSaved={handleActiveGameSaved}
-    />
+    <div className="relative min-h-screen bg-[#04050A]">
+      {/* Single persistent root-level cosmic fluid background: never unmounts across views or tabs */}
+      <GalaxyBackground
+        positioning="fixed"
+        intensity="observatory"
+        accentHex={activeAccentHex}
+        className="z-0"
+      />
+
+      <div className="relative z-10 min-h-screen">
+        {view === 'home' ? (
+          <HomeScreen
+            savedSession={savedSession}
+            onPlay={() => enterWorkspace('resume')}
+            onNewGame={() => enterWorkspace('new-game')}
+            onOpenResearchLab={() => enterWorkspace('ptable')}
+            onActiveAccentChange={setActiveAccentHex}
+          />
+        ) : (
+          <GameWorkspace
+            onBackToHome={handleBackToHome}
+            initialAction={workspaceIntent}
+            onInitialActionHandled={handleInitialActionHandled}
+            onActiveGameSaved={handleActiveGameSaved}
+            onActiveAccentChange={setActiveAccentHex}
+          />
+        )}
+      </div>
+    </div>
   );
 }
 

@@ -107,27 +107,59 @@
 
 @keyframes bubbleRise {
   0% {
-    transform: translateY(0px) scale(0.75);
+    transform: translate3d(0px, 0px, 0px) scale(0.68);
     opacity: 0;
   }
-  20% {
-    opacity: 0.85;
+  18% {
+    opacity: 0.88;
   }
-  80% {
-    opacity: 0.7;
+  52% {
+    transform: translate3d(var(--bubble-drift, 4px), -36px, 0px) scale(0.95);
+    opacity: 0.78;
+  }
+  82% {
+    opacity: 0.62;
   }
   100% {
-    transform: translateY(-76px) scale(1.15);
+    transform: translate3d(calc(var(--bubble-drift, 4px) * -0.6), -78px, 0px) scale(1.18);
     opacity: 0;
   }
 }
 
 @keyframes flaskFloat {
   0%, 100% {
-    transform: rotate(-7deg) translateY(0px);
+    transform: rotate(-5.5deg) translateY(0px);
   }
   50% {
-    transform: rotate(-5deg) translateY(-7px);
+    transform: rotate(-3.5deg) translateY(-6px);
+  }
+}
+
+@keyframes flaskVaporRise {
+  0% {
+    transform: translate3d(0px, 4px, 0px) scale(0.42);
+    fill: var(--vapor-start-color, #A855F7);
+    opacity: 0;
+  }
+  16% {
+    transform: translate3d(calc(var(--vapor-dx, 8px) * 0.18), -14px, 0px) scale(0.72);
+    fill: var(--vapor-start-color, #A855F7);
+    opacity: 0.72;
+  }
+  46% {
+    transform: translate3d(calc(var(--vapor-dx, 8px) * 0.56), -44px, 0px) scale(1.06);
+    fill: #9CA3AF;
+    opacity: 0.52;
+  }
+  74% {
+    transform: translate3d(var(--vapor-dx, 8px), -76px, 0px) scale(var(--vapor-scale, 1.45));
+    fill: #6B7280;
+    opacity: 0.24;
+  }
+  100% {
+    transform: translate3d(calc(var(--vapor-dx, 8px) * 1.24), -108px, 0px) scale(calc(var(--vapor-scale, 1.45) * 1.2));
+    fill: #6B7280;
+    opacity: 0;
   }
 }
 
@@ -148,14 +180,27 @@
 }
 
 .ptm-flask-float {
-  transform: rotate(-7deg);
-  animation: flaskFloat 5.5s ease-in-out infinite;
-  transform-origin: 50% 65%;
+  transform: rotate(-5.5deg);
+  animation: flaskFloat 5.6s ease-in-out infinite;
+  transform-origin: 50% 68%;
 }
 
 .ptm-bubble {
   animation: bubbleRise var(--bubble-duration, 2.8s) ease-in infinite;
   animation-delay: var(--bubble-delay, 0s);
+  will-change: transform, opacity;
+}
+
+.ptm-vapor-wisp {
+  animation: flaskVaporRise var(--vapor-duration, 2.1s) cubic-bezier(0.22, 0.61, 0.36, 1) forwards;
+  animation-delay: var(--vapor-delay, 0ms);
+  transform-box: fill-box;
+  transform-origin: center;
+  will-change: transform, opacity, fill;
+}
+
+.ptm-reagent-transition {
+  transition: stop-color 500ms ease, fill 500ms ease, stroke 500ms ease, color 500ms ease, filter 500ms ease;
 }
 
 @keyframes nebulaBreathe {

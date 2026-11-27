@@ -22,10 +22,11 @@ import { DossierLanguage } from '../data/elementDossier';
 import { OrbitalVisualizer3D } from './electron-visualization/OrbitalVisualizer3D';
 import { IsotopeViewer } from './isotope-viewer/IsotopeViewer';
 import { CompoundExplorer } from './compound-explorer/CompoundExplorer';
-import { GalaxyBackground } from './ui/GalaxyBackground';
+import { ChemistryMaterialModule } from './chemistry-material/ChemistryMaterialModule';
 import {
   Atom,
   BarChart3,
+  BookOpen,
   FlaskConical,
   Layers,
   Minus,
@@ -37,7 +38,7 @@ import {
   X,
 } from 'lucide-react';
 
-export type ExplorerTab = 'properties' | 'electrons' | 'isotopes' | 'compounds';
+export type ExplorerTab = 'properties' | 'electrons' | 'isotopes' | 'compounds' | 'materi';
 export type HeatmapMetric = 'none' | 'electronegativity' | 'meltingPointC' | 'ionizationEnergyEv' | 'atomicRadiusPm';
 
 interface PeriodicTableExplorerProps {
@@ -434,20 +435,18 @@ export const PeriodicTableExplorer: React.FC<PeriodicTableExplorerProps> = ({
   };
 
   return (
-    <div className="relative w-full h-full flex flex-col rounded-xl overflow-hidden bg-[#05060B] text-[#F4F1EA] p-2 sm:p-2.5 border border-white/10">
-      {/* Living Fluid Galaxy, Top-Right Nebula & Mouse-Parallax Starfield across all Research Tabs */}
-      <GalaxyBackground positioning="contained" intensity="observatory" />
-
+    <div className="relative w-full h-full flex flex-col rounded-xl overflow-hidden bg-[#05060B]/28 text-[#F4F1EA] p-2 sm:p-2.5 border border-white/10">
       <div className="relative z-10 flex-1 flex flex-col gap-3 min-h-0">
       {/* Top Ptable Header Bar: Tabs + Search + Temperature Simulation */}
       <div className="bg-[#10121B]/82 border border-white/10 rounded-xl p-2.5 flex flex-wrap items-center justify-between gap-2.5">
-        {/* 4 Navigation Tabs */}
-        <div className="flex items-center bg-[#09090D] p-1 rounded-lg border border-white/10 gap-1">
+        {/* 5 Navigation Tabs */}
+        <div className="flex items-center bg-[#09090D] p-1 rounded-lg border border-white/10 gap-1 flex-wrap">
           {[
             { id: 'properties', label: 'Properties', icon: Layers },
             { id: 'electrons', label: 'Electrons', icon: Sparkles },
             { id: 'isotopes', label: 'Isotop / Isobar / Isoton', icon: Atom },
             { id: 'compounds', label: 'Compounds', icon: FlaskConical },
+            { id: 'materi', label: 'Materi', icon: BookOpen },
           ].map((tab) => {
             const Icon = tab.icon;
             const active = activeTab === tab.id;
@@ -990,6 +989,12 @@ export const PeriodicTableExplorer: React.FC<PeriodicTableExplorerProps> = ({
               setActiveTab('properties');
             }}
           />
+        </div>
+      )}
+
+      {activeTab === 'materi' && (
+        <div className="flex-1 min-h-[420px] flex flex-col">
+          <ChemistryMaterialModule selectedElement={selectedElement} />
         </div>
       )}
       </div>
