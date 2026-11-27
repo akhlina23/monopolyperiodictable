@@ -455,7 +455,7 @@ export interface ShellElectronPlanEntry {
 
 export interface ShellPauliOrbitPlan {
   shellIndex: number;
-  primaryDirection: 1 | -1; // -1 = CW (Shell 1, 3, 5, 7), +1 = CCW (Shell 2, 4, 6)
+  primaryDirection: 1 | -1; // +1 = CW from above in Three.js XZ (Shell 1, 3, 5, 7), -1 = CCW (Shell 2, 4, 6)
   spinUpAngles: number[];
   spinDownAngles: number[];
   electrons: ShellElectronPlanEntry[];
@@ -467,8 +467,9 @@ export function buildShellPauliOrbitPlan(
 ): ShellPauliOrbitPlan {
   const safeCount = Math.max(0, Math.round(electronCount));
   // Alternate orbital revolution direction per shell ("selang-seling per kulit"):
-  // Shell 1 (K, idx 0): CW (-1), Shell 2 (L, idx 1): CCW (+1), Shell 3 (M, idx 2): CW (-1), ...
-  const primaryDirection: 1 | -1 = shellIndex % 2 === 0 ? -1 : 1;
+  // In Three.js right-handed XZ (x = r cos θ, z = r sin θ), increasing θ (+1) revolves clockwise from above:
+  // Shell 1 (K, idx 0): CW (+1), Shell 2 (L, idx 1): CCW (-1), Shell 3 (M, idx 2): CW (+1), Shell 4 (N, idx 3): CCW (-1)
+  const primaryDirection: 1 | -1 = shellIndex % 2 === 0 ? 1 : -1;
 
   const spinUpAngles: number[] = [];
   const spinDownAngles: number[] = [];

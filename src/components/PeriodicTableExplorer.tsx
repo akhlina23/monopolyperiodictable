@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   BoardColorMode,
   ChemicalElement,
@@ -26,14 +26,30 @@ import { ChemistryMaterialModule } from './chemistry-material/ChemistryMaterialM
 import { FlameTestModal } from './chemistry-tools/FlameTestModal';
 import { BondBuilderModal } from './chemistry-tools/BondBuilderModal';
 import { ElementComparatorModal } from './chemistry-tools/ElementComparatorModal';
+import { AtomicSpectrumModal } from './chemistry-tools/AtomicSpectrumModal';
+import { MolarMassCalculatorModal } from './chemistry-tools/MolarMassCalculatorModal';
+import {
+  BlindChallengeFeedback,
+  BlindPeriodicChallengeHud,
+} from './chemistry-tools/BlindPeriodicChallengeHud';
+import {
+  BlindChallengeScope,
+  computeBlindChallengePoints,
+  getBlindChallengeScopeElements,
+  matchesElementGuess,
+} from './chemistry-tools/chemistryToolsData';
 import {
   Atom,
   BarChart3,
   BookOpen,
+  Brain,
+  Calculator,
+  ChevronDown,
   Flame,
   FlaskConical,
   Layers,
   Link2,
+  Lock,
   Minus,
   Plus,
   RotateCcw,
@@ -41,6 +57,8 @@ import {
   Search,
   Sparkles,
   Thermometer,
+  Waves,
+  Wrench,
   X,
 } from 'lucide-react';
 
@@ -223,8 +241,191 @@ export const PeriodicTableExplorer: React.FC<PeriodicTableExplorerProps> = ({
   const [hoveredSeries, setHoveredSeries] = useState<'Lantanida' | 'Aktinida' | null>(null);
   const [heatmapMetric, setHeatmapMetric] = useState<HeatmapMetric>('none');
   const [dossierLang, setDossierLang] = useState<DossierLanguage>('id');
-  const [activeToolModal, setActiveToolModal] = useState<'none' | 'flame' | 'bond' | 'compare'>('none');
+  const [activeToolModal, setActiveToolModal] = useState<
+    'none' | 'flame' | 'bond' | 'compare' | 'spectrum' | 'molar_mass'
+  >('none');
+  const [molarMassInitialFormula, setMolarMassInitialFormula] = useState<string | null>(null);
   const [focusedCompoundId, setFocusedCompoundId] = useState<string | null>(null);
+  const [isLabToolsMenuOpen, setIsLabToolsMenuOpen] = useState(false);
+  const labToolsMenuRef = useRef<HTMLDivElement | null>(null);
+
+  // Blind Periodic Table Memory Challenge ("Tantangan SPU") State — default scope: all 118 elements
+  const [isBlindChallengeActive, setIsBlindChallengeActive] = useState(false);
+  const [blindScope, setBlindScope] = useState<BlindChallengeScope>('all');
+  const [blindUnlockedSet, setBlindUnlockedSet] = useState<Set<number>>(() => new Set());
+  const [blindRevealedSet, setBlindRevealedSet] = useState<Set<number>>(() => new Set());
+  const [blindTargetZ, setBlindTargetZ] = useState<number | null>(null);
+  const [blindGuessInput, setBlindGuessInput] = useState('');
+  const [blindScore, setBlindScore] = useState(0);
+  const [blindStreak, setBlindStreak] = useState(0);
+  const [blindAttempts, setBlindAttempts] = useState(0);
+  const [blindCorrectCount, setBlindCorrectCount] = useState(0);
+  const [blindHintUsed, setBlindHintUsed] = useState(false);
+  const [blindFeedback, setBlindFeedback] = useState<BlindChallengeFeedback | null>(null);
+  const [lastUnlockedZ, setLastUnlockedZ] = useState<number | null>(null);
+
+  // Close grouped Lab Tools dropdown on outside click or Escape
+  useEffect(() => {
+    if (!isLabToolsMenuOpen) return;
+    const handlePointerDown = (e: MouseEvent) => {
+      if (labToolsMenuRef.current && !labToolsMenuRef.current.contains(e.target as Node)) {
+        setIsLabToolsMenuOpen(false);
+      }
+    };
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setIsLabToolsMenuOpen(false);
+    };
+    window.addEventListener('mousedown', handlePointerDown);
+    window.addEventListener('keydown', handleKeyDown);
+    return () => {
+      window.removeEventListener('mousedown', handlePointerDown);
+      window.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [isLabToolsMenuOpen]);
+
+  // Clear emerald unlock pulse highlight after brief animation
+  useEffect(() => {
+    if (lastUnlockedZ === null) return;
+    const timer = window.setTimeout(() => setLastUnlockedZ(null), 1500);
+    return () => window.clearTimeout(timer);
+  }, [lastUnlockedZ]);
+
+  const blindScopeElements = useMemo(
+    () => getBlindChallengeScopeElements(blindScope),
+    [blindScope]
+  );
+
+  const blindScopeZSet = useMemo(
+    () => new Set(blindScopeElements.map((el) => el.atomicNumber)),
+    [blindScopeElements]
+  );
+
+  const pickRandomLockedZ = (
+    scopeElements: ChemicalElement[],
+    unlocked: Set<number>,
+    excludeZ?: number | null
+  ): number | null => {
+    const remaining = scopeElements.filter((el) => !unlocked.has(el.atomicNumber));
+    if (remaining.length === 0) return null;
+    const pool =
+      excludeZ && remaining.length > 1
+        ? remaining.filter((el) => el.atomicNumber !== excludeZ)
+        : remaining;
+    const chosen = pool[Math.floor(Math.random() * pool.length)];
+    return chosen ? chosen.atomicNumber : null;
+  };
+
+  const resetBlindChallengeForScope = (nextScope: BlindChallengeScope) => {
+    const scopeEls = getBlindChallengeScopeElements(nextScope);
+    const freshUnlocked = new Set<number>();
+    setBlindScope(nextScope);
+    setBlindUnlockedSet(freshUnlocked);
+    setBlindRevealedSet(new Set());
+    setBlindScore(0);
+    setBlindStreak(0);
+    setBlindAttempts(0);
+    setBlindCorrectCount(0);
+    setBlindHintUsed(false);
+    setBlindGuessInput('');
+    setBlindFeedback(null);
+    setLastUnlockedZ(null);
+    setBlindTargetZ(pickRandomLockedZ(scopeEls, freshUnlocked));
+  };
+
+  const handleToggleBlindChallenge = () => {
+    setIsLabToolsMenuOpen(false);
+    if (isBlindChallengeActive) {
+      setIsBlindChallengeActive(false);
+      return;
+    }
+    setActiveTab('properties');
+    setHoveredElement(null);
+    setSelectedCategoryFilter(null);
+    setSelectedGroupFilter(null);
+    setPeriodFilter('all');
+    setBlockFilter('all');
+    setSearchQuery('');
+    setIsBlindChallengeActive(true);
+    if (blindTargetZ === null) {
+      resetBlindChallengeForScope(blindScope);
+    }
+  };
+
+  const blindTargetElement =
+    blindTargetZ !== null ? ELEMENTS_BY_ID[blindTargetZ] ?? null : null;
+
+  const blindAccuracyPercent =
+    blindAttempts > 0 ? Math.round((blindCorrectCount / blindAttempts) * 100) : 0;
+
+  const handleSubmitBlindGuess = () => {
+    if (!blindTargetElement) return;
+    const trimmed = blindGuessInput.trim();
+    if (!trimmed) return;
+
+    const isCorrect = matchesElementGuess(blindTargetElement, trimmed);
+    setBlindAttempts((n) => n + 1);
+
+    if (isCorrect) {
+      const earned = computeBlindChallengePoints(blindStreak, blindHintUsed);
+      const nextUnlocked = new Set(blindUnlockedSet);
+      nextUnlocked.add(blindTargetElement.atomicNumber);
+
+      setBlindScore((s) => s + earned);
+      setBlindStreak((st) => st + 1);
+      setBlindCorrectCount((c) => c + 1);
+      setBlindUnlockedSet(nextUnlocked);
+      setLastUnlockedZ(blindTargetElement.atomicNumber);
+      setBlindGuessInput('');
+      setBlindHintUsed(false);
+      setBlindFeedback({
+        type: 'correct',
+        message: `Benar! ${blindTargetElement.nameId} (${blindTargetElement.symbol}, Z=${blindTargetElement.atomicNumber}) · +${earned} poin${blindHintUsed ? ' (Hint 50%)' : ''}`,
+      });
+      onSelectElement(blindTargetElement);
+      setBlindTargetZ(pickRandomLockedZ(blindScopeElements, nextUnlocked));
+    } else {
+      setBlindStreak(0);
+      setBlindFeedback({
+        type: 'wrong',
+        message: `"${trimmed}" belum tepat untuk Z = ${blindTargetElement.atomicNumber}. Streak direset — coba lagi atau klik Hint.`,
+      });
+    }
+  };
+
+  const handleRevealBlindAnswer = () => {
+    if (!blindTargetElement) return;
+    const nextUnlocked = new Set(blindUnlockedSet);
+    nextUnlocked.add(blindTargetElement.atomicNumber);
+    const nextRevealed = new Set(blindRevealedSet);
+    nextRevealed.add(blindTargetElement.atomicNumber);
+
+    setBlindUnlockedSet(nextUnlocked);
+    setBlindRevealedSet(nextRevealed);
+    setBlindStreak(0);
+    setLastUnlockedZ(blindTargetElement.atomicNumber);
+    setBlindGuessInput('');
+    setBlindHintUsed(false);
+    setBlindFeedback({
+      type: 'revealed',
+      message: `Jawaban dibuka: ${blindTargetElement.nameId} (${blindTargetElement.symbol}, Z=${blindTargetElement.atomicNumber}) · Streak direset ke 0.`,
+    });
+    onSelectElement(blindTargetElement);
+    setBlindTargetZ(pickRandomLockedZ(blindScopeElements, nextUnlocked));
+  };
+
+  const handleSkipBlindTarget = () => {
+    const nextZ = pickRandomLockedZ(blindScopeElements, blindUnlockedSet, blindTargetZ);
+    setBlindTargetZ(nextZ);
+    setBlindHintUsed(false);
+    setBlindGuessInput('');
+    setBlindFeedback(null);
+  };
+
+  const openMolarMassCalculator = (formula?: string | null) => {
+    setMolarMassInitialFormula(formula ?? null);
+    setIsLabToolsMenuOpen(false);
+    setActiveToolModal('molar_mass');
+  };
 
   const { gridMap, lanthanides, actinides } = useMemo(() => {
     const map: Record<string, ChemicalElement> = {};
@@ -350,22 +551,43 @@ export const PeriodicTableExplorer: React.FC<PeriodicTableExplorerProps> = ({
   };
 
   const renderElementCell = (element: ChemicalElement) => {
-    const isSelected = selectedElement.atomicNumber === element.atomicNumber;
-    const isBoardTarget = selectedBoardElementId === element.atomicNumber;
-    const isDimmed = filteredSet !== null && !filteredSet.has(element.atomicNumber);
+    const inBlindScope = blindScopeZSet.has(element.atomicNumber);
+    const isBlindLocked =
+      isBlindChallengeActive && inBlindScope && !blindUnlockedSet.has(element.atomicNumber);
+    const isBlindOutOfScope = isBlindChallengeActive && !inBlindScope;
+    const isBlindTarget = isBlindLocked && blindTargetZ === element.atomicNumber;
+    const isJustUnlocked = isBlindChallengeActive && lastUnlockedZ === element.atomicNumber;
+    const isRevealedViaButton =
+      isBlindChallengeActive && blindRevealedSet.has(element.atomicNumber);
+
+    const isSelected = !isBlindChallengeActive && selectedElement.atomicNumber === element.atomicNumber;
+    const isBoardTarget = !isBlindChallengeActive && selectedBoardElementId === element.atomicNumber;
+    const isDimmed =
+      isBlindOutOfScope || (!isBlindChallengeActive && filteredSet !== null && !filteredSet.has(element.atomicNumber));
     const catColors = CATEGORY_COLORS[element.category || 'Lainnya'] || CATEGORY_COLORS['Lainnya'];
     const curState = getStateAtTemperature(element, temperatureC);
     const stateMeta = MATTER_STATE_META[curState];
-    const heatStyle = getHeatmapStyle(element);
+    const heatStyle = isBlindChallengeActive ? null : getHeatmapStyle(element);
 
-    const bgColor = isDimmed
+    const bgColor = isBlindLocked
+      ? isBlindTarget
+        ? '#261D0B'
+        : '#0D101A'
+      : isDimmed
       ? '#121218'
       : heatStyle
       ? heatStyle.bg
       : colorMode === 'state'
       ? stateMeta.bgHex
       : catColors.bg;
-    const borderColor = isSelected
+
+    const borderColor = isBlindTarget
+      ? '#FBBF24'
+      : isJustUnlocked
+      ? '#10B981'
+      : isBlindLocked
+      ? catColors.border
+      : isSelected
       ? '#FF8733'
       : isDimmed
       ? 'rgba(255,255,255,0.05)'
@@ -374,31 +596,66 @@ export const PeriodicTableExplorer: React.FC<PeriodicTableExplorerProps> = ({
       : colorMode === 'state'
       ? stateMeta.borderHex
       : catColors.border;
+
     const symbolColor = isDimmed
       ? '#4B5563'
       : colorMode === 'state' && !heatStyle
       ? stateMeta.textHex
       : '#F4F1EA';
 
+    const handleCellClick = () => {
+      if (isBlindChallengeActive) {
+        if (isBlindLocked) {
+          setBlindTargetZ(element.atomicNumber);
+          setBlindHintUsed(false);
+          setBlindGuessInput('');
+          setBlindFeedback(null);
+          return;
+        }
+        if (inBlindScope) {
+          onSelectElement(element);
+        }
+        return;
+      }
+      onSelectElement(element);
+    };
+
     return (
       <button
         key={element.atomicNumber}
         type="button"
-        onClick={() => onSelectElement(element)}
-        onKeyDown={(e) => handleGridKeyDown(e, element.atomicNumber)}
-        onMouseEnter={() => setHoveredElement(element)}
-        onMouseLeave={() => setHoveredElement(null)}
+        onClick={handleCellClick}
+        onKeyDown={(e) => {
+          if (!isBlindChallengeActive) handleGridKeyDown(e, element.atomicNumber);
+        }}
+        onMouseEnter={() => {
+          if (!isBlindChallengeActive) setHoveredElement(element);
+        }}
+        onMouseLeave={() => {
+          if (!isBlindChallengeActive) setHoveredElement(null);
+        }}
         style={{
           backgroundColor: bgColor,
           borderColor,
         }}
+        aria-label={
+          isBlindLocked
+            ? `Unsur terkunci nomor atom ${element.atomicNumber}`
+            : `${element.atomicNumber} ${element.symbol} ${element.nameId}`
+        }
         className={`relative cursor-pointer transition-all duration-150 flex flex-col justify-between p-1 border rounded-md select-none text-left min-w-0 overflow-hidden ${
-          isSelected
+          isBlindTarget
+            ? 'ring-2 ring-[#FBBF24] z-20 scale-[1.09] shadow-[0_0_16px_rgba(251,191,36,0.45)]'
+            : isJustUnlocked
+            ? 'ring-2 ring-[#10B981] z-20 scale-[1.08] shadow-[0_0_18px_rgba(16,185,129,0.55)]'
+            : isSelected
             ? 'ring-2 ring-[#FF8733] z-20 scale-[1.07] shadow-lg'
             : isBoardTarget
             ? 'ring-2 ring-[#286BFF] z-10'
             : isDimmed
-            ? 'opacity-30'
+            ? 'opacity-25'
+            : isBlindLocked
+            ? 'hover:scale-[1.07] hover:z-20 hover:border-[#FBBF24]/80'
             : 'hover:scale-[1.08] hover:z-20 hover:border-white/50'
         }`}
       >
@@ -407,37 +664,71 @@ export const PeriodicTableExplorer: React.FC<PeriodicTableExplorerProps> = ({
             isSelected && isDimmed ? 'opacity-45' : ''
           }`}
         >
-          <span className="font-mono text-[8px] font-bold text-[#A6A9B7] tabular-nums">
+          <span
+            className={`font-mono text-[8px] font-bold tabular-nums ${
+              isBlindTarget ? 'text-[#FBBF24]' : 'text-[#A6A9B7]'
+            }`}
+          >
             {element.atomicNumber}
           </span>
-          <span
-            className="w-1.5 h-1.5 rounded-full shrink-0"
-            style={{ backgroundColor: stateMeta.hex }}
-            title={`State at ${temperatureC}°C: ${stateMeta.label}`}
-          />
+          {isBlindLocked ? (
+            <Lock
+              className={`w-2 h-2 shrink-0 ${
+                isBlindTarget ? 'text-[#FBBF24]' : 'text-[#64748B]'
+              }`}
+              aria-hidden="true"
+            />
+          ) : (
+            <span
+              className="w-1.5 h-1.5 rounded-full shrink-0"
+              style={{
+                backgroundColor: isRevealedViaButton ? '#F59E0B' : stateMeta.hex,
+              }}
+              title={
+                isRevealedViaButton
+                  ? 'Dibuka lewat Buka Jawaban'
+                  : `State at ${temperatureC}°C: ${stateMeta.label}`
+              }
+            />
+          )}
         </div>
 
-        <div
-          className="font-display text-[13px] font-bold leading-tight tracking-tight truncate transition-colors duration-150"
-          style={{ color: symbolColor }}
-        >
-          {element.symbol}
-        </div>
+        {isBlindLocked ? (
+          <>
+            <div
+              className={`font-mono text-[13px] font-extrabold leading-tight text-center my-0.5 ${
+                isBlindTarget ? 'text-[#FBBF24]' : 'text-[#475569]'
+              }`}
+            >
+              ?
+            </div>
+            <div className="h-[13px]" aria-hidden="true" />
+          </>
+        ) : (
+          <>
+            <div
+              className="font-display text-[13px] font-bold leading-tight tracking-tight truncate transition-colors duration-150"
+              style={{ color: symbolColor }}
+            >
+              {element.symbol}
+            </div>
 
-        <div
-          className={`text-[7px] font-medium text-[#D1D5DB]/90 leading-none truncate w-full transition-opacity duration-150 ${
-            isSelected && isDimmed ? 'opacity-45' : ''
-          }`}
-        >
-          {element.nameEn}
-        </div>
-        <div
-          className={`font-mono text-[6.5px] text-[#A6A9B7] leading-none truncate w-full tabular-nums mt-0.5 transition-opacity duration-150 ${
-            isSelected && isDimmed ? 'opacity-45' : ''
-          }`}
-        >
-          {element.atomicMassDisplay}
-        </div>
+            <div
+              className={`text-[7px] font-medium text-[#D1D5DB]/90 leading-none truncate w-full transition-opacity duration-150 ${
+                isSelected && isDimmed ? 'opacity-45' : ''
+              }`}
+            >
+              {element.nameEn}
+            </div>
+            <div
+              className={`font-mono text-[6.5px] text-[#A6A9B7] leading-none truncate w-full tabular-nums mt-0.5 transition-opacity duration-150 ${
+                isSelected && isDimmed ? 'opacity-45' : ''
+              }`}
+            >
+              {element.atomicMassDisplay}
+            </div>
+          </>
+        )}
       </button>
     );
   };
@@ -643,36 +934,139 @@ export const PeriodicTableExplorer: React.FC<PeriodicTableExplorerProps> = ({
             </select>
           </div>
 
-          {/* Interactive Research Lab Chemistry Tools */}
+          {/* Grouped Research Lab Chemistry Tools Dropdown + Standalone Tantangan SPU Toggle */}
           <div className="flex items-center gap-1.5 pl-1.5 border-l border-white/10">
-            <button
-              type="button"
-              onClick={() => setActiveToolModal('flame')}
-              className="px-2.5 py-1.5 rounded-lg bg-[#1A1314] hover:bg-[#2A1916] border border-[#FF8733]/35 hover:border-[#FF8733] text-[11px] font-bold text-[#FDBA74] flex items-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap shrink-0"
-              title="Buka Simulator Uji Nyala Api (Flame Test)"
-            >
-              <Flame className="w-3.5 h-3.5 text-[#FF8733] shrink-0" />
-              <span>Uji Nyala Api</span>
-            </button>
+            <div ref={labToolsMenuRef} className="relative">
+              <button
+                type="button"
+                aria-haspopup="menu"
+                aria-expanded={isLabToolsMenuOpen}
+                onClick={() => setIsLabToolsMenuOpen((v) => !v)}
+                className={`px-2.5 py-1.5 rounded-lg border text-[11px] font-bold flex items-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap shrink-0 ${
+                  isLabToolsMenuOpen || activeToolModal !== 'none'
+                    ? 'bg-[#1D1B35] border-[#A78BFA] text-white'
+                    : 'bg-[#141726] hover:bg-[#1E2238] border-white/15 hover:border-white/35 text-[#E2E8F0]'
+                }`}
+                title="Buka menu alat laboratorium kimia interaktif"
+              >
+                <Wrench className="w-3.5 h-3.5 text-[#A78BFA] shrink-0" />
+                <span>Lab Tools</span>
+                <ChevronDown
+                  className={`w-3.5 h-3.5 text-[#94A3B8] transition-transform duration-150 ${
+                    isLabToolsMenuOpen ? 'rotate-180' : ''
+                  }`}
+                />
+              </button>
+
+              {isLabToolsMenuOpen && (
+                <div
+                  role="menu"
+                  aria-label="Menu Lab Tools Kimia"
+                  className="absolute right-0 mt-1.5 w-64 rounded-xl bg-[#0D101B] border border-white/15 shadow-2xl p-1.5 z-40 space-y-0.5"
+                >
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setIsLabToolsMenuOpen(false);
+                      setActiveToolModal('flame');
+                    }}
+                    className="w-full px-2.5 py-2 rounded-lg hover:bg-[#1A1314] text-left flex items-center gap-2.5 cursor-pointer transition-colors"
+                  >
+                    <Flame className="w-4 h-4 text-[#FF8733] shrink-0" />
+                    <div className="min-w-0">
+                      <div className="text-xs font-bold text-[#F4F1EA]">Uji Nyala Api</div>
+                      <div className="text-[10px] text-[#94A3B8] truncate">
+                        18 unsur uji nyala &amp; emisi Bunsen
+                      </div>
+                    </div>
+                  </button>
+
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setIsLabToolsMenuOpen(false);
+                      setActiveToolModal('spectrum');
+                    }}
+                    className="w-full px-2.5 py-2 rounded-lg hover:bg-[#17122B] text-left flex items-center gap-2.5 cursor-pointer transition-colors"
+                  >
+                    <Waves className="w-4 h-4 text-[#A78BFA] shrink-0" />
+                    <div className="min-w-0">
+                      <div className="text-xs font-bold text-[#F4F1EA]">Spektrum Atom</div>
+                      <div className="text-[10px] text-[#94A3B8] truncate">
+                        22 unsur · Emisi &amp; Absorpsi 380–750 nm
+                      </div>
+                    </div>
+                  </button>
+
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => openMolarMassCalculator(null)}
+                    className="w-full px-2.5 py-2 rounded-lg hover:bg-[#101D2B] text-left flex items-center gap-2.5 cursor-pointer transition-colors"
+                  >
+                    <Calculator className="w-4 h-4 text-[#38BDF8] shrink-0" />
+                    <div className="min-w-0">
+                      <div className="text-xs font-bold text-[#F4F1EA]">Kalkulator Mr</div>
+                      <div className="text-[10px] text-[#94A3B8] truncate">
+                        Massa molar, % komposisi &amp; konverter mol
+                      </div>
+                    </div>
+                  </button>
+
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setIsLabToolsMenuOpen(false);
+                      setActiveToolModal('bond');
+                    }}
+                    className="w-full px-2.5 py-2 rounded-lg hover:bg-[#101928] text-left flex items-center gap-2.5 cursor-pointer transition-colors"
+                  >
+                    <Link2 className="w-4 h-4 text-[#60A5FA] shrink-0" />
+                    <div className="min-w-0">
+                      <div className="text-xs font-bold text-[#F4F1EA]">Simulasi Ikatan</div>
+                      <div className="text-[10px] text-[#94A3B8] truncate">
+                        Prediksi ikatan ionik, kovalen &amp; Lewis
+                      </div>
+                    </div>
+                  </button>
+
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setIsLabToolsMenuOpen(false);
+                      setActiveToolModal('compare');
+                    }}
+                    className="w-full px-2.5 py-2 rounded-lg hover:bg-[#0F1E1A] text-left flex items-center gap-2.5 cursor-pointer transition-colors"
+                  >
+                    <Scale className="w-4 h-4 text-[#32C48D] shrink-0" />
+                    <div className="min-w-0">
+                      <div className="text-xs font-bold text-[#F4F1EA]">Bandingkan Unsur</div>
+                      <div className="text-[10px] text-[#94A3B8] truncate">
+                        Komparasi sifat periodik dua unsur
+                      </div>
+                    </div>
+                  </button>
+                </div>
+              )}
+            </div>
 
             <button
               type="button"
-              onClick={() => setActiveToolModal('bond')}
-              className="px-2.5 py-1.5 rounded-lg bg-[#101928] hover:bg-[#16243A] border border-[#38BDF8]/35 hover:border-[#38BDF8] text-[11px] font-bold text-[#BAE6FD] flex items-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap shrink-0"
-              title="Buka Simulasi Ikatan Ionik & Kovalen (Bond Builder)"
+              aria-pressed={isBlindChallengeActive}
+              onClick={handleToggleBlindChallenge}
+              className={`px-2.5 py-1.5 rounded-lg border text-[11px] font-bold flex items-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap shrink-0 ${
+                isBlindChallengeActive
+                  ? 'bg-[#F59E0B] border-[#FBBF24] text-[#09090D]'
+                  : 'bg-[#1D160C] hover:bg-[#2C200E] border-[#F59E0B]/40 hover:border-[#FBBF24] text-[#FDE68A]'
+              }`}
+              title="Aktifkan Mode Tantangan Hafalan SPU (Tabel Periodik Buta)"
             >
-              <Link2 className="w-3.5 h-3.5 text-[#38BDF8] shrink-0" />
-              <span>Simulasi Ikatan</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setActiveToolModal('compare')}
-              className="px-2.5 py-1.5 rounded-lg bg-[#0F1E1A] hover:bg-[#142B24] border border-[#32C48D]/35 hover:border-[#32C48D] text-[11px] font-bold text-[#A7F3D0] flex items-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap shrink-0"
-              title="Bandingkan Sifat Dua Unsur (Element Comparator)"
-            >
-              <Scale className="w-3.5 h-3.5 text-[#32C48D] shrink-0" />
-              <span>Bandingkan</span>
+              <Brain className="w-3.5 h-3.5 shrink-0" />
+              <span>Tantangan SPU</span>
             </button>
           </div>
         </div>
@@ -681,16 +1075,108 @@ export const PeriodicTableExplorer: React.FC<PeriodicTableExplorerProps> = ({
       {/* Main Tab Body */}
       {activeTab === 'properties' && (
         <div className="flex-1 flex flex-col gap-3 min-h-0">
-          <div className="flex-1 flex flex-col xl:flex-row gap-3 min-h-0">
-            {/* Left Dedicated Element Inspector */}
-            <div className="w-full xl:w-64 shrink-0">
-            <ElementInspectorPanel
-              element={displayEl}
-              temperatureC={temperatureC}
-              tempUnit={tempUnit}
-              onFocusOnBoard={onFocusOnBoard}
+          {isBlindChallengeActive && (
+            <BlindPeriodicChallengeHud
+              scope={blindScope}
+              onScopeChange={(nextScope) => resetBlindChallengeForScope(nextScope)}
+              targetElement={blindTargetElement}
+              totalInScope={blindScopeElements.length}
+              unlockedCount={blindUnlockedSet.size}
+              score={blindScore}
+              streak={blindStreak}
+              accuracyPercent={blindAccuracyPercent}
+              attempts={blindAttempts}
+              hintUsed={blindHintUsed}
+              guessInput={blindGuessInput}
+              onGuessInputChange={setBlindGuessInput}
+              onSubmitGuess={handleSubmitBlindGuess}
+              onUseHint={() => setBlindHintUsed(true)}
+              onRevealAnswer={handleRevealBlindAnswer}
+              onSkipNext={handleSkipBlindTarget}
+              onResetChallenge={() => resetBlindChallengeForScope(blindScope)}
+              onExitChallenge={() => setIsBlindChallengeActive(false)}
+              feedback={blindFeedback}
             />
-          </div>
+          )}
+
+          <div className="flex-1 flex flex-col xl:flex-row gap-3 min-h-0">
+            {/* Left Dedicated Element Inspector (Anti-Leak Protected During Blind Challenge) */}
+            <div className="w-full xl:w-64 shrink-0">
+              {isBlindChallengeActive ? (
+                <div className="h-full bg-[#10121B]/90 border border-[#F59E0B]/30 rounded-xl p-4 flex flex-col justify-between gap-4">
+                  <div className="space-y-3">
+                    <div className="flex items-center gap-2">
+                      <Lock className="w-4 h-4 text-[#FBBF24] shrink-0" />
+                      <h3 className="text-xs font-bold text-[#F4F1EA] uppercase tracking-wider">
+                        Panel Inspeksi Terkunci
+                      </h3>
+                    </div>
+                    <p className="text-xs text-[#94A3B8] leading-relaxed">
+                      Mode <strong className="text-[#FDE68A]">Tantangan SPU</strong> menyembunyikan
+                      identitas unsur yang belum tertebak agar tidak membocorkan jawaban.
+                    </p>
+
+                    {/* Progress Bar */}
+                    <div className="space-y-1.5 pt-2 border-t border-white/10">
+                      <div className="flex items-center justify-between text-[11px] font-mono tabular-nums">
+                        <span className="text-[#94A3B8]">Progres Hafalan</span>
+                        <span className="text-[#38BDF8] font-bold">
+                          {blindUnlockedSet.size}/{blindScopeElements.length}
+                        </span>
+                      </div>
+                      <div className="h-2 w-full rounded-full bg-[#070910] border border-white/10 overflow-hidden">
+                        <div
+                          className="h-full bg-[#10B981] transition-all duration-300"
+                          style={{
+                            width: `${
+                              blindScopeElements.length > 0
+                                ? Math.round(
+                                    (blindUnlockedSet.size / blindScopeElements.length) * 100
+                                  )
+                                : 0
+                            }%`,
+                          }}
+                        />
+                      </div>
+                    </div>
+
+                    {/* Show unlocked element details safely once unlocked */}
+                    {blindUnlockedSet.has(selectedElement.atomicNumber) && (
+                      <div className="rounded-lg bg-[#090B12] border border-[#10B981]/30 p-3 space-y-1">
+                        <div className="text-[10px] font-semibold uppercase tracking-wider text-[#34D399]">
+                          Unsur Terbuka Terakhir
+                        </div>
+                        <div className="font-display text-lg font-bold text-[#F4F1EA]">
+                          {selectedElement.symbol} · {selectedElement.nameId}
+                        </div>
+                        <div className="text-[11px] text-[#94A3B8]">
+                          {selectedElement.nameEn} · Z = {selectedElement.atomicNumber}
+                        </div>
+                        <div className="font-mono text-[11px] text-[#38BDF8] tabular-nums">
+                          Ar {selectedElement.atomicMassDisplay} · {selectedElement.electronConfig}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="text-[11px] text-[#94A3B8] pt-3 border-t border-white/10 space-y-1">
+                    <div>
+                      <strong className="text-[#FBBF24]">Kotak Emas:</strong> Target aktif
+                    </div>
+                    <div>
+                      <strong className="text-[#34D399]">Kotak Hijau:</strong> Baru berhasil dibuka
+                    </div>
+                  </div>
+                </div>
+              ) : (
+                <ElementInspectorPanel
+                  element={displayEl}
+                  temperatureC={temperatureC}
+                  tempUnit={tempUnit}
+                  onFocusOnBoard={onFocusOnBoard}
+                />
+              )}
+            </div>
 
           {/* Right Periodic Grid + Legends */}
           <div className="flex-1 bg-[#10121B]/80 border border-white/10 rounded-xl p-3 flex flex-col justify-between gap-2.5 overflow-x-auto">
@@ -996,11 +1482,13 @@ export const PeriodicTableExplorer: React.FC<PeriodicTableExplorerProps> = ({
           </div>
           </div>
 
-          <ElementDossierSection
-            element={displayEl}
-            language={dossierLang}
-            onLanguageChange={setDossierLang}
-          />
+          {!isBlindChallengeActive && (
+            <ElementDossierSection
+              element={displayEl}
+              language={dossierLang}
+              onLanguageChange={setDossierLang}
+            />
+          )}
         </div>
       )}
 
@@ -1026,6 +1514,7 @@ export const PeriodicTableExplorer: React.FC<PeriodicTableExplorerProps> = ({
           <CompoundExplorer
             selectedElement={selectedElement}
             initialCompoundId={focusedCompoundId}
+            onCalculateMolarMass={(formula) => openMolarMassCalculator(formula)}
             onSelectElement={(el) => {
               onSelectElement(el);
               setActiveTab('properties');
@@ -1062,6 +1551,19 @@ export const PeriodicTableExplorer: React.FC<PeriodicTableExplorerProps> = ({
       <ElementComparatorModal
         isOpen={activeToolModal === 'compare'}
         initialElement={selectedElement}
+        onClose={() => setActiveToolModal('none')}
+      />
+
+      <AtomicSpectrumModal
+        isOpen={activeToolModal === 'spectrum'}
+        initialElement={selectedElement}
+        onClose={() => setActiveToolModal('none')}
+        onSelectElement={onSelectElement}
+      />
+
+      <MolarMassCalculatorModal
+        isOpen={activeToolModal === 'molar_mass'}
+        initialFormula={molarMassInitialFormula}
         onClose={() => setActiveToolModal('none')}
       />
     </div>

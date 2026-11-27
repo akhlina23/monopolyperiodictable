@@ -63,9 +63,20 @@ import { buildSyncedFluidPalette } from '../components/ui/GalaxyBackground';
 import { playFlameDipSizzleSound, playFlaskSwirlSound } from '../utils/sound';
 import {
   analyzeChemicalBond,
+  ATOMIC_SPECTRUM_PROFILES,
+  AVOGADRO_NUMBER,
   buildElementComparison,
+  computeBlindChallengePoints,
+  computeMolarMassAnalysis,
+  computePhotonMetrics,
+  convertStoichiometry,
   FLAME_ACTIVE_PROFILES,
+  getAtomicSpectrumProfile,
+  getBlindChallengeScopeElements,
   getFlameTestProfile,
+  matchesElementGuess,
+  parseChemicalFormula,
+  wavelengthToRgbHex,
 } from '../components/chemistry-tools/chemistryToolsData';
 
 describe('V2 Local Multiplayer Auction System', () => {
@@ -646,15 +657,16 @@ describe('Grade 10 Chemistry Materi Tab: Nuclide Calculator & Quantum Config Gen
     const shell2Na = buildShellPauliOrbitPlan(2, 1);
     const shell3Kr = buildShellPauliOrbitPlan(3, 18);
 
-    // Concentric shells alternate orbital revolution direction: K CW (-1), L CCW (+1), M CW (-1), N CCW (+1)
-    expect(shell0He.primaryDirection).toBe(-1);
-    expect(shell1Ne.primaryDirection).toBe(1);
-    expect(shell2Na.primaryDirection).toBe(-1);
-    expect(shell3Kr.primaryDirection).toBe(1);
+    // Concentric shells alternate orbital revolution direction from above in Three.js XZ:
+    // K CW (+1), L CCW (-1), M CW (+1), N CCW (-1)
+    expect(shell0He.primaryDirection).toBe(1);
+    expect(shell1Ne.primaryDirection).toBe(-1);
+    expect(shell2Na.primaryDirection).toBe(1);
+    expect(shell3Kr.primaryDirection).toBe(-1);
 
     // All electrons in the same shell share the exact same orbitalDirection and even angular spacing (no collisions)
     expect(shell1Ne.electrons).toHaveLength(8);
-    expect(shell1Ne.electrons.every((e) => e.orbitalDirection === 1)).toBe(true);
+    expect(shell1Ne.electrons.every((e) => e.orbitalDirection === -1)).toBe(true);
     const expectedStep = (Math.PI * 2) / 8;
     for (let i = 1; i < shell1Ne.electrons.length; i++) {
       expect(shell1Ne.electrons[i].initialAngle - shell1Ne.electrons[i - 1].initialAngle).toBeCloseTo(
@@ -663,10 +675,10 @@ describe('Grade 10 Chemistry Materi Tab: Nuclide Calculator & Quantum Config Gen
       );
     }
 
-    // Helium 1s² has 1 spin-up (+1/2) and 1 spin-down (-1/2) electron revolving uniformly on Shell K
+    // Helium 1s² has 1 spin-up (+1/2) and 1 spin-down (-1/2) electron revolving clockwise on Shell K
     expect(shell0He.spinUpAngles).toHaveLength(1);
     expect(shell0He.spinDownAngles).toHaveLength(1);
-    expect(shell0He.electrons.every((e) => e.orbitalDirection === -1)).toBe(true);
+    expect(shell0He.electrons.every((e) => e.orbitalDirection === 1)).toBe(true);
 
     // Neon 2s²2p⁶ has 4 spin-up and 4 spin-down electrons interleaved evenly
     expect(shell1Ne.spinUpAngles).toHaveLength(4);
@@ -813,10 +825,15 @@ describe('Grade 10 Chemistry Materi Tab: Nuclide Calculator & Quantum Config Gen
     }
   });
 
-  it('provides authentic Flame Test emission profiles for 10 elements and graceful non-flame-active fallback', () => {
-    expect(FLAME_ACTIVE_PROFILES).toHaveLength(10);
+  it('provides authentic Flame Test emission profiles for 18 elements and graceful non-flame-active fallback', () => {
+    expect(FLAME_ACTIVE_PROFILES).toHaveLength(18);
     const symbols = FLAME_ACTIVE_PROFILES.map((p) => p.symbol);
-    expect(symbols).toEqual(['Li', 'Na', 'K', 'Ca', 'Sr', 'Ba', 'Cu', 'B', 'Cs', 'Rb']);
+    expect(symbols).toEqual([
+      'Li', 'Na', 'K', 'Rb', 'Cs',
+      'Ca', 'Sr', 'Ba', 'Cu', 'B',
+      'Pb', 'Zn', 'As', 'Sb', 'Se',
+      'In', 'Tl', 'Mo',
+    ]);
 
     const naFlame = getFlameTestProfile(ELEMENTS_BY_ID[11]);
     expect(naFlame.isFlameActive).toBe(true);
@@ -827,9 +844,14 @@ describe('Grade 10 Chemistry Materi Tab: Nuclide Calculator & Quantum Config Gen
     expect(cuFlame.isFlameActive).toBe(true);
     expect(cuFlame.dominantWavelengthNm).toBe(510);
 
+    const inFlame = getFlameTestProfile(ELEMENTS_BY_ID[49]);
+    expect(inFlame.isFlameActive).toBe(true);
+    expect(inFlame.dominantWavelengthNm).toBe(451);
+
     const feFlame = getFlameTestProfile(ELEMENTS_BY_ID[26]);
     expect(feFlame.isFlameActive).toBe(false);
     expect(feFlame.dominantWavelengthNm).toBeNull();
+    expect(feFlame.scientificNote).toContain('1500');
   });
 
   it('computes accurate Ionic & Covalent bonds, Lewis bond orders, and 3D Compounds matches', () => {
@@ -883,6 +905,105 @@ describe('Grade 10 Chemistry Materi Tab: Nuclide Calculator & Quantum Config Gen
     expect(byId.electronegativity.winner).toBe('B'); // Cl EN > Na EN
     expect(byId.meltingPoint.winner).toBe('A'); // Na melts at 97.7°C > Cl -101.5°C
     expect(byId.boilingPoint.winner).toBe('A'); // Na boils at 883°C > Cl -34°C
+  });
+
+  it('provides authentic Atomic Emission/Absorption spectra for 22 verified elements, exact Balmer photon metrics, and graceful fallback', () => {
+    expect(ATOMIC_SPECTRUM_PROFILES).toHaveLength(22);
+    const symbols = ATOMIC_SPECTRUM_PROFILES.map((p) => p.symbol);
+    expect(symbols).toEqual([
+      'H', 'He', 'Li', 'C', 'N', 'O', 'Ne', 'Na', 'Mg', 'Al', 'Ar',
+      'K', 'Ca', 'Fe', 'Cu', 'Kr', 'Sr', 'Ag', 'Xe', 'Ba', 'Au', 'Hg',
+    ]);
+
+    // Hydrogen Balmer series (410.2, 434.0, 486.1, 656.3 nm) -> n=6,5,4,3 to n=2
+    const hydrogen = getAtomicSpectrumProfile(ELEMENTS_BY_ID[1]);
+    expect(hydrogen.hasSpectralData).toBe(true);
+    expect(hydrogen.lines.map((l) => l.wavelengthNm)).toEqual([410.2, 434.0, 486.1, 656.3]);
+    expect(hydrogen.lines.map((l) => l.bohrTransition?.fromN)).toEqual([6, 5, 4, 3]);
+    expect(hydrogen.lines.every((l) => l.bohrTransition?.toN === 2)).toBe(true);
+
+    // Hα 656.3 nm physics: ν ≈ 456.8 THz, ΔE ≈ 1.89 eV, red hex
+    const hAlpha = computePhotonMetrics(656.3);
+    expect(hAlpha.frequencyThz).toBeCloseTo(456.79, 1);
+    expect(hAlpha.energyEv).toBeCloseTo(1.889, 2);
+    expect(wavelengthToRgbHex(656.3)).toMatch(/^#ff0000$/i);
+
+    // Hβ 486.1 nm physics: ΔE ≈ 2.55 eV
+    const hBeta = computePhotonMetrics(486.1);
+    expect(hBeta.energyEv).toBeCloseTo(2.551, 2);
+
+    // Oxygen aurora lines verified (557.7 nm green, 630.0 nm red)
+    const oxygen = getAtomicSpectrumProfile(ELEMENTS_BY_ID[8]);
+    expect(oxygen.hasSpectralData).toBe(true);
+    expect(oxygen.lines.some((l) => l.wavelengthNm === 557.7)).toBe(true);
+    expect(oxygen.lines.some((l) => l.wavelengthNm === 630.0)).toBe(true);
+
+    // Non-catalogued element gracefully returns fallback with hasSpectralData = false
+    const tungsten = getAtomicSpectrumProfile(ELEMENTS_BY_ID[74]);
+    expect(tungsten.hasSpectralData).toBe(false);
+    expect(tungsten.lines).toEqual([]);
+  });
+
+  it('parses chemical formulas (subscripts, parentheses, Unicode, hydrates) and computes exact Mr, % composition, and stoichiometry conversions', () => {
+    // Nested parentheses: Al2(SO4)3 -> 2 Al, 3 S, 12 O
+    const alSulfate = parseChemicalFormula('Al2(SO4)3');
+    expect(alSulfate.ok).toBe(true);
+    if (alSulfate.ok) {
+      expect(alSulfate.atomCounts).toEqual([
+        { symbol: 'Al', count: 2 },
+        { symbol: 'S', count: 3 },
+        { symbol: 'O', count: 12 },
+      ]);
+    }
+
+    // Unicode subscripts from 3D Compounds DB (e.g., C₆H₁₂O₆)
+    const glucose = computeMolarMassAnalysis('C₆H₁₂O₆');
+    expect(glucose.ok).toBe(true);
+    if (glucose.ok) {
+      expect(glucose.totalMolarMass).toBeCloseTo(180.156, 1);
+      const pctSum = glucose.rows.reduce((sum, r) => sum + r.percentComposition, 0);
+      expect(pctSum).toBeCloseTo(100, 6);
+    }
+
+    // Hydrate formula: CuSO4·5H2O -> 1 Cu, 1 S, 9 O, 10 H
+    const blueVitriol = parseChemicalFormula('CuSO4·5H2O');
+    expect(blueVitriol.ok).toBe(true);
+    if (blueVitriol.ok) {
+      const bySym = Object.fromEntries(blueVitriol.atomCounts.map((a) => [a.symbol, a.count]));
+      expect(bySym).toEqual({ Cu: 1, S: 1, O: 9, H: 10 });
+    }
+
+    // Malformed formula rejected cleanly
+    expect(parseChemicalFormula('Ca(OH2').ok).toBe(false);
+    expect(parseChemicalFormula('Xx2O3').ok).toBe(false);
+
+    // Stoichiometry converter with NA = 6.022e23 (Water Mr ≈ 18.015 g/mol)
+    const water = computeMolarMassAnalysis('H2O');
+    expect(water.ok).toBe(true);
+    if (water.ok) {
+      const fromMass = convertStoichiometry(water.totalMolarMass, 'massGrams', water.totalMolarMass * 2);
+      expect(fromMass.moles).toBeCloseTo(2, 6);
+      expect(fromMass.particlesTotal).toBeCloseTo(2 * AVOGADRO_NUMBER, -18);
+      expect(fromMass.particlesCoeff23).toBeCloseTo(12.044, 3);
+    }
+  });
+
+  it('supports Blind Periodic Table Memory Challenge scopes, bilingual matching, and confirmed streak/hint scoring', () => {
+    expect(getBlindChallengeScopeElements('all')).toHaveLength(118);
+    expect(getBlindChallengeScopeElements('period_1_4')).toHaveLength(36);
+    expect(getBlindChallengeScopeElements('main_group')).toHaveLength(50);
+
+    // Bilingual + symbol case-insensitive matching
+    const iron = ELEMENTS_BY_ID[26];
+    expect(matchesElementGuess(iron, 'fe')).toBe(true);
+    expect(matchesElementGuess(iron, 'Besi')).toBe(true);
+    expect(matchesElementGuess(iron, 'IRON')).toBe(true);
+    expect(matchesElementGuess(iron, 'Tembaga')).toBe(false);
+
+    // Confirmed scoring: 100 + streak*20, halved when hint used
+    expect(computeBlindChallengePoints(0, false)).toBe(100);
+    expect(computeBlindChallengePoints(3, false)).toBe(160);
+    expect(computeBlindChallengePoints(3, true)).toBe(80);
   });
 });
 

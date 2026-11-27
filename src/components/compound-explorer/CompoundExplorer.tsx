@@ -3,7 +3,7 @@ import { ChemicalElement } from '../../types/game';
 import { ChemicalCompound, COMPOUNDS_DATABASE } from '../../data/compounds';
 import { getCompoundStructure3D } from '../../data/compoundStructures';
 import { ELEMENTS_BY_ID } from '../../engine/gameEngine';
-import { Box, FlaskConical, Search, Sparkles, X } from 'lucide-react';
+import { Box, Calculator, FlaskConical, Search, Sparkles, X } from 'lucide-react';
 
 const LazyCompoundViewer3D = lazy(() =>
   import('./CompoundViewer3D').then((m) => ({ default: m.CompoundViewer3D }))
@@ -13,6 +13,7 @@ interface CompoundExplorerProps {
   selectedElement: ChemicalElement;
   onSelectElement: (el: ChemicalElement) => void;
   initialCompoundId?: string | null;
+  onCalculateMolarMass?: (formula: string) => void;
 }
 
 type StructureFilter = 'all' | 'covalent' | 'lattice';
@@ -21,6 +22,7 @@ export const CompoundExplorer: React.FC<CompoundExplorerProps> = ({
   selectedElement,
   onSelectElement,
   initialCompoundId = null,
+  onCalculateMolarMass,
 }) => {
   const [query, setQuery] = useState('');
   const [filterBySelected, setFilterBySelected] = useState(false);
@@ -179,15 +181,28 @@ export const CompoundExplorer: React.FC<CompoundExplorerProps> = ({
 
           {/* Selectable Compound Library Grid */}
           <div>
-            <div className="flex items-center justify-between mb-2">
+            <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
               <span className="text-[11px] font-bold uppercase tracking-wider text-[#A6A9B7]">
                 Verified Compound Structures ({filtered.length})
               </span>
-              <span className="text-[11px] text-[#A6A9B7]">
-                Active 3D Model:{' '}
-                <strong className="font-mono text-[#FF8733]">{activeCompound.formula}</strong>{' '}
-                ({activeCompound.nameEn})
-              </span>
+              <div className="flex flex-wrap items-center gap-2.5">
+                <span className="text-[11px] text-[#A6A9B7]">
+                  Active 3D Model:{' '}
+                  <strong className="font-mono text-[#FF8733]">{activeCompound.formula}</strong>{' '}
+                  ({activeCompound.nameEn})
+                </span>
+                {onCalculateMolarMass && (
+                  <button
+                    type="button"
+                    onClick={() => onCalculateMolarMass(activeCompound.formula)}
+                    className="px-2.5 py-1 rounded-lg bg-[#102032] hover:bg-[#17304B] border border-[#38BDF8]/45 hover:border-[#38BDF8] text-[11px] font-bold text-[#BAE6FD] flex items-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap"
+                    title={`Hitung Massa Molekul Relatif (Mr) & % Komposisi untuk ${activeCompound.formula}`}
+                  >
+                    <Calculator className="w-3.5 h-3.5 text-[#38BDF8] shrink-0" />
+                    <span>Hitung Mr ({activeCompound.formula})</span>
+                  </button>
+                )}
+              </div>
             </div>
 
             <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-2.5">

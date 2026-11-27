@@ -605,11 +605,11 @@ export const FlameTestModal: React.FC<FlameTestModalProps> = ({
               <div className="space-y-2">
                 <div className="flex items-center justify-between">
                   <span className="text-xs font-semibold text-[#F4F1EA]">
-                    Unsur Uji Nyala Khas (10 Sampel Utama)
+                    Unsur Uji Nyala Khas ({FLAME_ACTIVE_PROFILES.length} Sampel Terverifikasi)
                   </span>
                   <span className="text-[11px] font-mono text-[#A6A9B7]">Klik untuk langsung uji</span>
                 </div>
-                <div className="grid grid-cols-5 gap-2">
+                <div className="grid grid-cols-6 gap-1.5">
                   {FLAME_ACTIVE_PROFILES.map((item) => {
                     const selected = activeZ === item.atomicNumber;
                     return (
@@ -617,25 +617,26 @@ export const FlameTestModal: React.FC<FlameTestModalProps> = ({
                         key={item.atomicNumber}
                         type="button"
                         onClick={() => handlePickElement(item.atomicNumber)}
-                        className={`min-h-[52px] rounded-lg border px-2 py-1.5 flex flex-col items-center justify-center gap-0.5 cursor-pointer transition-all ${
+                        title={`${item.nameId} (${item.nameEn}) — ${item.colorNameId} (${item.dominantWavelengthNm} nm)`}
+                        className={`min-h-[46px] rounded-lg border px-1.5 py-1 flex flex-col items-center justify-center gap-0.5 cursor-pointer transition-all ${
                           selected
                             ? 'bg-[#191D2E] border-white/60 shadow-sm'
                             : 'bg-[#10121B] border-white/10 hover:border-white/30 hover:bg-[#171A27]'
                         }`}
                       >
-                        <div className="flex items-center gap-1.5">
+                        <div className="flex items-center gap-1">
                           <span
-                            className="w-2.5 h-2.5 rounded-full shrink-0"
+                            className="w-2 h-2 rounded-full shrink-0"
                             style={{
                               backgroundColor: item.badgeHex,
                               boxShadow: `0 0 8px ${item.badgeHex}`,
                             }}
                           />
-                          <span className="font-display text-sm font-bold text-[#F4F1EA]">
+                          <span className="font-display text-xs font-bold text-[#F4F1EA]">
                             {item.symbol}
                           </span>
                         </div>
-                        <span className="font-mono text-[9.5px] text-[#A6A9B7] tabular-nums">
+                        <span className="font-mono text-[9px] text-[#A6A9B7] tabular-nums">
                           {item.dominantWavelengthNm} nm
                         </span>
                       </button>
