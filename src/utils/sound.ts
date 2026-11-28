@@ -359,6 +359,126 @@ class SoundManager {
       // Ignore autoplay / environment AudioContext blocks gracefully
     }
   }
+
+  /**
+   * Subtle procedural Web Audio cues for 3D compound benchtop experiments
+   * (bacteria lysis pops, water pour/dissolve, volatile evaporation hiss,
+   * pH dip/fizz chime, controlled combustion whoosh, and gas valve release).
+   */
+  playCompoundReaction(
+    actionType:
+      | 'disinfect_bacteria'
+      | 'dissolve_water'
+      | 'evaporate_vapor'
+      | 'ph_reaction'
+      | 'combustion_flame'
+      | 'gas_property'
+  ): void {
+    if (this.muted) return;
+    try {
+      const ctx = this.ensureAudioContext();
+      if (!ctx) return;
+
+      const now = ctx.currentTime;
+      const masterScale = Math.max(0.05, Math.min(1, this.volume));
+      const noiseBuf = this.getWhiteNoiseBuffer(ctx);
+
+      if (actionType === 'combustion_flame') {
+        this.playFlameDipSizzle(true);
+        return;
+      }
+
+      if (actionType === 'dissolve_water') {
+        // Gentle liquid pour bandpass + soft crystal chime bubbles
+        const pourSrc = ctx.createBufferSource();
+        pourSrc.buffer = noiseBuf;
+        const pourFilter = ctx.createBiquadFilter();
+        pourFilter.type = 'bandpass';
+        pourFilter.Q.setValueAtTime(1.8, now);
+        pourFilter.frequency.setValueAtTime(620, now);
+        pourFilter.frequency.exponentialRampToValueAtTime(1350, now + 0.45);
+        pourFilter.frequency.exponentialRampToValueAtTime(780, now + 1.0);
+
+        const pourGain = ctx.createGain();
+        pourGain.gain.setValueAtTime(0.0005, now);
+        pourGain.gain.exponentialRampToValueAtTime(0.075 * masterScale, now + 0.14);
+        pourGain.gain.exponentialRampToValueAtTime(0.0005, now + 1.05);
+
+        pourSrc.connect(pourFilter);
+        pourFilter.connect(pourGain);
+        pourGain.connect(ctx.destination);
+        pourSrc.start(now);
+        pourSrc.stop(now + 1.08);
+      } else if (actionType === 'evaporate_vapor' || actionType === 'gas_property') {
+        // Crisp airy vapor / valve mist release
+        const hissSrc = ctx.createBufferSource();
+        hissSrc.buffer = noiseBuf;
+        const hissFilter = ctx.createBiquadFilter();
+        hissFilter.type = 'highpass';
+        hissFilter.frequency.setValueAtTime(actionType === 'gas_property' ? 1800 : 2600, now);
+
+        const hissGain = ctx.createGain();
+        hissGain.gain.setValueAtTime(0.0005, now);
+        hissGain.gain.exponentialRampToValueAtTime(0.06 * masterScale, now + 0.18);
+        hissGain.gain.exponentialRampToValueAtTime(0.0005, now + 1.15);
+
+        hissSrc.connect(hissFilter);
+        hissFilter.connect(hissGain);
+        hissGain.connect(ctx.destination);
+        hissSrc.start(now);
+        hissSrc.stop(now + 1.18);
+      } else if (actionType === 'disinfect_bacteria') {
+        // Subtle effervescent micro-pops simulating cell lysis
+        const popTimes = [0.22, 0.44, 0.62, 0.78, 0.96, 1.14];
+        popTimes.forEach((dt, idx) => {
+          const osc = ctx.createOscillator();
+          const gain = ctx.createGain();
+          osc.type = 'sine';
+          const baseFreq = 460 + idx * 75;
+          osc.frequency.setValueAtTime(baseFreq, now + dt);
+          osc.frequency.exponentialRampToValueAtTime(baseFreq * 1.65, now + dt + 0.06);
+          gain.gain.setValueAtTime(0.0005, now + dt);
+          gain.gain.exponentialRampToValueAtTime(0.045 * masterScale, now + dt + 0.015);
+          gain.gain.exponentialRampToValueAtTime(0.0005, now + dt + 0.08);
+          osc.connect(gain);
+          gain.connect(ctx.destination);
+          osc.start(now + dt);
+          osc.stop(now + dt + 0.09);
+        });
+      } else {
+        // ph_reaction: gentle lab dip tone + subtle fizz shimmer
+        const osc = ctx.createOscillator();
+        const oscGain = ctx.createGain();
+        osc.type = 'triangle';
+        osc.frequency.setValueAtTime(520, now + 0.12);
+        osc.frequency.exponentialRampToValueAtTime(740, now + 0.34);
+        oscGain.gain.setValueAtTime(0.0005, now + 0.12);
+        oscGain.gain.exponentialRampToValueAtTime(0.055 * masterScale, now + 0.17);
+        oscGain.gain.exponentialRampToValueAtTime(0.0005, now + 0.44);
+        osc.connect(oscGain);
+        oscGain.connect(ctx.destination);
+        osc.start(now + 0.12);
+        osc.stop(now + 0.46);
+
+        const fizzSrc = ctx.createBufferSource();
+        fizzSrc.buffer = noiseBuf;
+        const fizzFilter = ctx.createBiquadFilter();
+        fizzFilter.type = 'highpass';
+        fizzFilter.frequency.setValueAtTime(3400, now + 0.15);
+        const fizzGain = ctx.createGain();
+        fizzGain.gain.setValueAtTime(0.0005, now + 0.15);
+        fizzGain.gain.exponentialRampToValueAtTime(0.04 * masterScale, now + 0.25);
+        fizzGain.gain.exponentialRampToValueAtTime(0.0005, now + 0.85);
+        fizzSrc.connect(fizzFilter);
+        fizzFilter.connect(fizzGain);
+        fizzGain.connect(ctx.destination);
+        fizzSrc.start(now + 0.15);
+        fizzSrc.stop(now + 0.88);
+      }
+    } catch {
+      // Ignore autoplay / environment AudioContext blocks gracefully
+    }
+  }
 }
 
 export const soundManager = new SoundManager();
@@ -369,4 +489,16 @@ export function playFlaskSwirlSound(): void {
 
 export function playFlameDipSizzleSound(isFlameActive = true): void {
   soundManager.playFlameDipSizzle(isFlameActive);
+}
+
+export function playCompoundReactionSound(
+  actionType:
+    | 'disinfect_bacteria'
+    | 'dissolve_water'
+    | 'evaporate_vapor'
+    | 'ph_reaction'
+    | 'combustion_flame'
+    | 'gas_property'
+): void {
+  soundManager.playCompoundReaction(actionType);
 }

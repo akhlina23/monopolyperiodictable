@@ -31,7 +31,7 @@ import {
   sampleQuantumProbabilityCloud,
 } from '../utils/quantumWavefunctions';
 import { computePeriodicTableHighlights } from '../components/PeriodicTableExplorer';
-import { COMPOUNDS_DATABASE } from '../data/compounds';
+import { COMPOUND_CATEGORIES, COMPOUNDS_DATABASE } from '../data/compounds';
 import {
   COMPOUND_STRUCTURES,
   getCompoundStructure3D,
@@ -60,7 +60,11 @@ import {
   NOBLE_GAS_BLOCK_TABLE,
 } from '../components/chemistry-material/SubTabQuantumConfig';
 import { buildSyncedFluidPalette } from '../components/ui/GalaxyBackground';
-import { playFlameDipSizzleSound, playFlaskSwirlSound } from '../utils/sound';
+import {
+  playCompoundReactionSound,
+  playFlameDipSizzleSound,
+  playFlaskSwirlSound,
+} from '../utils/sound';
 import {
   analyzeChemicalBond,
   ATOMIC_SPECTRUM_PROFILES,
@@ -296,7 +300,9 @@ describe('V2 3D Compound Geometry & Stoichiometry Verification', () => {
       const struct = getCompoundStructure3D(compound.id);
       expect(struct).toBeDefined();
       expect(struct!.atoms.length).toBeGreaterThan(0);
-      expect(struct!.bonds.length).toBeGreaterThan(0);
+      if (struct!.atoms.length > 1) {
+        expect(struct!.bonds.length).toBeGreaterThan(0);
+      }
 
       struct!.atoms.forEach((atom) => {
         expect(Number.isFinite(atom.x)).toBe(true);
@@ -1005,8 +1011,57 @@ describe('Grade 10 Chemistry Materi Tab: Nuclide Calculator & Quantum Config Gen
     expect(computeBlindChallengePoints(3, false)).toBe(160);
     expect(computeBlindChallengePoints(3, true)).toBe(80);
   });
+
+  it('provides 50 real-world compounds across 5 categories with complete 3D structures, packaging archetypes, and interactive reactions', () => {
+    expect(COMPOUNDS_DATABASE).toHaveLength(50);
+
+    // Every compound ID is unique and has a matching 3D structure
+    const ids = new Set(COMPOUNDS_DATABASE.map((c) => c.id));
+    expect(ids.size).toBe(50);
+
+    // All 5 categories are populated
+    COMPOUND_CATEGORIES.forEach((cat) => {
+      const count = COMPOUNDS_DATABASE.filter((c) => c.category === cat.id).length;
+      expect(count).toBeGreaterThanOrEqual(7);
+    });
+
+    // Every compound has complete packaging + interaction metadata
+    COMPOUNDS_DATABASE.forEach((c) => {
+      expect(c.packaging.containerNameId.length).toBeGreaterThan(2);
+      expect(c.packaging.netContentLabel.length).toBeGreaterThan(1);
+      expect(c.packaging.hazardLabel.length).toBeGreaterThan(1);
+      expect(c.interaction.buttonLabelId.length).toBeGreaterThan(2);
+      expect(c.interaction.equation.length).toBeGreaterThan(2);
+      expect(c.interaction.observationIdleId.length).toBeGreaterThan(10);
+      expect(c.interaction.observationActiveId.length).toBeGreaterThan(10);
+      expect(c.interaction.observationCompleteId.length).toBeGreaterThan(10);
+    });
+
+    // Spot-check signature real-world action mappings
+    const byId = Object.fromEntries(COMPOUNDS_DATABASE.map((c) => [c.id, c]));
+    expect(byId.c2h5oh.packaging.containerType).toBe('jerrycan');
+    expect(byId.c2h5oh.interaction.actionType).toBe('disinfect_bacteria');
+    expect(byId.nacl.packaging.containerType).toBe('jar_shaker');
+    expect(byId.nacl.interaction.actionType).toBe('dissolve_water');
+    expect(byId.ch3coch3.interaction.actionType).toBe('evaporate_vapor');
+    expect(byId.hcl.interaction.actionType).toBe('ph_reaction');
+    expect(byId.ch4.interaction.actionType).toBe('combustion_flame');
+    expect(byId.co2.interaction.actionType).toBe('gas_property');
+    expect(byId.co2.interaction.gasBehavior).toBe('dense_sink');
+    expect(byId.he.interaction.gasBehavior).toBe('buoyant_rise');
+    expect(byId.o2.interaction.gasBehavior).toBe('oxidizer_flare');
+
+    // Headless Web Audio reaction SFX safety across all 6 action types
+    const allActions = [
+      'disinfect_bacteria',
+      'dissolve_water',
+      'evaporate_vapor',
+      'ph_reaction',
+      'combustion_flame',
+      'gas_property',
+    ] as const;
+    allActions.forEach((act) => {
+      expect(() => playCompoundReactionSound(act)).not.toThrow();
+    });
+  });
 });
-
-
-
-

@@ -13,9 +13,31 @@ import {
   getCPKStyle,
 } from '../../data/compoundStructures';
 import { ELEMENTS_BY_ID } from '../../engine/gameEngine';
-import { Atom, Box, Camera, Info, Layers, RotateCcw, Sparkles } from 'lucide-react';
+import { playCompoundReactionSound } from '../../utils/sound';
+import {
+  PackagingSampleScene3D,
+  ReactionPhaseState,
+} from './PackagingSampleScene3D';
+import {
+  Atom,
+  Box,
+  Camera,
+  Droplets,
+  Flame,
+  FlaskConical,
+  Info,
+  Layers,
+  Package,
+  RefreshCw,
+  RotateCcw,
+  ShieldAlert,
+  Sparkles,
+  TestTube2,
+  Wind,
+} from 'lucide-react';
 
 export type CompoundDisplayMode = 'ball-and-stick' | 'space-filling' | 'lattice';
+export type CompoundViewMode = 'molecular' | 'packaging';
 type CompoundCameraPreset = 'iso' | 'top' | 'side';
 
 interface CompoundViewer3DProps {
@@ -87,7 +109,8 @@ const CompoundCameraRig: React.FC<{
   preset: CompoundCameraPreset;
   trigger: number;
   fitRadius: number;
-}> = ({ preset, trigger, fitRadius }) => {
+  viewMode: CompoundViewMode;
+}> = ({ preset, trigger, fitRadius, viewMode }) => {
   const controlsRef = useRef<React.ComponentRef<typeof OrbitControls>>(null);
   const { camera } = useThree();
   const desiredPos = useRef(new THREE.Vector3(0, 0, 8));
@@ -96,6 +119,18 @@ const CompoundCameraRig: React.FC<{
 
   useEffect(() => {
     animating.current = true;
+    if (viewMode === 'packaging') {
+      desiredTarget.current.set(0.08, 0.55, 0);
+      if (preset === 'iso') {
+        desiredPos.current.set(1.45, 2.55, 5.45);
+      } else if (preset === 'top') {
+        desiredPos.current.set(0.08, 6.2, 0.85);
+      } else {
+        desiredPos.current.set(0.08, 0.95, 5.65);
+      }
+      return;
+    }
+
     const dist = Math.max(4.8, fitRadius * 2.35);
     desiredTarget.current.set(0, 0, 0);
     if (preset === 'iso') {
@@ -105,7 +140,7 @@ const CompoundCameraRig: React.FC<{
     } else {
       desiredPos.current.set(dist * 1.1, 0.2, 0);
     }
-  }, [preset, trigger, fitRadius]);
+  }, [preset, trigger, fitRadius, viewMode]);
 
   useFrame((_, delta) => {
     const controls = controlsRef.current;
@@ -417,12 +452,37 @@ function formatBondOrderLabel(order: BondOrder): string {
   return 'Extended Covalent Network';
 }
 
+function renderActionIcon(actionType: ChemicalCompound['interaction']['actionType']) {
+  switch (actionType) {
+    case 'disinfect_bacteria':
+      return <ShieldAlert className="w-4 h-4 shrink-0" />;
+    case 'dissolve_water':
+      return <Droplets className="w-4 h-4 shrink-0" />;
+    case 'evaporate_vapor':
+      return <Wind className="w-4 h-4 shrink-0" />;
+    case 'ph_reaction':
+      return <TestTube2 className="w-4 h-4 shrink-0" />;
+    case 'combustion_flame':
+      return <Flame className="w-4 h-4 shrink-0" />;
+    case 'gas_property':
+    default:
+      return <FlaskConical className="w-4 h-4 shrink-0" />;
+  }
+}
+
+const STATE_DISPLAY_ID: Record<ChemicalCompound['physicalState'], string> = {
+  liquid: 'Cair (Liquid)',
+  solid: 'Padat (Solid)',
+  gas: 'Gas',
+};
+
 export const CompoundViewer3D: React.FC<CompoundViewer3DProps> = ({
   compound,
   onSelectElement,
 }) => {
   const structure = getCompoundStructure3D(compound.id);
 
+  const [viewMode, setViewMode] = useState<CompoundViewMode>('molecular');
   const [displayMode, setDisplayMode] = useState<CompoundDisplayMode>('ball-and-stick');
   const [cameraPreset, setCameraPreset] = useState<CompoundCameraPreset>('iso');
   const [cameraTrigger, setCameraTrigger] = useState(0);
@@ -430,10 +490,12 @@ export const CompoundViewer3D: React.FC<CompoundViewer3DProps> = ({
   const [showLabels, setShowLabels] = useState(true);
   const [selectedAtomIdx, setSelectedAtomIdx] = useState<number | null>(0);
   const [selectedBondIdx, setSelectedBondIdx] = useState<number | null>(null);
+  const [reactionState, setReactionState] = useState<ReactionPhaseState>('idle');
+  const [reactionRunId, setReactionRunId] = useState(0);
   const [isSoftwareGl, setIsSoftwareGl] = useState(false);
   const [contextLost, setContextLost] = useState(false);
 
-  // Reset mode & selection cleanly when switching compounds
+  // Reset mode, selection, and reaction state cleanly when switching compounds
   useEffect(() => {
     if (structure) {
       setDisplayMode(
@@ -441,10 +503,20 @@ export const CompoundViewer3D: React.FC<CompoundViewer3DProps> = ({
       );
       setSelectedAtomIdx(0);
       setSelectedBondIdx(null);
+      setReactionState('idle');
+      setReactionRunId((r) => r + 1);
       setCameraPreset('iso');
       setCameraTrigger((c) => c + 1);
     }
   }, [compound.id, structure]);
+
+  // Reframe camera and reset active reaction whenever toggling between Molecular & Packaging views
+  useEffect(() => {
+    setReactionState('idle');
+    setReactionRunId((r) => r + 1);
+    setCameraPreset('iso');
+    setCameraTrigger((c) => c + 1);
+  }, [viewMode]);
 
   const fitRadius = useMemo(() => {
     if (!structure) return 3.2;
@@ -490,6 +562,24 @@ export const CompoundViewer3D: React.FC<CompoundViewer3DProps> = ({
     };
   }, [structure, selectedBond]);
 
+  const handleTriggerReaction = () => {
+    setReactionState('running');
+    setReactionRunId((r) => r + 1);
+    playCompoundReactionSound(compound.interaction.actionType);
+  };
+
+  const handleResetReaction = () => {
+    setReactionState('idle');
+    setReactionRunId((r) => r + 1);
+  };
+
+  const liveObservationText =
+    reactionState === 'running'
+      ? compound.interaction.observationActiveId
+      : reactionState === 'completed'
+      ? compound.interaction.observationCompleteId
+      : compound.interaction.observationIdleId;
+
   if (!structure) {
     return (
       <div className="bg-[#09090D] border border-white/10 rounded-xl p-6 text-center space-y-2">
@@ -506,167 +596,301 @@ export const CompoundViewer3D: React.FC<CompoundViewer3DProps> = ({
 
   return (
     <div className="grid grid-cols-1 xl:grid-cols-12 gap-3">
-      {/* Large Interactive 3D Molecular / Crystal Viewport */}
-      <div className="xl:col-span-8 relative bg-[#09090D] border border-white/15 rounded-xl overflow-hidden min-h-[380px] h-[420px]">
-        {/* Top Left Mode Switcher */}
-        <div className="absolute top-3 left-3 z-10 flex flex-wrap items-center gap-1 bg-[#171820]/95 border border-white/10 p-1 rounded-xl text-[11px] font-bold">
-          <button
-            type="button"
-            onClick={() => setDisplayMode('ball-and-stick')}
-            className={`px-2.5 py-1 rounded-lg flex items-center gap-1 cursor-pointer ${
-              displayMode === 'ball-and-stick'
-                ? 'bg-[#286BFF] text-white'
-                : 'text-[#A6A9B7] hover:text-white'
-            }`}
-          >
-            <Sparkles className="w-3 h-3" /> Ball &amp; Stick
-          </button>
-          <button
-            type="button"
-            onClick={() => setDisplayMode('space-filling')}
-            className={`px-2.5 py-1 rounded-lg flex items-center gap-1 cursor-pointer ${
-              displayMode === 'space-filling'
-                ? 'bg-[#7029FF] text-white'
-                : 'text-[#A6A9B7] hover:text-white'
-            }`}
-          >
-            <Layers className="w-3 h-3" /> Space-Filling
-          </button>
-          <button
-            type="button"
-            onClick={() => setDisplayMode('lattice')}
-            className={`px-2.5 py-1 rounded-lg flex items-center gap-1 cursor-pointer ${
-              displayMode === 'lattice'
-                ? 'bg-[#FF8733] text-[#09090D]'
-                : 'text-[#A6A9B7] hover:text-white'
-            }`}
-          >
-            <Box className="w-3 h-3" /> Crystal Lattice
-          </button>
-        </div>
+      {/* Left 8 Columns: Interactive 3D Viewport + Packaging Action Deck */}
+      <div className="xl:col-span-8 flex flex-col gap-2.5">
+        <div className="relative bg-[#09090D] border border-white/15 rounded-xl overflow-hidden min-h-[380px] h-[420px]">
+          {/* Top Left: Primary View Mode Toggle + Molecular Sub-Modes */}
+          <div className="absolute top-3 left-3 z-10 flex flex-col items-start gap-1.5 max-w-[68%]">
+            <div className="flex flex-wrap items-center gap-1 bg-[#171820]/95 border border-white/15 p-1 rounded-xl text-[11px] font-bold">
+              <button
+                type="button"
+                onClick={() => setViewMode('molecular')}
+                className={`px-2.5 py-1 rounded-lg flex items-center gap-1.5 cursor-pointer transition-colors ${
+                  viewMode === 'molecular'
+                    ? 'bg-[#286BFF] text-white'
+                    : 'text-[#A6A9B7] hover:text-white'
+                }`}
+              >
+                <Atom className="w-3.5 h-3.5" /> Struktur Molekul 3D
+              </button>
+              <button
+                type="button"
+                onClick={() => setViewMode('packaging')}
+                className={`px-2.5 py-1 rounded-lg flex items-center gap-1.5 cursor-pointer transition-colors ${
+                  viewMode === 'packaging'
+                    ? 'bg-[#FF8733] text-[#09090D]'
+                    : 'text-[#A6A9B7] hover:text-white'
+                }`}
+              >
+                <Package className="w-3.5 h-3.5" /> Kemasan &amp; Sampel Fisik
+              </button>
+            </div>
 
-        {/* Top Right Camera Presets & Labels */}
-        <div className="absolute top-3 right-3 z-10 flex flex-wrap items-center gap-1 bg-[#171820]/95 border border-white/10 p-1 rounded-xl text-[10px] font-bold">
-          <Camera className="w-3 h-3 text-[#A6A9B7] mx-1" />
-          {(['iso', 'top', 'side'] as CompoundCameraPreset[]).map((p) => (
+            {viewMode === 'molecular' && (
+              <div className="flex flex-wrap items-center gap-1 bg-[#171820]/95 border border-white/10 p-1 rounded-xl text-[10px] font-bold">
+                <button
+                  type="button"
+                  onClick={() => setDisplayMode('ball-and-stick')}
+                  className={`px-2 py-0.5 rounded-lg flex items-center gap-1 cursor-pointer ${
+                    displayMode === 'ball-and-stick'
+                      ? 'bg-[#286BFF]/90 text-white'
+                      : 'text-[#A6A9B7] hover:text-white'
+                  }`}
+                >
+                  <Sparkles className="w-3 h-3" /> Ball &amp; Stick
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setDisplayMode('space-filling')}
+                  className={`px-2 py-0.5 rounded-lg flex items-center gap-1 cursor-pointer ${
+                    displayMode === 'space-filling'
+                      ? 'bg-[#7029FF] text-white'
+                      : 'text-[#A6A9B7] hover:text-white'
+                  }`}
+                >
+                  <Layers className="w-3 h-3" /> Space-Filling
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setDisplayMode('lattice')}
+                  className={`px-2 py-0.5 rounded-lg flex items-center gap-1 cursor-pointer ${
+                    displayMode === 'lattice'
+                      ? 'bg-[#FF8733] text-[#09090D]'
+                      : 'text-[#A6A9B7] hover:text-white'
+                  }`}
+                >
+                  <Box className="w-3 h-3" /> Crystal Lattice
+                </button>
+              </div>
+            )}
+          </div>
+
+          {/* Top Right Camera Presets */}
+          <div className="absolute top-3 right-3 z-10 flex flex-wrap items-center gap-1 bg-[#171820]/95 border border-white/10 p-1 rounded-xl text-[10px] font-bold">
+            <Camera className="w-3 h-3 text-[#A6A9B7] mx-1" />
+            {(['iso', 'top', 'side'] as CompoundCameraPreset[]).map((p) => (
+              <button
+                key={p}
+                type="button"
+                onClick={() => {
+                  setCameraPreset(p);
+                  setCameraTrigger((c) => c + 1);
+                }}
+                className={`px-2 py-1 rounded-lg uppercase cursor-pointer ${
+                  cameraPreset === p ? 'bg-[#286BFF] text-white' : 'text-[#A6A9B7] hover:text-white'
+                }`}
+              >
+                {p}
+              </button>
+            ))}
             <button
-              key={p}
               type="button"
               onClick={() => {
-                setCameraPreset(p);
+                setCameraPreset('iso');
                 setCameraTrigger((c) => c + 1);
               }}
-              className={`px-2 py-1 rounded-lg uppercase cursor-pointer ${
-                cameraPreset === p ? 'bg-[#286BFF] text-white' : 'text-[#A6A9B7] hover:text-white'
-              }`}
+              className="px-2 py-1 rounded-lg bg-[#20222D] text-[#F4F1EA] hover:bg-[#343946] flex items-center gap-1 cursor-pointer"
+              title="Reset Camera"
             >
-              {p}
+              <RotateCcw className="w-3 h-3" /> Reset
             </button>
-          ))}
-          <button
-            type="button"
-            onClick={() => {
-              setCameraPreset('iso');
-              setCameraTrigger((c) => c + 1);
+          </div>
+
+          {/* Bottom Controls Bar */}
+          <div className="absolute bottom-3 left-3 right-3 z-10 flex flex-wrap items-center justify-between gap-2 pointer-events-none">
+            <div className="pointer-events-auto flex items-center gap-3 bg-[#171820]/95 border border-white/10 px-3 py-1.5 rounded-xl text-[11px] text-[#A6A9B7]">
+              <label className="flex items-center gap-1.5 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={autoRotate}
+                  onChange={(e) => setAutoRotate(e.target.checked)}
+                  className="accent-[#7029FF] cursor-pointer"
+                />
+                <span>Auto-Rotate</span>
+              </label>
+              {viewMode === 'molecular' && (
+                <label className="flex items-center gap-1.5 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={showLabels}
+                    onChange={(e) => setShowLabels(e.target.checked)}
+                    className="accent-[#286BFF] cursor-pointer"
+                  />
+                  <span>Atom Labels</span>
+                </label>
+              )}
+            </div>
+            <div className="bg-[#171820]/95 border border-white/10 px-3 py-1.5 rounded-xl text-[10px] font-mono text-[#A6A9B7]">
+              {viewMode === 'molecular'
+                ? `${structure.atoms.length} atoms · ${structure.bonds.length} bonds · Click atom or bond to inspect`
+                : `${compound.packaging.containerNameId} · ${compound.packaging.netContentLabel} · Drag to orbit bench`}
+            </div>
+          </div>
+
+          {contextLost && (
+            <div className="absolute inset-0 z-20 flex items-center justify-center bg-[#09090D]/90 text-xs text-[#F4F1EA]">
+              Restoring 3D canvas...
+            </div>
+          )}
+
+          <Canvas
+            shadows={!isSoftwareGl}
+            dpr={[1, 2]}
+            camera={{ position: [4.5, 3.2, 5.8], fov: 40, near: 0.1, far: 100 }}
+            gl={{ alpha: false, antialias: true, powerPreference: 'high-performance' }}
+            onCreated={({ gl }) => {
+              gl.setClearColor('#07080F', 1);
+              gl.toneMapping = THREE.ACESFilmicToneMapping;
+              gl.toneMappingExposure = 1.08;
+              gl.domElement.addEventListener('webglcontextlost', (e) => {
+                e.preventDefault();
+                setContextLost(true);
+              });
+              gl.domElement.addEventListener('webglcontextrestored', () => {
+                setContextLost(false);
+              });
             }}
-            className="px-2 py-1 rounded-lg bg-[#20222D] text-[#F4F1EA] hover:bg-[#343946] flex items-center gap-1 cursor-pointer"
-            title="Reset Camera"
           >
-            <RotateCcw className="w-3 h-3" /> Reset
-          </button>
+            <color attach="background" args={['#07080F']} />
+            <StudioEnv onSoftwareGl={setIsSoftwareGl} />
+            <ambientLight intensity={viewMode === 'packaging' ? 0.38 : 0.45} color="#CBD5E1" />
+            <directionalLight
+              position={[6, 9, 6]}
+              intensity={viewMode === 'packaging' ? 1.65 : 1.45}
+              color="#FFF7ED"
+              castShadow={!isSoftwareGl}
+            />
+            <directionalLight position={[-6, 4, -5]} intensity={0.75} color="#93C5FD" />
+            {viewMode === 'packaging' && (
+              <spotLight
+                position={[0.2, 6.2, 3.2]}
+                angle={0.55}
+                penumbra={0.6}
+                intensity={1.35}
+                color="#E0F2FE"
+              />
+            )}
+            <CompoundCameraRig
+              preset={cameraPreset}
+              trigger={cameraTrigger}
+              fitRadius={fitRadius}
+              viewMode={viewMode}
+            />
+            {viewMode === 'molecular' ? (
+              <MoleculeScene3D
+                structure={structure}
+                displayMode={displayMode}
+                autoRotate={autoRotate}
+                showLabels={showLabels}
+                selectedAtomIdx={selectedAtomIdx}
+                selectedBondIdx={selectedBondIdx}
+                onSelectAtom={(idx) => {
+                  setSelectedAtomIdx(idx);
+                  setSelectedBondIdx(null);
+                }}
+                onSelectBond={(idx) => {
+                  setSelectedBondIdx(idx);
+                  setSelectedAtomIdx(null);
+                }}
+              />
+            ) : (
+              <PackagingSampleScene3D
+                compound={compound}
+                reactionState={reactionState}
+                reactionRunId={reactionRunId}
+                autoRotate={autoRotate}
+                isSoftwareGl={isSoftwareGl}
+                onReactionComplete={() => setReactionState('completed')}
+              />
+            )}
+          </Canvas>
         </div>
 
-        {/* Bottom Left Controls & Atom Count */}
-        <div className="absolute bottom-3 left-3 right-3 z-10 flex flex-wrap items-center justify-between gap-2 pointer-events-none">
-          <div className="pointer-events-auto flex items-center gap-3 bg-[#171820]/95 border border-white/10 px-3 py-1.5 rounded-xl text-[11px] text-[#A6A9B7]">
-            <label className="flex items-center gap-1.5 cursor-pointer">
-              <input
-                type="checkbox"
-                checked={autoRotate}
-                onChange={(e) => setAutoRotate(e.target.checked)}
-                className="accent-[#7029FF] cursor-pointer"
-              />
-              <span>Auto-Rotate</span>
-            </label>
-            <label className="flex items-center gap-1.5 cursor-pointer">
-              <input
-                type="checkbox"
-                checked={showLabels}
-                onChange={(e) => setShowLabels(e.target.checked)}
-                className="accent-[#286BFF] cursor-pointer"
-              />
-              <span>Atom Labels</span>
-            </label>
-          </div>
-          <div className="bg-[#171820]/95 border border-white/10 px-3 py-1.5 rounded-xl text-[10px] font-mono text-[#A6A9B7]">
-            {structure.atoms.length} atoms · {structure.bonds.length} bonds · Click atom or bond to inspect
-          </div>
-        </div>
+        {/* Interactive Chemical Action Bar & Observasi Ilmiah Card (visible in Packaging & Sample view) */}
+        {viewMode === 'packaging' && (
+          <div className="bg-[#151824] border border-white/12 rounded-xl p-3.5 flex flex-col gap-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={handleTriggerReaction}
+                  disabled={reactionState === 'running'}
+                  className={`px-3.5 py-2 rounded-lg text-xs font-bold flex items-center gap-2 cursor-pointer transition-colors ${
+                    reactionState === 'running'
+                      ? 'bg-[#286BFF]/50 text-white/80 cursor-wait'
+                      : 'bg-[#FF8733] hover:bg-[#F97316] text-[#09090D]'
+                  }`}
+                >
+                  {renderActionIcon(compound.interaction.actionType)}
+                  <span>
+                    {reactionState === 'running'
+                      ? 'Simulasi Berjalan...'
+                      : compound.interaction.buttonLabelId}
+                  </span>
+                </button>
 
-        {contextLost && (
-          <div className="absolute inset-0 z-20 flex items-center justify-center bg-[#09090D]/90 text-xs text-[#F4F1EA]">
-            Restoring 3D molecular canvas...
+                <button
+                  type="button"
+                  onClick={handleResetReaction}
+                  className="px-3 py-2 rounded-lg bg-[#20222D] hover:bg-[#2B2F3E] border border-white/10 text-xs font-semibold text-[#F4F1EA] flex items-center gap-1.5 cursor-pointer transition-colors"
+                >
+                  <RefreshCw className="w-3.5 h-3.5" />
+                  <span>Reset Sampel</span>
+                </button>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2 text-[11px] font-mono tabular-nums">
+                {compound.interaction.pHValue !== undefined && (
+                  <span className="px-2 py-0.5 rounded bg-[#09090D] border border-white/10 text-[#F4F1EA] flex items-center gap-1.5">
+                    <span
+                      className="w-2.5 h-2.5 rounded-sm border border-white/25"
+                      style={{ backgroundColor: compound.interaction.pHStripHex || '#22C55E' }}
+                    />
+                    pH {compound.interaction.pHValue.toFixed(1)}
+                  </span>
+                )}
+                <span className="text-[#93C5FD] font-semibold">
+                  {reactionState === 'running'
+                    ? 'Reaksi Berlangsung'
+                    : reactionState === 'completed'
+                    ? 'Reaksi Selesai'
+                    : 'Siap Diuji'}
+                </span>
+              </div>
+            </div>
+
+            <div className="bg-[#0B0D16] border border-white/10 rounded-lg p-3 space-y-1.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-[10px] font-mono uppercase tracking-wider font-bold text-[#FF8733]">
+                  Observasi Ilmiah
+                </span>
+                <span className="text-[11px] font-mono text-[#7DD3FC]">
+                  {compound.interaction.equation}
+                </span>
+              </div>
+              <p className="text-xs text-[#E2E8F0] leading-relaxed">{liveObservationText}</p>
+            </div>
           </div>
         )}
-
-        <Canvas
-          shadows={!isSoftwareGl}
-          dpr={[1, 2]}
-          camera={{ position: [4.5, 3.2, 5.8], fov: 40, near: 0.1, far: 100 }}
-          gl={{ alpha: false, antialias: true, powerPreference: 'high-performance' }}
-          onCreated={({ gl }) => {
-            gl.setClearColor('#07080F', 1);
-            gl.toneMapping = THREE.ACESFilmicToneMapping;
-            gl.toneMappingExposure = 1.05;
-            gl.domElement.addEventListener('webglcontextlost', (e) => {
-              e.preventDefault();
-              setContextLost(true);
-            });
-            gl.domElement.addEventListener('webglcontextrestored', () => {
-              setContextLost(false);
-            });
-          }}
-        >
-          <color attach="background" args={['#07080F']} />
-          <StudioEnv onSoftwareGl={setIsSoftwareGl} />
-          <ambientLight intensity={0.45} color="#CBD5E1" />
-          <directionalLight position={[6, 9, 6]} intensity={1.45} color="#FFF7ED" />
-          <directionalLight position={[-6, -4, -6]} intensity={0.65} color="#93C5FD" />
-          <CompoundCameraRig preset={cameraPreset} trigger={cameraTrigger} fitRadius={fitRadius} />
-          <MoleculeScene3D
-            structure={structure}
-            displayMode={displayMode}
-            autoRotate={autoRotate}
-            showLabels={showLabels}
-            selectedAtomIdx={selectedAtomIdx}
-            selectedBondIdx={selectedBondIdx}
-            onSelectAtom={(idx) => {
-              setSelectedAtomIdx(idx);
-              setSelectedBondIdx(null);
-            }}
-            onSelectBond={(idx) => {
-              setSelectedBondIdx(idx);
-              setSelectedAtomIdx(null);
-            }}
-          />
-        </Canvas>
       </div>
 
-      {/* Right Structural & Interactive Atom/Bond Inspector */}
-      <div className="xl:col-span-4 bg-[#20222D] border border-white/10 rounded-xl p-3.5 flex flex-col gap-3 text-xs overflow-y-auto max-h-[420px]">
+      {/* Right 4 Columns: Inspector (Molecular Atom/Bond OR Packaging & Sample Dossier) */}
+      <div className="xl:col-span-4 bg-[#20222D] border border-white/10 rounded-xl p-3.5 flex flex-col gap-3 text-xs overflow-y-auto max-h-[545px]">
         <div className="border-b border-white/10 pb-2.5">
           <div className="flex items-center justify-between gap-2">
             <span className="font-mono text-lg font-extrabold text-[#FF8733]">{compound.formula}</span>
-            <span className="px-2 py-0.5 rounded bg-[#09090D] border border-white/10 text-[10px] font-mono text-[#93C5FD]">
+            <span className="px-2 py-0.5 rounded bg-[#09090D] border border-white/10 text-[10px] font-mono text-[#93C5FD] tabular-nums">
               {compound.molarMassGmol} g/mol
             </span>
           </div>
           <div className="font-display text-base font-bold text-white">
-            {compound.nameEn}{' '}
-            <span className="text-xs font-normal text-[#A6A9B7]">({compound.nameId})</span>
+            {compound.nameId}{' '}
+            <span className="text-xs font-normal text-[#A6A9B7]">({compound.nameEn})</span>
           </div>
-          <p className="text-[11px] text-[#A6A9B7] mt-1 leading-relaxed">{structure.geometrySummary}</p>
-          {structure.unitCellNote && (
+          <p className="text-[11px] text-[#A6A9B7] mt-1 leading-relaxed">
+            {viewMode === 'molecular' ? structure.geometrySummary : compound.description}
+          </p>
+          {viewMode === 'molecular' && structure.unitCellNote && (
             <div className="mt-1.5 px-2.5 py-1.5 rounded-lg bg-[#152238] border border-[#294E8A] text-[10px] text-[#93C5FD] flex items-start gap-1.5">
               <Info className="w-3.5 h-3.5 shrink-0 mt-0.5" />
               <span>{structure.unitCellNote}</span>
@@ -674,113 +898,145 @@ export const CompoundViewer3D: React.FC<CompoundViewer3DProps> = ({
           )}
         </div>
 
-        {/* Selected Atom Inspector */}
-        {selectedAtom && selectedAtomElement && (
-          <div className="bg-[#09090D]/80 border border-[#FF8733]/40 rounded-xl p-3 space-y-2 tabular-nums">
-            <div className="flex items-center justify-between">
-              <span className="text-[10px] font-mono uppercase tracking-wider text-[#FF8733] font-bold flex items-center gap-1">
-                <Atom className="w-3.5 h-3.5" /> Selected Atom #{selectedAtomIdx} ({selectedAtom.id})
-              </span>
-              {onSelectElement && (
-                <button
-                  type="button"
-                  onClick={() => onSelectElement(selectedAtom.atomicNumber)}
-                  className="px-2 py-0.5 rounded bg-[#286BFF] hover:bg-[#1D57DC] text-white text-[10px] font-bold cursor-pointer"
-                >
-                  Inspect {selectedAtom.symbol}
-                </button>
-              )}
-            </div>
-
-            <div className="grid grid-cols-2 gap-1.5 text-[11px]">
-              <div>
-                <span className="text-[#A6A9B7] block text-[10px]">Element</span>
-                <strong className="text-white">
-                  {selectedAtomElement.nameEn} ({selectedAtom.symbol}, Z={selectedAtom.atomicNumber})
-                </strong>
+        {viewMode === 'packaging' ? (
+          <div className="bg-[#09090D]/80 border border-[#FF8733]/35 rounded-xl p-3 space-y-2 tabular-nums">
+            <span className="text-[10px] font-mono uppercase tracking-wider text-[#FF8733] font-bold flex items-center gap-1.5">
+              <Package className="w-3.5 h-3.5" /> Spesifikasi Kemasan &amp; Sampel
+            </span>
+            <div className="space-y-1.5 text-[11px]">
+              <div className="flex justify-between gap-2">
+                <span className="text-[#A6A9B7]">Wadah Lab:</span>
+                <strong className="text-white text-right">{compound.packaging.containerNameId}</strong>
               </div>
-              <div>
-                <span className="text-[#A6A9B7] block text-[10px]">Coordinates (Å)</span>
-                <strong className="font-mono text-[#22D3EE]">
-                  ({selectedAtom.x.toFixed(2)}, {selectedAtom.y.toFixed(2)}, {selectedAtom.z.toFixed(2)})
-                </strong>
+              <div className="flex justify-between gap-2">
+                <span className="text-[#A6A9B7]">Wujud Fisik (25°C):</span>
+                <strong className="text-[#7DD3FC]">{STATE_DISPLAY_ID[compound.physicalState]}</strong>
+              </div>
+              <div className="flex justify-between gap-2">
+                <span className="text-[#A6A9B7]">Isi Bersih:</span>
+                <strong className="font-mono text-[#F4F1EA]">{compound.packaging.netContentLabel}</strong>
+              </div>
+              <div className="flex justify-between gap-2">
+                <span className="text-[#A6A9B7]">Klasifikasi Bahaya:</span>
+                <strong className="text-[#FCA5A5] text-right">{compound.packaging.hazardLabel}</strong>
+              </div>
+              <div className="flex justify-between gap-2">
+                <span className="text-[#A6A9B7]">Uji Interaktif:</span>
+                <strong className="text-[#86EFAC] text-right">{compound.interaction.buttonLabelId}</strong>
               </div>
             </div>
+          </div>
+        ) : (
+          <>
+            {/* Selected Atom Inspector */}
+            {selectedAtom && selectedAtomElement && (
+              <div className="bg-[#09090D]/80 border border-[#FF8733]/40 rounded-xl p-3 space-y-2 tabular-nums">
+                <div className="flex items-center justify-between">
+                  <span className="text-[10px] font-mono uppercase tracking-wider text-[#FF8733] font-bold flex items-center gap-1">
+                    <Atom className="w-3.5 h-3.5" /> Selected Atom #{selectedAtomIdx} ({selectedAtom.id})
+                  </span>
+                  {onSelectElement && (
+                    <button
+                      type="button"
+                      onClick={() => onSelectElement(selectedAtom.atomicNumber)}
+                      className="px-2 py-0.5 rounded bg-[#286BFF] hover:bg-[#1D57DC] text-white text-[10px] font-bold cursor-pointer"
+                    >
+                      Inspect {selectedAtom.symbol}
+                    </button>
+                  )}
+                </div>
 
-            {selectedAtom.role && (
-              <div className="text-[11px] text-[#A6A9B7]">
-                Role: <strong className="text-[#F4F1EA]">{selectedAtom.role}</strong>
+                <div className="grid grid-cols-2 gap-1.5 text-[11px]">
+                  <div>
+                    <span className="text-[#A6A9B7] block text-[10px]">Element</span>
+                    <strong className="text-white">
+                      {selectedAtomElement.nameEn} ({selectedAtom.symbol}, Z={selectedAtom.atomicNumber})
+                    </strong>
+                  </div>
+                  <div>
+                    <span className="text-[#A6A9B7] block text-[10px]">Coordinates (Å)</span>
+                    <strong className="font-mono text-[#22D3EE]">
+                      ({selectedAtom.x.toFixed(2)}, {selectedAtom.y.toFixed(2)}, {selectedAtom.z.toFixed(2)})
+                    </strong>
+                  </div>
+                </div>
+
+                {selectedAtom.role && (
+                  <div className="text-[11px] text-[#A6A9B7]">
+                    Role: <strong className="text-[#F4F1EA]">{selectedAtom.role}</strong>
+                  </div>
+                )}
+
+                <div className="pt-1.5 border-t border-white/10">
+                  <span className="text-[10px] font-bold uppercase text-[#A6A9B7] block mb-1">
+                    Bonded Neighbors ({bondedNeighbors.length})
+                  </span>
+                  {bondedNeighbors.length === 0 ? (
+                    <span className="text-[11px] text-[#A6A9B7]">No direct bonds in this fragment.</span>
+                  ) : (
+                    <div className="flex flex-wrap gap-1">
+                      {bondedNeighbors.map((nb, idx) => (
+                        <button
+                          key={idx}
+                          type="button"
+                          onClick={() => {
+                            setSelectedAtomIdx(nb.neighborIndex);
+                            setSelectedBondIdx(null);
+                          }}
+                          className="px-2 py-1 rounded bg-[#20222D] hover:bg-[#2C2F3D] border border-white/10 text-[10px] font-mono text-[#F4F1EA] cursor-pointer"
+                        >
+                          {nb.neighbor.id} ({nb.distanceA.toFixed(2)} Å)
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
               </div>
             )}
 
-            <div className="pt-1.5 border-t border-white/10">
-              <span className="text-[10px] font-bold uppercase text-[#A6A9B7] block mb-1">
-                Bonded Neighbors ({bondedNeighbors.length})
-              </span>
-              {bondedNeighbors.length === 0 ? (
-                <span className="text-[11px] text-[#A6A9B7]">No direct bonds in this fragment.</span>
-              ) : (
-                <div className="flex flex-wrap gap-1">
-                  {bondedNeighbors.map((nb, idx) => (
-                    <button
-                      key={idx}
-                      type="button"
-                      onClick={() => {
-                        setSelectedAtomIdx(nb.neighborIndex);
-                        setSelectedBondIdx(null);
-                      }}
-                      className="px-2 py-1 rounded bg-[#20222D] hover:bg-[#2C2F3D] border border-white/10 text-[10px] font-mono text-[#F4F1EA] cursor-pointer"
-                    >
-                      {nb.neighbor.id} ({nb.distanceA.toFixed(2)} Å)
-                    </button>
-                  ))}
+            {/* Selected Bond Inspector */}
+            {selectedBond && selectedBondPair && (
+              <div className="bg-[#09090D]/80 border border-[#286BFF]/50 rounded-xl p-3 space-y-1.5 tabular-nums">
+                <span className="text-[10px] font-mono uppercase tracking-wider text-[#93C5FD] font-bold block">
+                  Selected Bond #{selectedBondIdx}
+                </span>
+                <div className="text-sm font-mono font-bold text-white">
+                  {selectedBondPair.a.id} ({selectedBondPair.a.symbol}) ↔ {selectedBondPair.b.id} (
+                  {selectedBondPair.b.symbol})
                 </div>
-              )}
-            </div>
-          </div>
-        )}
-
-        {/* Selected Bond Inspector */}
-        {selectedBond && selectedBondPair && (
-          <div className="bg-[#09090D]/80 border border-[#286BFF]/50 rounded-xl p-3 space-y-1.5 tabular-nums">
-            <span className="text-[10px] font-mono uppercase tracking-wider text-[#93C5FD] font-bold block">
-              Selected Bond #{selectedBondIdx}
-            </span>
-            <div className="text-sm font-mono font-bold text-white">
-              {selectedBondPair.a.id} ({selectedBondPair.a.symbol}) ↔ {selectedBondPair.b.id} (
-              {selectedBondPair.b.symbol})
-            </div>
-            <div className="flex justify-between text-[11px]">
-              <span className="text-[#A6A9B7]">Order / Type:</span>
-              <strong className="text-[#FF8733]">{formatBondOrderLabel(selectedBond.order)}</strong>
-            </div>
-            <div className="flex justify-between text-[11px]">
-              <span className="text-[#A6A9B7]">Bond Length:</span>
-              <strong className="font-mono text-[#22D3EE]">
-                {selectedBondPair.distanceA.toFixed(3)} Å
-              </strong>
-            </div>
-          </div>
+                <div className="flex justify-between text-[11px]">
+                  <span className="text-[#A6A9B7]">Order / Type:</span>
+                  <strong className="text-[#FF8733]">{formatBondOrderLabel(selectedBond.order)}</strong>
+                </div>
+                <div className="flex justify-between text-[11px]">
+                  <span className="text-[#A6A9B7]">Bond Length:</span>
+                  <strong className="font-mono text-[#22D3EE]">
+                    {selectedBondPair.distanceA.toFixed(3)} Å
+                  </strong>
+                </div>
+              </div>
+            )}
+          </>
         )}
 
         {/* Compound Physical Properties & CPK Legend */}
         <div className="space-y-1 text-[11px] tabular-nums pt-1">
-          <div className="flex justify-between">
+          <div className="flex justify-between gap-2">
             <span className="text-[#A6A9B7]">Classification:</span>
-            <strong className="text-[#F4F1EA]">{compound.compoundType}</strong>
+            <strong className="text-[#F4F1EA] text-right">{compound.compoundType}</strong>
           </div>
-          <div className="flex justify-between">
+          <div className="flex justify-between gap-2">
             <span className="text-[#A6A9B7]">Melting / Boiling:</span>
-            <strong className="font-mono text-[#F4F1EA]">
+            <strong className="font-mono text-[#F4F1EA] text-right">
               {compound.meltingPointC !== null ? `${compound.meltingPointC}°C` : 'Data belum tersedia'} /{' '}
               {compound.boilingPointC !== null ? `${compound.boilingPointC}°C` : 'Data belum tersedia'}
             </strong>
           </div>
-          <div className="flex justify-between">
+          <div className="flex justify-between gap-2">
             <span className="text-[#A6A9B7]">Water Solubility:</span>
-            <strong className="text-[#86EFAC]">{compound.waterSolubility}</strong>
+            <strong className="text-[#86EFAC] text-right">{compound.waterSolubility}</strong>
           </div>
-          <div className="flex justify-between">
+          <div className="flex justify-between gap-2">
             <span className="text-[#A6A9B7]">Structure Source:</span>
             <span className="text-[#A6A9B7] text-right truncate max-w-[180px]">{structure.source}</span>
           </div>
@@ -793,16 +1049,19 @@ export const CompoundViewer3D: React.FC<CompoundViewer3DProps> = ({
             if (!el) return null;
             const style = getCPKStyle(el.symbol);
             return (
-              <span
+              <button
                 key={z}
-                className="px-2 py-0.5 rounded bg-[#09090D] border border-white/10 text-[10px] font-mono flex items-center gap-1.5"
+                type="button"
+                onClick={() => onSelectElement?.(z)}
+                className="px-2 py-0.5 rounded bg-[#09090D] hover:bg-[#286BFF]/25 border border-white/10 text-[10px] font-mono flex items-center gap-1.5 cursor-pointer transition-colors"
+                title={`Inspect ${el.nameEn} (${el.symbol})`}
               >
                 <span
                   className="w-2.5 h-2.5 rounded-full border border-white/25"
                   style={{ backgroundColor: style.color }}
                 />
                 <span className="text-[#F4F1EA] font-bold">{el.symbol}</span>
-              </span>
+              </button>
             );
           })}
         </div>

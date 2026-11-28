@@ -1,9 +1,14 @@
 import React, { Suspense, lazy, useEffect, useMemo, useState } from 'react';
 import { ChemicalElement } from '../../types/game';
-import { ChemicalCompound, COMPOUNDS_DATABASE } from '../../data/compounds';
+import {
+  ChemicalCompound,
+  COMPOUND_CATEGORIES,
+  CompoundCategory,
+  COMPOUNDS_DATABASE,
+} from '../../data/compounds';
 import { getCompoundStructure3D } from '../../data/compoundStructures';
 import { ELEMENTS_BY_ID } from '../../engine/gameEngine';
-import { Box, Calculator, FlaskConical, Search, Sparkles, X } from 'lucide-react';
+import { Calculator, FlaskConical, Search, X } from 'lucide-react';
 
 const LazyCompoundViewer3D = lazy(() =>
   import('./CompoundViewer3D').then((m) => ({ default: m.CompoundViewer3D }))
@@ -18,6 +23,37 @@ interface CompoundExplorerProps {
 
 type StructureFilter = 'all' | 'covalent' | 'lattice';
 
+const SUBSCRIPT_TO_ASCII: Record<string, string> = {
+  '₀': '0',
+  '₁': '1',
+  '₂': '2',
+  '₃': '3',
+  '₄': '4',
+  '₅': '5',
+  '₆': '6',
+  '₇': '7',
+  '₈': '8',
+  '₉': '9',
+};
+
+function normalizeFormulaForSearch(text: string): string {
+  return text.replace(/[₀-₉]/g, (ch) => SUBSCRIPT_TO_ASCII[ch] ?? ch).toLowerCase();
+}
+
+const CATEGORY_LABEL_ID: Record<CompoundCategory, string> = {
+  household: 'Rumah Tangga',
+  acid_base: 'Asam & Basa',
+  gas: 'Gas',
+  industrial: 'Industri & Mineral',
+  organic: 'Organik & Biokimia',
+};
+
+const STATE_LABEL_ID: Record<ChemicalCompound['physicalState'], string> = {
+  liquid: 'Cair',
+  solid: 'Padat',
+  gas: 'Gas',
+};
+
 export const CompoundExplorer: React.FC<CompoundExplorerProps> = ({
   selectedElement,
   onSelectElement,
@@ -27,6 +63,7 @@ export const CompoundExplorer: React.FC<CompoundExplorerProps> = ({
   const [query, setQuery] = useState('');
   const [filterBySelected, setFilterBySelected] = useState(false);
   const [structureFilter, setStructureFilter] = useState<StructureFilter>('all');
+  const [categoryFilter, setCategoryFilter] = useState<'all' | CompoundCategory>('all');
   const [selectedCompoundId, setSelectedCompoundId] = useState<string>(
     initialCompoundId || 'c8h10n4o2'
   );
@@ -37,21 +74,39 @@ export const CompoundExplorer: React.FC<CompoundExplorerProps> = ({
       setQuery('');
       setFilterBySelected(false);
       setStructureFilter('all');
+      setCategoryFilter('all');
       setSelectedCompoundId(initialCompoundId);
     }
   }, [initialCompoundId]);
 
+  const categoryCounts = useMemo(() => {
+    const counts: Record<CompoundCategory, number> = {
+      household: 0,
+      acid_base: 0,
+      gas: 0,
+      industrial: 0,
+      organic: 0,
+    };
+    COMPOUNDS_DATABASE.forEach((c) => {
+      counts[c.category] += 1;
+    });
+    return counts;
+  }, []);
+
   const filtered = useMemo(() => {
-    const q = query.toLowerCase().trim();
+    const q = normalizeFormulaForSearch(query).trim();
     return COMPOUNDS_DATABASE.filter((c) => {
+      const matchesCategory = categoryFilter === 'all' || c.category === categoryFilter;
       const matchesElement =
         !filterBySelected || c.elements.includes(selectedElement.atomicNumber);
       const matchesQuery =
         !q ||
-        c.formula.toLowerCase().includes(q) ||
+        normalizeFormulaForSearch(c.formula).includes(q) ||
+        c.id.toLowerCase().includes(q) ||
         c.nameEn.toLowerCase().includes(q) ||
         c.nameId.toLowerCase().includes(q) ||
-        c.compoundType.toLowerCase().includes(q);
+        c.compoundType.toLowerCase().includes(q) ||
+        CATEGORY_LABEL_ID[c.category].toLowerCase().includes(q);
       const struct = getCompoundStructure3D(c.id);
       const matchesStructure =
         structureFilter === 'all' ||
@@ -59,9 +114,9 @@ export const CompoundExplorer: React.FC<CompoundExplorerProps> = ({
         (structureFilter === 'lattice' &&
           (struct?.representation === 'ionic_lattice' ||
             struct?.representation === 'covalent_network'));
-      return matchesElement && matchesQuery && matchesStructure;
+      return matchesCategory && matchesElement && matchesQuery && matchesStructure;
     });
-  }, [query, filterBySelected, structureFilter, selectedElement.atomicNumber]);
+  }, [query, filterBySelected, structureFilter, categoryFilter, selectedElement.atomicNumber]);
 
   // Keep activeCompound synchronized with visible filtered compounds
   const activeCompound: ChemicalCompound | null = useMemo(() => {
@@ -81,16 +136,19 @@ export const CompoundExplorer: React.FC<CompoundExplorerProps> = ({
   };
 
   return (
-    <div className="bg-[#10121B]/82 border border-white/10 rounded-xl p-4 flex flex-col gap-4 h-full">
-      {/* Header & Filters */}
+    <div className="bg-[#10121B]/82 border border-white/10 rounded-xl p-4 flex flex-col gap-3.5 h-full">
+      {/* Header & Search/Structure Filters */}
       <div className="flex flex-wrap items-center justify-between gap-2.5 pb-3 border-b border-white/10">
         <div>
           <h3 className="font-display text-base font-bold text-[#F4F1EA] flex items-center gap-2">
             <FlaskConical className="w-4 h-4 text-[#FF8733]" />
-            3D Molecular &amp; Crystal Compounds Explorer
+            3D Molecular &amp; Real-World Compounds Explorer
+            <span className="text-[11px] font-mono font-semibold text-[#93C5FD] tabular-nums">
+              ({COMPOUNDS_DATABASE.length} Senyawa)
+            </span>
           </h3>
           <p className="text-xs text-[#A6A9B7]">
-            Select any verified compound to inspect its 3D molecular or crystal geometry, bond lengths, and constituent elements.
+            Inspect 3D molecular geometry or switch to Packaging &amp; Lab Sample view to test real-world chemical behavior.
           </p>
         </div>
 
@@ -137,8 +195,8 @@ export const CompoundExplorer: React.FC<CompoundExplorerProps> = ({
               aria-label="Search compounds"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
-              placeholder="Search H2O, Fe2O3, Glucose..."
-              className="pl-8 pr-7 py-1.5 rounded-lg bg-[#09090D] border border-white/10 text-xs text-[#F4F1EA] placeholder:text-[#A6A9B7]/60 focus:outline-none focus:border-[#286BFF]"
+              placeholder="Cari C2H5OH, Alkohol, NaCl, Aspirin..."
+              className="w-56 sm:w-64 pl-8 pr-7 py-1.5 rounded-lg bg-[#09090D] border border-white/10 text-xs text-[#F4F1EA] placeholder:text-[#A6A9B7]/60 focus:outline-none focus:border-[#286BFF]"
             />
             {query && (
               <button
@@ -154,14 +212,55 @@ export const CompoundExplorer: React.FC<CompoundExplorerProps> = ({
         </div>
       </div>
 
+      {/* Category Filter Strip */}
+      <div className="flex flex-wrap items-center gap-1.5">
+        <button
+          type="button"
+          onClick={() => setCategoryFilter('all')}
+          className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold border cursor-pointer transition-colors tabular-nums ${
+            categoryFilter === 'all'
+              ? 'bg-[#FF8733] border-[#FF8733] text-[#09090D]'
+              : 'bg-[#171925] border-white/10 text-[#CBD5E1] hover:border-white/25 hover:text-white'
+          }`}
+        >
+          Semua ({COMPOUNDS_DATABASE.length})
+        </button>
+        {COMPOUND_CATEGORIES.map((cat) => (
+          <button
+            key={cat.id}
+            type="button"
+            onClick={() => setCategoryFilter(cat.id)}
+            className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold border cursor-pointer transition-colors tabular-nums ${
+              categoryFilter === cat.id
+                ? 'bg-[#286BFF] border-[#286BFF] text-white'
+                : 'bg-[#171925] border-white/10 text-[#A6A9B7] hover:border-white/25 hover:text-white'
+            }`}
+          >
+            {cat.labelId} ({categoryCounts[cat.id]})
+          </button>
+        ))}
+      </div>
+
       {filtered.length === 0 || !activeCompound ? (
         <div className="flex-1 flex flex-col items-center justify-center text-center p-6 bg-[#20222D]/50 rounded-xl border border-white/10">
           <p className="text-sm font-semibold text-[#F4F1EA]">
-            No matching compounds in verified database.
+            Tidak ada senyawa yang cocok dengan filter saat ini.
           </p>
           <p className="text-xs text-[#A6A9B7] mt-1">
-            Try clearing the &quot;{selectedElement.symbol}&quot; or structure filter, or search formulas like Fe2O3, SiO2, C6H12O6, or C8H10N4O2.
+            Coba reset kategori, filter unsur &quot;{selectedElement.symbol}&quot;, atau cari rumus seperti C2H5OH, H2SO4, NaCl, atau C9H8O4.
           </p>
+          <button
+            type="button"
+            onClick={() => {
+              setQuery('');
+              setCategoryFilter('all');
+              setStructureFilter('all');
+              setFilterBySelected(false);
+            }}
+            className="mt-3 px-3 py-1.5 rounded-lg bg-[#286BFF] hover:bg-[#1D57DC] text-white text-xs font-semibold cursor-pointer"
+          >
+            Reset Semua Filter
+          </button>
         </div>
       ) : (
         <div className="flex flex-col gap-4 min-h-0">
@@ -169,7 +268,7 @@ export const CompoundExplorer: React.FC<CompoundExplorerProps> = ({
           <Suspense
             fallback={
               <div className="h-[420px] rounded-xl bg-[#09090D] border border-white/15 flex items-center justify-center text-xs text-[#A6A9B7]">
-                Loading 3D structure for {activeCompound.formula}...
+                Loading 3D workspace for {activeCompound.formula}...
               </div>
             }
           >
@@ -179,17 +278,17 @@ export const CompoundExplorer: React.FC<CompoundExplorerProps> = ({
             />
           </Suspense>
 
-          {/* Selectable Compound Library Grid */}
+          {/* Selectable 50-Compound Library Grid */}
           <div>
             <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
-              <span className="text-[11px] font-bold uppercase tracking-wider text-[#A6A9B7]">
-                Verified Compound Structures ({filtered.length})
+              <span className="text-[11px] font-bold uppercase tracking-wider text-[#A6A9B7] tabular-nums">
+                Katalog Senyawa Terverifikasi ({filtered.length} / {COMPOUNDS_DATABASE.length})
               </span>
               <div className="flex flex-wrap items-center gap-2.5">
                 <span className="text-[11px] text-[#A6A9B7]">
-                  Active 3D Model:{' '}
+                  Aktif:{' '}
                   <strong className="font-mono text-[#FF8733]">{activeCompound.formula}</strong>{' '}
-                  ({activeCompound.nameEn})
+                  ({activeCompound.nameId})
                 </span>
                 {onCalculateMolarMass && (
                   <button
@@ -205,13 +304,10 @@ export const CompoundExplorer: React.FC<CompoundExplorerProps> = ({
               </div>
             </div>
 
-            <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-2.5">
+            <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-2.5 max-h-[420px] overflow-y-auto pr-1">
               {filtered.map((compound) => {
                 const isSelected = activeCompound.id === compound.id;
                 const struct = getCompoundStructure3D(compound.id);
-                const isCrystal =
-                  struct?.representation === 'ionic_lattice' ||
-                  struct?.representation === 'covalent_network';
 
                 return (
                   <div
@@ -228,51 +324,34 @@ export const CompoundExplorer: React.FC<CompoundExplorerProps> = ({
                     className={`rounded-xl p-3 flex flex-col justify-between gap-2 border cursor-pointer transition-all text-left ${
                       isSelected
                         ? 'bg-[#232635] border-[#FF8733] ring-1 ring-[#FF8733]/50 shadow-lg'
-                        : 'bg-[#20222D] border-white/10 hover:border-[#286BFF]/60'
+                        : 'bg-[#1A1C27] border-white/10 hover:border-[#286BFF]/60'
                     }`}
                   >
                     <div>
                       <div className="flex items-start justify-between gap-2">
-                        <div>
-                          <div className="font-mono text-base font-extrabold text-[#FF8733]">
+                        <div className="min-w-0">
+                          <div className="font-mono text-base font-extrabold text-[#FF8733] truncate">
                             {compound.formula}
                           </div>
-                          <div className="font-display text-xs font-bold text-[#F4F1EA]">
-                            {compound.nameEn}{' '}
+                          <div className="font-display text-xs font-bold text-[#F4F1EA] truncate">
+                            {compound.nameId}{' '}
                             <span className="text-[11px] font-normal text-[#A6A9B7]">
-                              ({compound.nameId})
+                              ({compound.nameEn})
                             </span>
                           </div>
                         </div>
-                        <span className="text-[10px] font-mono bg-[#09090D] px-2 py-0.5 rounded border border-white/10 text-[#93C5FD] tabular-nums shrink-0">
+                        <span className="text-[10px] font-mono text-[#93C5FD] tabular-nums shrink-0 pt-0.5">
                           {compound.molarMassGmol} g/mol
                         </span>
                       </div>
 
-                      <div className="mt-1.5 flex items-center gap-1.5">
-                        <span
-                          className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[9px] font-mono font-bold border ${
-                            isCrystal
-                              ? 'bg-[#1D1B2E] border-[#7029FF]/50 text-[#C4B5FD]'
-                              : 'bg-[#122238] border-[#286BFF]/50 text-[#93C5FD]'
-                          }`}
-                        >
-                          {isCrystal ? (
-                            <Box className="w-2.5 h-2.5" />
-                          ) : (
-                            <Sparkles className="w-2.5 h-2.5" />
-                          )}
-                          {struct?.representation === 'ionic_lattice'
-                            ? 'Ionic Lattice'
-                            : struct?.representation === 'covalent_network'
-                            ? 'Covalent Network'
-                            : 'Molecular Covalent'}
-                        </span>
-                        {isSelected && (
-                          <span className="text-[9px] font-mono font-bold text-[#FF8733]">
-                            ● Active 3D
-                          </span>
-                        )}
+                      <div className="mt-1 text-[10px] font-mono text-[#94A3B8] truncate">
+                        {CATEGORY_LABEL_ID[compound.category]} · {STATE_LABEL_ID[compound.physicalState]} ·{' '}
+                        {struct?.representation === 'ionic_lattice'
+                          ? 'Ionic Lattice'
+                          : struct?.representation === 'covalent_network'
+                          ? 'Network'
+                          : 'Molecular'}
                       </div>
 
                       <p className="text-[11px] text-[#A6A9B7] mt-1.5 leading-snug line-clamp-2">
@@ -296,13 +375,13 @@ export const CompoundExplorer: React.FC<CompoundExplorerProps> = ({
                               className="px-1.5 py-0.5 rounded bg-[#09090D] hover:bg-[#286BFF] border border-white/15 text-[10px] font-mono font-bold text-[#F4F1EA] cursor-pointer transition-colors"
                               title={`Inspect ${el.nameEn} in Periodic Table`}
                             >
-                              {el.atomicNumber} {el.symbol}
+                              {el.symbol}
                             </button>
                           );
                         })}
                       </div>
-                      <span className="text-[10px] font-mono text-[#A6A9B7]">
-                        {struct ? `${struct.atoms.length} atoms` : 'No 3D'}
+                      <span className="text-[10px] font-mono text-[#A6A9B7] tabular-nums">
+                        {isSelected ? 'Aktif' : `${struct ? struct.atoms.length : 0} atom`}
                       </span>
                     </div>
                   </div>
