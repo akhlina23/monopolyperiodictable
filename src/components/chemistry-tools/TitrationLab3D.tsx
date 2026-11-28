@@ -128,6 +128,58 @@ function createBuretteScaleTexture(): THREE.CanvasTexture {
   return tex;
 }
 
+function createPinkSwirlCloudTexture(): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = 256;
+  canvas.height = 256;
+  const ctx = canvas.getContext('2d');
+  if (ctx) {
+    ctx.clearRect(0, 0, 256, 256);
+    const cx = 128;
+    const cy = 128;
+
+    // Soft glowing radial Phenolphthalein diffusion cloud
+    const grad = ctx.createRadialGradient(cx, cy, 4, cx, cy, 122);
+    grad.addColorStop(0.0, 'rgba(244, 114, 182, 0.92)');
+    grad.addColorStop(0.28, 'rgba(219, 39, 119, 0.72)');
+    grad.addColorStop(0.58, 'rgba(236, 72, 153, 0.42)');
+    grad.addColorStop(0.76, 'rgba(249, 168, 212, 0.28)');
+    grad.addColorStop(1.0, 'rgba(219, 39, 119, 0.0)');
+    ctx.fillStyle = grad;
+    ctx.beginPath();
+    ctx.arc(cx, cy, 124, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Subtle concentric glowing diffusion ring + spiral wisps for organic swirl motion
+    ctx.strokeStyle = 'rgba(251, 207, 232, 0.48)';
+    ctx.lineWidth = 4;
+    ctx.beginPath();
+    ctx.arc(cx, cy, 74, 0, Math.PI * 2);
+    ctx.stroke();
+
+    ctx.strokeStyle = 'rgba(244, 114, 182, 0.36)';
+    ctx.lineWidth = 5;
+    for (let arm = 0; arm < 3; arm++) {
+      const baseAngle = (arm * Math.PI * 2) / 3;
+      ctx.beginPath();
+      for (let step = 0; step <= 24; step++) {
+        const frac = step / 24;
+        const r = 14 + frac * 88;
+        const a = baseAngle + frac * 2.1;
+        const x = cx + Math.cos(a) * r;
+        const y = cy + Math.sin(a) * r;
+        if (step === 0) ctx.moveTo(x, y);
+        else ctx.lineTo(x, y);
+      }
+      ctx.stroke();
+    }
+  }
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.needsUpdate = true;
+  return tex;
+}
+
 const StudioEnvironment: React.FC = () => {
   const { gl, scene } = useThree();
   useEffect(() => {
@@ -180,13 +232,17 @@ const TitrationApparatusScene: React.FC<TitrationApparatus3DProps> = ({
 
   const swirlEnergyRef = useRef(0);
   const singleDropYRef = useRef<number | null>(null);
+  const pinkExpandRef = useRef(0);
   const prevSwirlPulseRef = useRef(swirlPulse);
   const prevDropPulseRef = useRef(dropPulse);
+  const prevPinkIntensityRef = useRef(pinkSpotIntensity);
 
   useEffect(() => {
     if (swirlPulse !== prevSwirlPulseRef.current) {
       prevSwirlPulseRef.current = swirlPulse;
       swirlEnergyRef.current = 1.0;
+      // Immediately clear temporary pink swirl cloud when user swirls flask
+      pinkExpandRef.current = 0;
     }
   }, [swirlPulse]);
 
@@ -194,8 +250,18 @@ const TitrationApparatusScene: React.FC<TitrationApparatus3DProps> = ({
     if (dropPulse !== prevDropPulseRef.current) {
       prevDropPulseRef.current = dropPulse;
       singleDropYRef.current = 1.32;
+      pinkExpandRef.current = 0.08;
     }
   }, [dropPulse]);
+
+  useEffect(() => {
+    if (pinkSpotIntensity > prevPinkIntensityRef.current + 0.02) {
+      pinkExpandRef.current = Math.min(pinkExpandRef.current, 0.25);
+    } else if (pinkSpotIntensity <= 0.001) {
+      pinkExpandRef.current = 0;
+    }
+    prevPinkIntensityRef.current = pinkSpotIntensity;
+  }, [pinkSpotIntensity]);
 
   // Procedural Erlenmeyer Flask outer borosilicate LatheGeometry (zero-gap bottom-center pivot)
   const erlenmeyerGlassGeo = useMemo(() => {
@@ -225,14 +291,16 @@ const TitrationApparatusScene: React.FC<TitrationApparatus3DProps> = ({
   }, []);
 
   const scaleTex = useMemo(() => createBuretteScaleTexture(), []);
+  const pinkSwirlTex = useMemo(() => createPinkSwirlCloudTexture(), []);
 
   useEffect(() => {
     return () => {
       erlenmeyerGlassGeo.dispose();
       erlenmeyerLiquidGeo.dispose();
       scaleTex.dispose();
+      pinkSwirlTex.dispose();
     };
-  }, [erlenmeyerGlassGeo, erlenmeyerLiquidGeo, scaleTex]);
+  }, [erlenmeyerGlassGeo, erlenmeyerLiquidGeo, scaleTex, pinkSwirlTex]);
 
   useFrame((state, rawDelta) => {
     const dt = Math.min(rawDelta, 0.05);
@@ -351,18 +419,37 @@ const TitrationApparatusScene: React.FC<TitrationApparatus3DProps> = ({
       flaskGroupRef.current.rotation.z = Math.sin(t * 22) * 0.045 * amp;
     }
 
-    // 5. Localized pink impact swirl right beneath burette stream (fades when swirled)
+    // 5. Flat horizontal glowing pink Phenolphthalein cloud/ring on liquid surface
     if (pinkSwirlRingRef.current && pinkSwirlMatRef.current) {
-      const effectivePink =
-        evaluation.status === 'under'
-          ? Math.min(1, pinkSpotIntensity + (pourMode !== 'off' ? 0.5 : 0))
-          : 0.15;
-      pinkSwirlRingRef.current.visible = effectivePink > 0.03;
-      pinkSwirlRingRef.current.position.y = surfaceY - 0.01;
-      const pulseScale = 0.55 + Math.sin(t * 9) * 0.18 + swirlEnergyRef.current * 0.45;
-      pinkSwirlRingRef.current.scale.set(pulseScale, 1, pulseScale);
-      pinkSwirlRingRef.current.rotation.y = t * (2.5 + swirlEnergyRef.current * 8);
-      pinkSwirlMatRef.current.opacity = Math.min(0.82, effectivePink * 0.72);
+      const isActivelySwirledClear = swirlEnergyRef.current > 0.25 && pourMode === 'off';
+      const rawPink =
+        evaluation.status === 'under' && !isActivelySwirledClear
+          ? Math.min(1, pinkSpotIntensity + (pourMode !== 'off' ? 0.52 : 0))
+          : 0;
+
+      if (rawPink <= 0.02) {
+        pinkSwirlRingRef.current.visible = false;
+        pinkExpandRef.current = 0;
+      } else {
+        pinkSwirlRingRef.current.visible = true;
+        // Smooth outward expansion across the liquid surface as the droplet diffuses
+        if (pourMode !== 'off') {
+          pinkExpandRef.current = (pinkExpandRef.current + dt * 0.95) % 1;
+        } else {
+          pinkExpandRef.current = Math.min(1, pinkExpandRef.current + dt * 0.65);
+        }
+
+        const meniscusRadiusScale = 1.0 - (currentLiqScaleY - 0.88) * 0.14;
+        const expandScale = (0.3 + pinkExpandRef.current * 0.62) * meniscusRadiusScale;
+
+        // Strictly flat horizontal right on the liquid surface (never tilt rotation.y!)
+        pinkSwirlRingRef.current.position.set(0, surfaceY + 0.006, 0);
+        pinkSwirlRingRef.current.rotation.set(-Math.PI / 2, 0, t * 1.35);
+        pinkSwirlRingRef.current.scale.set(expandScale, expandScale, 1);
+
+        const fadeOut = pourMode !== 'off' ? 1 - pinkExpandRef.current * 0.35 : 1 - pinkExpandRef.current * 0.65;
+        pinkSwirlMatRef.current.opacity = Math.max(0, Math.min(0.85, rawPink * fadeOut));
+      }
     }
 
     // 6. Animated falling droplets from burette nozzle tip (y = 1.32 -> flask liquid y = 0.52)
@@ -610,20 +697,21 @@ const TitrationApparatusScene: React.FC<TitrationApparatus3DProps> = ({
           />
         </mesh>
 
-        {/* Localized Temporary Pink Swirl Cloud at impact point */}
+        {/* Flat Horizontal Glowing Pink Phenolphthalein Swirl Cloud on Liquid Surface */}
         <mesh
           ref={pinkSwirlRingRef}
-          position={[0, 0.31, 0]}
-          rotation={[Math.PI / 2, 0, 0]}
+          position={[0, 0.326, 0]}
+          rotation={[-Math.PI / 2, 0, 0]}
           visible={false}
           renderOrder={4}
         >
-          <ringGeometry args={[0.04, 0.26, 28]} />
+          <circleGeometry args={[0.38, 36]} />
           <meshBasicMaterial
             ref={pinkSwirlMatRef}
-            color="#DB2777"
+            map={pinkSwirlTex}
+            color="#FFFFFF"
             transparent
-            opacity={0.62}
+            opacity={0.75}
             side={THREE.DoubleSide}
             depthWrite={false}
           />
