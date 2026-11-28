@@ -31,6 +31,9 @@ import { MolarMassCalculatorModal } from './chemistry-tools/MolarMassCalculatorM
 import { EverydayReactionsLab } from './chemistry-tools/EverydayReactionsLab';
 import { NuclearLabModal } from './chemistry-tools/nuclear/NuclearLabModal';
 import { MysterySubstanceLab } from './chemistry-tools/MysterySubstanceLab';
+import { TitrationLab3D } from './chemistry-tools/TitrationLab3D';
+import { PhaseChamberLab } from './chemistry-tools/PhaseChamberLab';
+import { RadiometricDatingLab } from './chemistry-tools/RadiometricDatingLab';
 import {
   BlindChallengeFeedback,
   BlindPeriodicChallengeHud,
@@ -50,17 +53,20 @@ import {
   ChevronDown,
   Flame,
   FlaskConical,
+  Gauge,
   Layers,
   Link2,
   Lock,
   Minus,
   Plus,
   Radiation,
+  Radio,
   RotateCcw,
   Scale,
   Search,
   SearchCheck,
   Sparkles,
+  TestTube2,
   Thermometer,
   Waves,
   Wrench,
@@ -256,11 +262,16 @@ export const PeriodicTableExplorer: React.FC<PeriodicTableExplorerProps> = ({
     | 'everyday_reactions'
     | 'nuclear_lab'
     | 'mystery_lab'
+    | 'titration_3d'
+    | 'phase_chamber'
+    | 'radiometric_lab'
   >('none');
   const [molarMassInitialFormula, setMolarMassInitialFormula] = useState<string | null>(null);
   const [focusedCompoundId, setFocusedCompoundId] = useState<string | null>(null);
   const [isLabToolsMenuOpen, setIsLabToolsMenuOpen] = useState(false);
   const labToolsMenuRef = useRef<HTMLDivElement | null>(null);
+  const [isVirtualLabsMenuOpen, setIsVirtualLabsMenuOpen] = useState(false);
+  const virtualLabsMenuRef = useRef<HTMLDivElement | null>(null);
 
   // Blind Periodic Table Memory Challenge ("Tantangan SPU") State — default scope: all 118 elements
   const [isBlindChallengeActive, setIsBlindChallengeActive] = useState(false);
@@ -277,16 +288,22 @@ export const PeriodicTableExplorer: React.FC<PeriodicTableExplorerProps> = ({
   const [blindFeedback, setBlindFeedback] = useState<BlindChallengeFeedback | null>(null);
   const [lastUnlockedZ, setLastUnlockedZ] = useState<number | null>(null);
 
-  // Close grouped Lab Tools dropdown on outside click or Escape
+  // Close grouped Lab Tools and Lab Virtual 3D dropdowns on outside click or Escape
   useEffect(() => {
-    if (!isLabToolsMenuOpen) return;
+    if (!isLabToolsMenuOpen && !isVirtualLabsMenuOpen) return;
     const handlePointerDown = (e: MouseEvent) => {
       if (labToolsMenuRef.current && !labToolsMenuRef.current.contains(e.target as Node)) {
         setIsLabToolsMenuOpen(false);
       }
+      if (virtualLabsMenuRef.current && !virtualLabsMenuRef.current.contains(e.target as Node)) {
+        setIsVirtualLabsMenuOpen(false);
+      }
     };
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setIsLabToolsMenuOpen(false);
+      if (e.key === 'Escape') {
+        setIsLabToolsMenuOpen(false);
+        setIsVirtualLabsMenuOpen(false);
+      }
     };
     window.addEventListener('mousedown', handlePointerDown);
     window.addEventListener('keydown', handleKeyDown);
@@ -294,7 +311,7 @@ export const PeriodicTableExplorer: React.FC<PeriodicTableExplorerProps> = ({
       window.removeEventListener('mousedown', handlePointerDown);
       window.removeEventListener('keydown', handleKeyDown);
     };
-  }, [isLabToolsMenuOpen]);
+  }, [isLabToolsMenuOpen, isVirtualLabsMenuOpen]);
 
   // Clear emerald unlock pulse highlight after brief animation
   useEffect(() => {
@@ -1117,6 +1134,62 @@ export const PeriodicTableExplorer: React.FC<PeriodicTableExplorerProps> = ({
                       </div>
                     </div>
                   </button>
+
+                  <div className="my-1 border-t border-white/10" />
+
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setIsLabToolsMenuOpen(false);
+                      setActiveToolModal('titration_3d');
+                    }}
+                    className="w-full px-2.5 py-2 rounded-lg hover:bg-[#231122] text-left flex items-center gap-2.5 cursor-pointer transition-colors"
+                  >
+                    <TestTube2 className="w-4 h-4 text-[#F472B6] shrink-0" />
+                    <div className="min-w-0">
+                      <div className="text-xs font-bold text-[#F4F1EA]">Titrasi Asam-Basa 3D</div>
+                      <div className="text-[10px] text-[#94A3B8] truncate">
+                        Buret 3D presisi, kurva pH &amp; M₁V₁ = M₂V₂
+                      </div>
+                    </div>
+                  </button>
+
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setIsLabToolsMenuOpen(false);
+                      setActiveToolModal('phase_chamber');
+                    }}
+                    className="w-full px-2.5 py-2 rounded-lg hover:bg-[#19122B] text-left flex items-center gap-2.5 cursor-pointer transition-colors"
+                  >
+                    <Gauge className="w-4 h-4 text-[#A78BFA] shrink-0" />
+                    <div className="min-w-0">
+                      <div className="text-xs font-bold text-[#F4F1EA]">Ruang Fase Ekstrem</div>
+                      <div className="text-[10px] text-[#94A3B8] truncate">
+                        Diagram fase H₂O, CO₂, Fe &amp; ruang tekan 3D
+                      </div>
+                    </div>
+                  </button>
+
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setIsLabToolsMenuOpen(false);
+                      setActiveToolModal('radiometric_lab');
+                    }}
+                    className="w-full px-2.5 py-2 rounded-lg hover:bg-[#0D2129] text-left flex items-center gap-2.5 cursor-pointer transition-colors"
+                  >
+                    <Radio className="w-4 h-4 text-[#22D3EE] shrink-0" />
+                    <div className="min-w-0">
+                      <div className="text-xs font-bold text-[#F4F1EA]">Lab Waktu Paruh &amp; Fosil</div>
+                      <div className="text-[10px] text-[#94A3B8] truncate">
+                        Geiger Counter, ¹⁴C / ²³⁸U &amp; klaster 100 atom 3D
+                      </div>
+                    </div>
+                  </button>
                 </div>
               )}
             </div>
@@ -1171,6 +1244,94 @@ export const PeriodicTableExplorer: React.FC<PeriodicTableExplorerProps> = ({
               <SearchCheck className="w-3.5 h-3.5 shrink-0" />
               <span>Detektif Kimia</span>
             </button>
+
+            {/* Compact Virtual Labs 3D Quick-Switcher */}
+            <div ref={virtualLabsMenuRef} className="relative shrink-0">
+              <button
+                type="button"
+                aria-expanded={isVirtualLabsMenuOpen}
+                onClick={() => {
+                  setIsLabToolsMenuOpen(false);
+                  setIsVirtualLabsMenuOpen((v) => !v);
+                }}
+                className={`px-2.5 py-1.5 rounded-lg border text-[11px] font-bold flex items-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap shrink-0 ${
+                  activeToolModal === 'titration_3d' ||
+                  activeToolModal === 'phase_chamber' ||
+                  activeToolModal === 'radiometric_lab' ||
+                  isVirtualLabsMenuOpen
+                    ? 'bg-[#A78BFA] border-[#DDD6FE] text-[#09090D]'
+                    : 'bg-[#17122B] hover:bg-[#231B40] border-[#A78BFA]/45 hover:border-[#A78BFA] text-[#DDD6FE]'
+                }`}
+                title="Buka Quick Switcher Lab Virtual 3D: Titrasi, Ruang Fase & Waktu Paruh"
+              >
+                <Sparkles className="w-3.5 h-3.5 shrink-0" />
+                <span>Lab Virtual 3D</span>
+                <ChevronDown
+                  className={`w-3 h-3 transition-transform ${isVirtualLabsMenuOpen ? 'rotate-180' : ''}`}
+                />
+              </button>
+
+              {isVirtualLabsMenuOpen && (
+                <div
+                  role="menu"
+                  className="absolute right-0 top-full mt-1.5 w-64 rounded-xl bg-[#0D101D] border border-white/15 shadow-2xl p-1.5 z-40 space-y-1"
+                >
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setIsVirtualLabsMenuOpen(false);
+                      setActiveToolModal('titration_3d');
+                    }}
+                    className="w-full px-2.5 py-2 rounded-lg hover:bg-[#231122] text-left flex items-center gap-2.5 cursor-pointer transition-colors"
+                  >
+                    <TestTube2 className="w-4 h-4 text-[#F472B6] shrink-0" />
+                    <div className="min-w-0">
+                      <div className="text-xs font-bold text-[#F4F1EA]">Titrasi Asam-Basa 3D</div>
+                      <div className="text-[10px] text-[#94A3B8] truncate">
+                        Buret 3D, stopcock presisi &amp; kurva pH
+                      </div>
+                    </div>
+                  </button>
+
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setIsVirtualLabsMenuOpen(false);
+                      setActiveToolModal('phase_chamber');
+                    }}
+                    className="w-full px-2.5 py-2 rounded-lg hover:bg-[#19122B] text-left flex items-center gap-2.5 cursor-pointer transition-colors"
+                  >
+                    <Gauge className="w-4 h-4 text-[#A78BFA] shrink-0" />
+                    <div className="min-w-0">
+                      <div className="text-xs font-bold text-[#F4F1EA]">Ruang Fase Ekstrem</div>
+                      <div className="text-[10px] text-[#94A3B8] truncate">
+                        Titik tripel, es kering &amp; fluida superkritis
+                      </div>
+                    </div>
+                  </button>
+
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setIsVirtualLabsMenuOpen(false);
+                      setActiveToolModal('radiometric_lab');
+                    }}
+                    className="w-full px-2.5 py-2 rounded-lg hover:bg-[#0D2129] text-left flex items-center gap-2.5 cursor-pointer transition-colors"
+                  >
+                    <Radio className="w-4 h-4 text-[#22D3EE] shrink-0" />
+                    <div className="min-w-0">
+                      <div className="text-xs font-bold text-[#F4F1EA]">Lab Waktu Paruh &amp; Fosil</div>
+                      <div className="text-[10px] text-[#94A3B8] truncate">
+                        Geiger Counter audio &amp; peluruhan ¹⁴C / ²³⁸U
+                      </div>
+                    </div>
+                  </button>
+                </div>
+              )}
+            </div>
 
             <button
               type="button"
@@ -1697,6 +1858,21 @@ export const PeriodicTableExplorer: React.FC<PeriodicTableExplorerProps> = ({
 
       <MysterySubstanceLab
         isOpen={activeToolModal === 'mystery_lab'}
+        onClose={() => setActiveToolModal('none')}
+      />
+
+      <TitrationLab3D
+        isOpen={activeToolModal === 'titration_3d'}
+        onClose={() => setActiveToolModal('none')}
+      />
+
+      <PhaseChamberLab
+        isOpen={activeToolModal === 'phase_chamber'}
+        onClose={() => setActiveToolModal('none')}
+      />
+
+      <RadiometricDatingLab
+        isOpen={activeToolModal === 'radiometric_lab'}
         onClose={() => setActiveToolModal('none')}
       />
     </div>

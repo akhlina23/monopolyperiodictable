@@ -512,6 +512,74 @@ class SoundManager {
       // Ignore autoplay / environment AudioContext blocks gracefully
     }
   }
+
+  /**
+   * Procedural Web Audio Geiger-Müller tube crisp micro-impulse click.
+   * Respects global mute and volume settings with zero external audio files.
+   */
+  playGeigerClick(intensity = 1): void {
+    if (this.muted) return;
+    try {
+      const ctx = this.ensureAudioContext();
+      if (!ctx) return;
+
+      const now = ctx.currentTime;
+      const masterScale = Math.max(0.05, Math.min(1, this.volume)) * Math.max(0.3, Math.min(1.2, intensity));
+      const noiseBuf = this.getWhiteNoiseBuffer(ctx);
+
+      // Ultra-short high-pass discharge snap (~6ms)
+      const clickSrc = ctx.createBufferSource();
+      clickSrc.buffer = noiseBuf;
+      const hp = ctx.createBiquadFilter();
+      hp.type = 'bandpass';
+      hp.frequency.setValueAtTime(2600 + Math.random() * 1400, now);
+      hp.Q.setValueAtTime(1.6, now);
+
+      const gain = ctx.createGain();
+      gain.gain.setValueAtTime(0.001, now);
+      gain.gain.exponentialRampToValueAtTime(0.22 * masterScale, now + 0.0012);
+      gain.gain.exponentialRampToValueAtTime(0.0005, now + 0.0085);
+
+      clickSrc.connect(hp);
+      hp.connect(gain);
+      gain.connect(ctx.destination);
+      clickSrc.start(now, Math.random() * 0.4, 0.012);
+      clickSrc.stop(now + 0.012);
+    } catch {
+      // Ignore autoplay / environment AudioContext blocks gracefully
+    }
+  }
+
+  /**
+   * Subtle procedural Web Audio burette droplet plink for precision titration.
+   */
+  playDropletPlink(pitchBoost = 0): void {
+    if (this.muted) return;
+    try {
+      const ctx = this.ensureAudioContext();
+      if (!ctx) return;
+
+      const now = ctx.currentTime;
+      const masterScale = Math.max(0.05, Math.min(1, this.volume));
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      const f0 = 660 + pitchBoost * 180 + Math.random() * 45;
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(f0, now);
+      osc.frequency.exponentialRampToValueAtTime(f0 * 1.55, now + 0.055);
+
+      gain.gain.setValueAtTime(0.0006, now);
+      gain.gain.exponentialRampToValueAtTime(0.065 * masterScale, now + 0.01);
+      gain.gain.exponentialRampToValueAtTime(0.0005, now + 0.075);
+
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(now);
+      osc.stop(now + 0.08);
+    } catch {
+      // Ignore autoplay blocks
+    }
+  }
 }
 
 export const soundManager = new SoundManager();
@@ -536,3 +604,12 @@ export function playCompoundReactionSound(
 ): void {
   soundManager.playCompoundReaction(actionType);
 }
+
+export function playGeigerClickSound(intensity = 1): void {
+  soundManager.playGeigerClick(intensity);
+}
+
+export function playDropletPlinkSound(pitchBoost = 0): void {
+  soundManager.playDropletPlink(pitchBoost);
+}
+

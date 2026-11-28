@@ -71,6 +71,27 @@ import {
   pickMysteryCase,
 } from '../components/chemistry-tools/mysterySubstanceData';
 import { getMysteryVial3DAssemblyAudit } from '../components/chemistry-tools/MysterySampleVial3D';
+import {
+  computeTitrationPh,
+  createTitrationTrial,
+  evaluateTitrationState,
+} from '../components/chemistry-tools/titrationPhysics';
+import { getTitration3DAssemblyAudit } from '../components/chemistry-tools/TitrationLab3D';
+import {
+  PHASE_PRESETS,
+  PHASE_SUBSTANCES,
+  classifySubstancePhase,
+  getMeltingTempK,
+} from '../components/chemistry-tools/phaseDiagramData';
+import { getPhaseChamber3DAssemblyAudit } from '../components/chemistry-tools/PhaseChamberLab';
+import {
+  RADIOMETRIC_SPECIMENS,
+  computeGeigerCpmAtDistance,
+  computeRemainingFraction,
+  evaluateSpecimenWithIsotope,
+  generate100AtomDecaySchedule,
+} from '../components/chemistry-tools/radiometricData';
+import { getRadiometricCluster3DAssemblyAudit } from '../components/chemistry-tools/RadiometricDatingLab';
 import { getTokamak3DAssemblyAudit } from '../components/chemistry-tools/nuclear/FusionTokamak3D';
 import { getPowerPlant3DAssemblyAudit } from '../components/chemistry-tools/nuclear/PowerPlant3D';
 import {
@@ -1475,5 +1496,100 @@ describe('Detektif Kimia (Mystery Substance Lab): Data Integrity, Matcher, Scori
     expect(vialAudit.maxGap).toBeLessThanOrEqual(0);
   });
 });
+
+describe('Three Interactive 3D Chemistry Labs (Titration, Phase Chamber & Radiometric Dating)', () => {
+  it('solves strong (HCl) & weak (CH3COOH) acid titration curves, catches perfect equivalence vs overshoot, and passes zero-gap 3D audit', () => {
+    const hclTrial = createTitrationTrial('hcl', 42);
+    const ch3Trial = createTitrationTrial('ch3cooh', 42);
+
+    // Initial pH: strong acid < weak acid
+    const hclStart = computeTitrationPh('hcl', 25, hclTrial.unknownAcidMolarityM, 0.1, 0);
+    const ch3Start = computeTitrationPh('ch3cooh', 25, ch3Trial.unknownAcidMolarityM, 0.1, 0);
+    expect(hclStart).toBeLessThan(2.0);
+    expect(ch3Start).toBeGreaterThan(2.4);
+    expect(ch3Start).toBeLessThan(3.8);
+
+    // Under-titrated, Perfect Equivalence Window, and Overshoot transitions
+    const under = evaluateTitrationState(hclTrial, hclTrial.equivalenceVolumeMl - 3);
+    const perfect = evaluateTitrationState(hclTrial, hclTrial.equivalenceVolumeMl + 0.05);
+    const overshoot = evaluateTitrationState(hclTrial, hclTrial.equivalenceVolumeMl + 0.35);
+    expect(under.status).toBe('under');
+    expect(perfect.status).toBe('perfect');
+    expect(perfect.relativeErrorPct).toBeLessThan(1.0);
+    expect(overshoot.status).toBe('overshoot');
+    expect(overshoot.ph).toBeGreaterThan(10.0);
+
+    const titrationAudit = getTitration3DAssemblyAudit();
+    expect(titrationAudit.partsCount).toBeGreaterThanOrEqual(8);
+    expect(titrationAudit.isGrounded).toBe(true);
+    expect(titrationAudit.maxGap).toBeLessThanOrEqual(0);
+  });
+
+  it('classifies Solid, Liquid, Gas, Triple Point & Supercritical Fluid across H2O, CO2, and Fe and passes 3D chamber audit', () => {
+    const h2o = PHASE_SUBSTANCES.h2o;
+    const co2 = PHASE_SUBSTANCES.co2;
+    const fe = PHASE_SUBSTANCES.fe;
+
+    // Anomalous negative melting slope for H2O vs positive for CO2
+    expect(getMeltingTempK(h2o, 2)).toBeLessThan(h2o.tripleTempK);
+    expect(getMeltingTempK(co2, 2)).toBeGreaterThan(co2.tripleTempK);
+
+    expect(classifySubstancePhase(h2o, 298.15, 1.0).phase).toBe('liquid');
+    expect(classifySubstancePhase(h2o, 250, 1.0).phase).toBe('solid');
+    expect(classifySubstancePhase(h2o, 420, 1.0).phase).toBe('gas');
+    expect(classifySubstancePhase(h2o, h2o.tripleTempK, h2o.triplePressureAtm).phase).toBe('triple');
+    expect(classifySubstancePhase(h2o, 700, 350).phase).toBe('supercritical');
+
+    // CO2 dry ice sublimates directly at 1 atm (no liquid at 1 atm)
+    expect(classifySubstancePhase(co2, 180, 1.0).phase).toBe('solid');
+    expect(classifySubstancePhase(co2, 220, 1.0).phase).toBe('gas');
+    expect(classifySubstancePhase(fe, 298.15, 1.0).phase).toBe('solid');
+    expect(PHASE_PRESETS).toHaveLength(4);
+
+    const chamberAudit = getPhaseChamber3DAssemblyAudit();
+    expect(chamberAudit.partsCount).toBeGreaterThanOrEqual(6);
+    expect(chamberAudit.isGrounded).toBe(true);
+    expect(chamberAudit.maxGap).toBeLessThanOrEqual(0);
+  });
+
+  it('computes C-14 & U-238 decay, flags C-14 out-of-range on dinosaurs, scales Geiger CPM by proximity, and passes 3D cluster audit', () => {
+    expect(RADIOMETRIC_SPECIMENS).toHaveLength(5);
+    expect(computeRemainingFraction(0)).toBe(1);
+    expect(computeRemainingFraction(1)).toBeCloseTo(0.5, 4);
+    expect(computeRemainingFraction(2)).toBeCloseTo(0.25, 4);
+
+    const ship = RADIOMETRIC_SPECIMENS.find((s) => s.id === 'ancient_shipwood')!;
+    const dino = RADIOMETRIC_SPECIMENS.find((s) => s.id === 'dinosaur_fossil')!;
+
+    const shipC14 = evaluateSpecimenWithIsotope(ship, 'c14');
+    const dinoC14 = evaluateSpecimenWithIsotope(dino, 'c14');
+    const dinoU238 = evaluateSpecimenWithIsotope(dino, 'u238');
+
+    expect(shipC14.isOutOfRange).toBe(false);
+    expect(dinoC14.isOutOfRange).toBe(true);
+    expect(dinoU238.isOutOfRange).toBe(false);
+
+    // Closer Geiger probe produces strictly higher CPM than far edge
+    expect(computeGeigerCpmAtDistance(shipC14, 0.05)).toBeGreaterThan(
+      computeGeigerCpmAtDistance(shipC14, 0.95)
+    );
+
+    // 100-atom stochastic schedule decays ~50% after 1 t1/2 and ~75% after 2 t1/2
+    const schedule = generate100AtomDecaySchedule(1337);
+    expect(schedule).toHaveLength(100);
+    const leftAt1 = schedule.filter((th) => 1 < th).length;
+    const leftAt2 = schedule.filter((th) => 2 < th).length;
+    expect(leftAt1).toBeGreaterThanOrEqual(45);
+    expect(leftAt1).toBeLessThanOrEqual(55);
+    expect(leftAt2).toBeGreaterThanOrEqual(20);
+    expect(leftAt2).toBeLessThanOrEqual(30);
+
+    const clusterAudit = getRadiometricCluster3DAssemblyAudit();
+    expect(clusterAudit.partsCount).toBe(3);
+    expect(clusterAudit.isGrounded).toBe(true);
+    expect(clusterAudit.maxGap).toBeLessThanOrEqual(0);
+  });
+});
+
 
 
