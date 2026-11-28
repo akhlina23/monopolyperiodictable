@@ -28,6 +28,7 @@ import { BondBuilderModal } from './chemistry-tools/BondBuilderModal';
 import { ElementComparatorModal } from './chemistry-tools/ElementComparatorModal';
 import { AtomicSpectrumModal } from './chemistry-tools/AtomicSpectrumModal';
 import { MolarMassCalculatorModal } from './chemistry-tools/MolarMassCalculatorModal';
+import { EverydayReactionsLab } from './chemistry-tools/EverydayReactionsLab';
 import {
   BlindChallengeFeedback,
   BlindPeriodicChallengeHud,
@@ -242,7 +243,7 @@ export const PeriodicTableExplorer: React.FC<PeriodicTableExplorerProps> = ({
   const [heatmapMetric, setHeatmapMetric] = useState<HeatmapMetric>('none');
   const [dossierLang, setDossierLang] = useState<DossierLanguage>('id');
   const [activeToolModal, setActiveToolModal] = useState<
-    'none' | 'flame' | 'bond' | 'compare' | 'spectrum' | 'molar_mass'
+    'none' | 'flame' | 'bond' | 'compare' | 'spectrum' | 'molar_mass' | 'everyday_reactions'
   >('none');
   const [molarMassInitialFormula, setMolarMassInitialFormula] = useState<string | null>(null);
   const [focusedCompoundId, setFocusedCompoundId] = useState<string | null>(null);
@@ -1050,9 +1051,44 @@ export const PeriodicTableExplorer: React.FC<PeriodicTableExplorerProps> = ({
                       </div>
                     </div>
                   </button>
+
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setIsLabToolsMenuOpen(false);
+                      setActiveToolModal('everyday_reactions');
+                    }}
+                    className="w-full px-2.5 py-2 rounded-lg hover:bg-[#1E1510] text-left flex items-center gap-2.5 cursor-pointer transition-colors"
+                  >
+                    <FlaskConical className="w-4 h-4 text-[#FF8733] shrink-0" />
+                    <div className="min-w-0">
+                      <div className="text-xs font-bold text-[#F4F1EA]">Reaksi Sehari-hari</div>
+                      <div className="text-[10px] text-[#94A3B8] truncate">
+                        20 simulasi reaksi 3D &amp; 2D interaktif
+                      </div>
+                    </div>
+                  </button>
                 </div>
               )}
             </div>
+
+            <button
+              type="button"
+              onClick={() => {
+                setIsLabToolsMenuOpen(false);
+                setActiveToolModal('everyday_reactions');
+              }}
+              className={`px-2.5 py-1.5 rounded-lg border text-[11px] font-bold flex items-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap shrink-0 ${
+                activeToolModal === 'everyday_reactions'
+                  ? 'bg-[#FF8733] border-[#FDBA74] text-[#09090D]'
+                  : 'bg-[#1A1310] hover:bg-[#271C15] border-[#FF8733]/40 hover:border-[#FF8733] text-[#FDBA74]'
+              }`}
+              title="Buka 20 simulasi reaksi kimia sehari-hari (3D & 2D)"
+            >
+              <FlaskConical className="w-3.5 h-3.5 shrink-0" />
+              <span>Reaksi Sehari-hari</span>
+            </button>
 
             <button
               type="button"
@@ -1564,6 +1600,11 @@ export const PeriodicTableExplorer: React.FC<PeriodicTableExplorerProps> = ({
       <MolarMassCalculatorModal
         isOpen={activeToolModal === 'molar_mass'}
         initialFormula={molarMassInitialFormula}
+        onClose={() => setActiveToolModal('none')}
+      />
+
+      <EverydayReactionsLab
+        isOpen={activeToolModal === 'everyday_reactions'}
         onClose={() => setActiveToolModal('none')}
       />
     </div>

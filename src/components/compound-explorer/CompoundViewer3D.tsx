@@ -28,6 +28,7 @@ import {
   Info,
   Layers,
   Package,
+  Pipette,
   RefreshCw,
   RotateCcw,
   ShieldAlert,
@@ -464,6 +465,8 @@ function renderActionIcon(actionType: ChemicalCompound['interaction']['actionTyp
       return <TestTube2 className="w-4 h-4 shrink-0" />;
     case 'combustion_flame':
       return <Flame className="w-4 h-4 shrink-0" />;
+    case 'indicator_shift':
+      return <Pipette className="w-4 h-4 shrink-0" />;
     case 'gas_property':
     default:
       return <FlaskConical className="w-4 h-4 shrink-0" />;
@@ -845,6 +848,19 @@ export const CompoundViewer3D: React.FC<CompoundViewer3DProps> = ({
               </div>
 
               <div className="flex flex-wrap items-center gap-2 text-[11px] font-mono tabular-nums">
+                {compound.interaction.targetColorHex && (
+                  <span className="px-2 py-0.5 rounded bg-[#09090D] border border-white/10 text-[#F4F1EA] flex items-center gap-1.5">
+                    <span
+                      className="w-2.5 h-2.5 rounded-sm border border-white/25"
+                      style={{ backgroundColor: compound.packaging.sampleColor }}
+                    />
+                    <span className="text-[#94A3B8]">→</span>
+                    <span
+                      className="w-2.5 h-2.5 rounded-sm border border-white/25"
+                      style={{ backgroundColor: compound.interaction.targetColorHex }}
+                    />
+                  </span>
+                )}
                 {compound.interaction.pHValue !== undefined && (
                   <span className="px-2 py-0.5 rounded bg-[#09090D] border border-white/10 text-[#F4F1EA] flex items-center gap-1.5">
                     <span

@@ -919,14 +919,18 @@ export const PackagingSampleScene3D: React.FC<PackagingSampleScene3DProps> = ({
   const progressRef = useRef(0);
   const completedNotifiedRef = useRef(false);
 
-  // Refs for animated meshes across all 6 reaction archetypes
+  // Refs for animated meshes across all 7 reaction archetypes
   const puddleGroupRef = useRef<THREE.Group>(null);
   const puddleMatRef = useRef<THREE.MeshStandardMaterial>(null);
+  const puddleLobeMatRef = useRef<THREE.MeshStandardMaterial>(null);
 
   const solidGroupRef = useRef<THREE.Group>(null);
   const solutionPoolRef = useRef<THREE.Mesh>(null);
   const solutionMatRef = useRef<THREE.MeshStandardMaterial>(null);
   const pipetteGroupRef = useRef<THREE.Group>(null);
+  const dropperGroupRef = useRef<THREE.Group>(null);
+  const rippleRingRef = useRef<THREE.Mesh>(null);
+  const rippleMatRef = useRef<THREE.MeshBasicMaterial>(null);
 
   const bacteriaRefs = useRef<Array<THREE.Mesh | null>>([]);
   const bacteriaMatRefs = useRef<Array<THREE.MeshStandardMaterial | null>>([]);
@@ -1132,9 +1136,10 @@ export const PackagingSampleScene3D: React.FC<PackagingSampleScene3DProps> = ({
       }
     }
 
-    // 3. EVAPORATE VAPOR (Acetone, Methanol, Ammonia, Benzene, Water, Glycerol)
+    // 3. EVAPORATE VAPOR & SOLID SUBLIMATION (Acetone, Methanol, Ammonia, Benzene, Water, Glycerol, Br2, I2)
     if (actionType === 'evaporate_vapor' || compound.physicalState === 'liquid') {
       const isEvapAction = actionType === 'evaporate_vapor';
+      const hasColoredVapor = Boolean(compound.interaction.vaporColorHex);
       if (puddleGroupRef.current && puddleMatRef.current) {
         if (isEvapAction) {
           const shrinkFactor = isSlowEvap ? 0.12 : 0.72;
@@ -1147,7 +1152,14 @@ export const PackagingSampleScene3D: React.FC<PackagingSampleScene3DProps> = ({
         }
       }
 
-      const activeVaporCount = isEvapAction && reactionState !== 'idle' ? 24 : 8;
+      // Solid sublimation (e.g., I2 violet crystal sublimation) gently reduces crystal mound slightly
+      if (isEvapAction && compound.physicalState === 'solid' && solidGroupRef.current) {
+        const subScale = 1 - p * 0.16;
+        solidGroupRef.current.scale.set(subScale, subScale, subScale);
+        solidGroupRef.current.visible = true;
+      }
+
+      const activeVaporCount = isEvapAction && reactionState !== 'idle' ? 24 : hasColoredVapor ? 12 : 8;
       for (let i = 0; i < 24; i++) {
         const mesh = vaporRefs.current[i];
         const mat = vaporMatRefs.current[i];
@@ -1159,18 +1171,29 @@ export const PackagingSampleScene3D: React.FC<PackagingSampleScene3DProps> = ({
           continue;
         }
         mesh.visible = true;
-        const speedMult = isEvapAction && reactionState === 'running' ? (isSlowEvap ? 0.65 : 1.75) : 0.42;
+        const speedMult =
+          isEvapAction && reactionState !== 'idle' ? (isSlowEvap ? 0.65 : 1.75) : 0.42;
         const cycle = (tNow * seed.speed * 0.36 * speedMult + seed.phase) % 1;
-        const maxH = isEvapAction && reactionState === 'running' ? (isSlowEvap ? 1.05 : 2.15) : 0.85;
+        const maxH =
+          isEvapAction && reactionState !== 'idle' ? (isSlowEvap ? 1.05 : 2.15) : 0.85;
         const spread = 0.55 + cycle * 0.55;
         mesh.position.set(
           Math.cos(seed.angle + cycle * 1.4) * seed.radius * spread,
           0.08 + cycle * maxH,
           Math.sin(seed.angle + cycle * 1.4) * seed.radius * spread
         );
-        const s = seed.size * (0.7 + cycle * 1.9);
+        const s = seed.size * (hasColoredVapor ? 0.95 + cycle * 2.15 : 0.7 + cycle * 1.9);
         mesh.scale.set(s, s * 0.85, s);
-        const baseAlpha = isEvapAction && reactionState === 'running' ? (isSlowEvap ? 0.22 : 0.42) : 0.14;
+        const baseAlpha =
+          isEvapAction && reactionState !== 'idle'
+            ? isSlowEvap
+              ? 0.22
+              : hasColoredVapor
+              ? 0.58
+              : 0.42
+            : hasColoredVapor
+            ? 0.24
+            : 0.14;
         mat.opacity = Math.sin(cycle * Math.PI) * baseAlpha;
       }
     }
@@ -1349,6 +1372,64 @@ export const PackagingSampleScene3D: React.FC<PackagingSampleScene3DProps> = ({
         }
       }
     }
+
+    // 7. LIVE INDICATOR COLOR-SHIFT DROPPER (Phenolphthalein, Methyl Orange, Methylene Blue)
+    if (actionType === 'indicator_shift') {
+      const targetHex = compound.interaction.targetColorHex || '#EC4899';
+      const shiftT =
+        reactionState === 'idle'
+          ? 0
+          : reactionState === 'completed'
+          ? 1
+          : THREE.MathUtils.clamp((p - 0.2) / 0.65, 0, 1);
+
+      SCRATCH_COLOR_A.set(compound.packaging.sampleColor);
+      SCRATCH_COLOR_B.set(targetHex);
+      if (puddleMatRef.current) {
+        puddleMatRef.current.color.copy(SCRATCH_COLOR_A).lerp(SCRATCH_COLOR_B, shiftT);
+      }
+      if (puddleLobeMatRef.current) {
+        puddleLobeMatRef.current.color.copy(SCRATCH_COLOR_A).lerp(SCRATCH_COLOR_B, shiftT);
+      }
+
+      if (dropperGroupRef.current) {
+        const dropperActive = reactionState === 'running' && p < 0.65;
+        dropperGroupRef.current.visible = dropperActive;
+        if (dropperActive) {
+          dropperGroupRef.current.position.y = 1.56 + Math.sin(tNow * 5.2) * 0.03;
+          dropperGroupRef.current.rotation.z = -0.28 - Math.sin(p * Math.PI) * 0.12;
+        }
+      }
+
+      for (let i = 0; i < 8; i++) {
+        const drop = dropletRefs.current[i];
+        const seed = particleSeeds[i];
+        if (!drop) continue;
+        const dropActive = reactionState === 'running' && p < 0.58;
+        drop.visible = dropActive;
+        if (dropActive) {
+          const cycle = (tNow * 2.2 + i * 0.18) % 1;
+          drop.position.set(
+            (seed.radius - 0.34) * 0.08,
+            THREE.MathUtils.lerp(1.18, 0.06, cycle * cycle),
+            Math.sin(seed.angle) * 0.04
+          );
+          const ds = 0.045 * (1 - cycle * 0.2);
+          drop.scale.set(ds, ds * 1.6, ds);
+        }
+      }
+
+      if (rippleRingRef.current && rippleMatRef.current) {
+        const rippleT = THREE.MathUtils.clamp((p - 0.16) / 0.72, 0, 1);
+        const showRipple = reactionState === 'running' && rippleT > 0.01 && rippleT < 0.99;
+        rippleRingRef.current.visible = showRipple;
+        if (showRipple) {
+          const rScale = 0.15 + rippleT * 0.95;
+          rippleRingRef.current.scale.set(rScale, rScale, 1);
+          rippleMatRef.current.opacity = Math.sin(rippleT * Math.PI) * 0.72;
+        }
+      }
+    }
   });
 
   const sampleColor = compound.packaging.sampleColor;
@@ -1429,6 +1510,7 @@ export const PackagingSampleScene3D: React.FC<PackagingSampleScene3DProps> = ({
             <mesh position={[0.24, -0.004, 0.16]}>
               <cylinderGeometry args={[0.42, 0.44, 0.024, 24]} />
               <meshStandardMaterial
+                ref={puddleLobeMatRef}
                 color={sampleColor}
                 roughness={0.1}
                 metalness={0.12}
@@ -1606,7 +1688,9 @@ export const PackagingSampleScene3D: React.FC<PackagingSampleScene3DProps> = ({
                     vaporMatRefs.current[idx] = el;
                   }}
                   color={
-                    actionType === 'gas_property' && gasBehavior === 'tinted_plume'
+                    compound.interaction.vaporColorHex
+                      ? compound.interaction.vaporColorHex
+                      : actionType === 'gas_property' && gasBehavior === 'tinted_plume'
                       ? sampleColor
                       : '#E2E8F0'
                   }
@@ -1732,6 +1816,90 @@ export const PackagingSampleScene3D: React.FC<PackagingSampleScene3DProps> = ({
               intensity={0}
               distance={5}
             />
+          </group>
+        )}
+
+        {/* REACTION 7: LIVE INDICATOR COLOR-SHIFT DROPPER & DIFFUSION RIPPLE */}
+        {actionType === 'indicator_shift' && (
+          <group>
+            {/* Glass laboratory dropper pipette above watch-dish */}
+            <group ref={dropperGroupRef} position={[0.16, 1.56, 0]} visible={false}>
+              {/* Rubber dropper bulb */}
+              <mesh position={[0, 0.46, 0]} castShadow>
+                <capsuleGeometry args={[0.095, 0.16, 8, 16]} />
+                <meshStandardMaterial
+                  color={compound.interaction.targetColorHex || '#EC4899'}
+                  roughness={0.55}
+                  metalness={0.05}
+                />
+              </mesh>
+              {/* Anodized collar ring */}
+              <mesh position={[0, 0.28, 0]}>
+                <cylinderGeometry args={[0.082, 0.075, 0.08, 20]} />
+                <meshStandardMaterial color="#334155" roughness={0.35} metalness={0.75} />
+              </mesh>
+              {/* Borosilicate glass dropper barrel */}
+              <mesh position={[0, -0.02, 0]}>
+                <cylinderGeometry args={[0.058, 0.052, 0.56, 20]} />
+                <meshStandardMaterial
+                  color="#E2E8F0"
+                  roughness={0.14}
+                  metalness={0.1}
+                  transparent
+                  opacity={0.58}
+                  depthWrite={false}
+                />
+              </mesh>
+              {/* Tapered glass dropper tip */}
+              <mesh position={[0, -0.4, 0]}>
+                <cylinderGeometry args={[0.05, 0.018, 0.22, 16]} />
+                <meshStandardMaterial
+                  color="#E2E8F0"
+                  roughness={0.14}
+                  metalness={0.1}
+                  transparent
+                  opacity={0.62}
+                  depthWrite={false}
+                />
+              </mesh>
+            </group>
+
+            {/* Falling reagent droplets */}
+            {particleSeeds.slice(0, 8).map((_, idx) => (
+              <mesh
+                key={idx}
+                ref={(el) => {
+                  dropletRefs.current[idx] = el;
+                }}
+                visible={false}
+              >
+                <sphereGeometry args={[1, 10, 10]} />
+                <meshStandardMaterial
+                  color={compound.interaction.targetColorHex || '#EC4899'}
+                  roughness={0.1}
+                  metalness={0.1}
+                  transparent
+                  opacity={0.86}
+                />
+              </mesh>
+            ))}
+
+            {/* Radial color-diffusion ripple across puddle surface */}
+            <mesh
+              ref={rippleRingRef}
+              position={[0, 0.064, 0]}
+              rotation={[-Math.PI / 2, 0, 0]}
+              visible={false}
+            >
+              <ringGeometry args={[0.62, 0.78, 40]} />
+              <meshBasicMaterial
+                ref={rippleMatRef}
+                color={compound.interaction.targetColorHex || '#EC4899'}
+                transparent
+                opacity={0}
+                depthWrite={false}
+              />
+            </mesh>
           </group>
         )}
       </group>

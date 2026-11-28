@@ -373,6 +373,7 @@ class SoundManager {
       | 'ph_reaction'
       | 'combustion_flame'
       | 'gas_property'
+      | 'indicator_shift'
   ): void {
     if (this.muted) return;
     try {
@@ -445,6 +446,38 @@ class SoundManager {
           osc.start(now + dt);
           osc.stop(now + dt + 0.09);
         });
+      } else if (actionType === 'indicator_shift') {
+        // Three crisp liquid dropper plinks followed by a luminous color-shift harmonic chime
+        const dropTimes = [0.06, 0.24, 0.42];
+        dropTimes.forEach((dt, idx) => {
+          const osc = ctx.createOscillator();
+          const gain = ctx.createGain();
+          osc.type = 'sine';
+          const f0 = 640 + idx * 90;
+          osc.frequency.setValueAtTime(f0, now + dt);
+          osc.frequency.exponentialRampToValueAtTime(f0 * 1.48, now + dt + 0.075);
+          gain.gain.setValueAtTime(0.0005, now + dt);
+          gain.gain.exponentialRampToValueAtTime(0.052 * masterScale, now + dt + 0.014);
+          gain.gain.exponentialRampToValueAtTime(0.0005, now + dt + 0.095);
+          osc.connect(gain);
+          gain.connect(ctx.destination);
+          osc.start(now + dt);
+          osc.stop(now + dt + 0.11);
+        });
+        [523.25, 659.25, 783.99].forEach((freq, idx) => {
+          const osc = ctx.createOscillator();
+          const gain = ctx.createGain();
+          osc.type = 'triangle';
+          const start = now + 0.48 + idx * 0.06;
+          osc.frequency.setValueAtTime(freq, start);
+          gain.gain.setValueAtTime(0.0005, start);
+          gain.gain.exponentialRampToValueAtTime(0.036 * masterScale, start + 0.05);
+          gain.gain.exponentialRampToValueAtTime(0.0005, start + 0.52);
+          osc.connect(gain);
+          gain.connect(ctx.destination);
+          osc.start(start);
+          osc.stop(start + 0.56);
+        });
       } else {
         // ph_reaction: gentle lab dip tone + subtle fizz shimmer
         const osc = ctx.createOscillator();
@@ -499,6 +532,7 @@ export function playCompoundReactionSound(
     | 'ph_reaction'
     | 'combustion_flame'
     | 'gas_property'
+    | 'indicator_shift'
 ): void {
   soundManager.playCompoundReaction(actionType);
 }

@@ -46,6 +46,7 @@ const CATEGORY_LABEL_ID: Record<CompoundCategory, string> = {
   gas: 'Gas',
   industrial: 'Industri & Mineral',
   organic: 'Organik & Biokimia',
+  pigment_indicator: 'Pigmen & Indikator',
 };
 
 const STATE_LABEL_ID: Record<ChemicalCompound['physicalState'], string> = {
@@ -86,6 +87,7 @@ export const CompoundExplorer: React.FC<CompoundExplorerProps> = ({
       gas: 0,
       industrial: 0,
       organic: 0,
+      pigment_indicator: 0,
     };
     COMPOUNDS_DATABASE.forEach((c) => {
       counts[c.category] += 1;
@@ -195,7 +197,7 @@ export const CompoundExplorer: React.FC<CompoundExplorerProps> = ({
               aria-label="Search compounds"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
-              placeholder="Cari C2H5OH, Alkohol, NaCl, Aspirin..."
+              placeholder="Cari K2Cr2O7, I2, Fenolftalein, NaCl..."
               className="w-56 sm:w-64 pl-8 pr-7 py-1.5 rounded-lg bg-[#09090D] border border-white/10 text-xs text-[#F4F1EA] placeholder:text-[#A6A9B7]/60 focus:outline-none focus:border-[#286BFF]"
             />
             {query && (
@@ -330,8 +332,15 @@ export const CompoundExplorer: React.FC<CompoundExplorerProps> = ({
                     <div>
                       <div className="flex items-start justify-between gap-2">
                         <div className="min-w-0">
-                          <div className="font-mono text-base font-extrabold text-[#FF8733] truncate">
-                            {compound.formula}
+                          <div className="flex items-center gap-1.5 min-w-0">
+                            <span
+                              className="w-2.5 h-2.5 rounded-[3px] border border-white/25 shrink-0"
+                              style={{ backgroundColor: compound.packaging.sampleColor }}
+                              title={`Warna sampel: ${compound.packaging.sampleColor}`}
+                            />
+                            <span className="font-mono text-base font-extrabold text-[#FF8733] truncate">
+                              {compound.formula}
+                            </span>
                           </div>
                           <div className="font-display text-xs font-bold text-[#F4F1EA] truncate">
                             {compound.nameId}{' '}

@@ -44,6 +44,12 @@ import {
   ResolvedContainerArchetype,
 } from '../components/compound-explorer/PackagingSampleScene3D';
 import {
+  EVERYDAY_REACTIONS,
+  REACTION_CATEGORIES,
+  getReactionPhase,
+} from '../components/chemistry-tools/everydayReactionsData';
+import { getReaction3DAssemblyAudit } from '../components/chemistry-tools/EverydayReactionScene3D';
+import {
   ATOMIC_THEORIES,
   computeNuclideStats,
   generateQuantumConfigForZ,
@@ -1019,14 +1025,16 @@ describe('Grade 10 Chemistry Materi Tab: Nuclide Calculator & Quantum Config Gen
     expect(computeBlindChallengePoints(3, true)).toBe(80);
   });
 
-  it('provides 50 real-world compounds across 5 categories with complete 3D structures, packaging archetypes, and interactive reactions', () => {
-    expect(COMPOUNDS_DATABASE).toHaveLength(50);
+  it('provides 75 real-world compounds across 6 categories with complete 3D structures, packaging archetypes, and interactive reactions', () => {
+    expect(COMPOUNDS_DATABASE).toHaveLength(75);
 
     // Every compound ID is unique and has a matching 3D structure
     const ids = new Set(COMPOUNDS_DATABASE.map((c) => c.id));
-    expect(ids.size).toBe(50);
+    expect(ids.size).toBe(75);
 
-    // All 5 categories are populated
+    // All 6 categories (including Pigmen & Indikator) are populated
+    expect(COMPOUND_CATEGORIES).toHaveLength(6);
+    expect(COMPOUND_CATEGORIES.some((c) => c.id === 'pigment_indicator')).toBe(true);
     COMPOUND_CATEGORIES.forEach((cat) => {
       const count = COMPOUNDS_DATABASE.filter((c) => c.category === cat.id).length;
       expect(count).toBeGreaterThanOrEqual(7);
@@ -1044,7 +1052,7 @@ describe('Grade 10 Chemistry Materi Tab: Nuclide Calculator & Quantum Config Gen
       expect(c.interaction.observationCompleteId.length).toBeGreaterThan(10);
     });
 
-    // Spot-check signature real-world action mappings
+    // Spot-check signature real-world action mappings including new colorful salts, halogens & indicators
     const byId = Object.fromEntries(COMPOUNDS_DATABASE.map((c) => [c.id, c]));
     expect(byId.c2h5oh.packaging.containerType).toBe('jerrycan');
     expect(byId.c2h5oh.interaction.actionType).toBe('disinfect_bacteria');
@@ -1058,7 +1066,20 @@ describe('Grade 10 Chemistry Materi Tab: Nuclide Calculator & Quantum Config Gen
     expect(byId.he.interaction.gasBehavior).toBe('buoyant_rise');
     expect(byId.o2.interaction.gasBehavior).toBe('oxidizer_flare');
 
-    // Headless Web Audio reaction SFX safety across all 6 action types
+    // New colorful transition-metal salts, halogens & live pH/redox indicators
+    expect(byId.k2cr2o7.category).toBe('pigment_indicator');
+    expect(byId.k2cr2o7.packaging.sampleColor).toBe('#EA580C');
+    expect(byId.i2.interaction.vaporColorHex).toBe('#9333EA');
+    expect(byId.br2.interaction.vaporColorHex).toBe('#991B1B');
+    expect(byId.cl2.interaction.vaporColorHex).toBe('#84CC16');
+    expect(byId.c20h14o4.interaction.actionType).toBe('indicator_shift');
+    expect(byId.c20h14o4.interaction.targetColorHex).toBe('#EC4899');
+    expect(byId.c14h14n3nao3s.interaction.actionType).toBe('indicator_shift');
+    expect(byId.c16h18cln3s.interaction.actionType).toBe('indicator_shift');
+    expect(byId.k3fecn6.category).toBe('pigment_indicator');
+    expect(byId.s8.packaging.sampleColor).toBe('#FDE047');
+
+    // Headless Web Audio reaction SFX safety across all 7 action types
     const allActions = [
       'disinfect_bacteria',
       'dissolve_water',
@@ -1066,13 +1087,14 @@ describe('Grade 10 Chemistry Materi Tab: Nuclide Calculator & Quantum Config Gen
       'ph_reaction',
       'combustion_flame',
       'gas_property',
+      'indicator_shift',
     ] as const;
     allActions.forEach((act) => {
       expect(() => playCompoundReactionSound(act)).not.toThrow();
     });
   });
 
-  it('snaps and embeds every procedural 3D container part cleanly with zero floating gaps and visible fallback materials across all 50 compounds', () => {
+  it('snaps and embeds every procedural 3D container part cleanly with zero floating gaps and visible fallback materials across all 75 compounds', () => {
     const archetypes: ResolvedContainerArchetype[] = [
       'jerrycan',
       'reagent_bottle',
@@ -1106,7 +1128,7 @@ describe('Grade 10 Chemistry Materi Tab: Nuclide Calculator & Quantum Config Gen
     expect(resolveContainerArchetype('unknown_pouch')).toBe('reagent_bottle');
     expect(resolveContainerArchetype(undefined)).toBe('reagent_bottle');
 
-    // Every single one of the 50 compounds resolves to a valid archetype and visible tint hex
+    // Every single one of the 75 compounds resolves to a valid archetype and visible tint hex
     COMPOUNDS_DATABASE.forEach((c) => {
       expect(archetypes).toContain(resolveContainerArchetype(c.packaging.containerType));
       expect(normalizeGlassTint(c.packaging.containerColor)).toMatch(/^#[0-9a-f]{6}$/i);
@@ -1114,3 +1136,58 @@ describe('Grade 10 Chemistry Materi Tab: Nuclide Calculator & Quantum Config Gen
     });
   });
 });
+
+describe('Everyday Reactions Lab (20 Curated Reactions & Zero-Gap 3D Audit)', () => {
+  it('provides 20 unique everyday chemical reactions with balanced 10 3D and 10 2D visual modes across all 5 categories', () => {
+    expect(EVERYDAY_REACTIONS).toHaveLength(20);
+
+    const ids = new Set(EVERYDAY_REACTIONS.map((r) => r.id));
+    expect(ids.size).toBe(20);
+
+    const mode3d = EVERYDAY_REACTIONS.filter((r) => r.visualMode === '3d');
+    const mode2d = EVERYDAY_REACTIONS.filter((r) => r.visualMode === '2d');
+    expect(mode3d).toHaveLength(10);
+    expect(mode2d).toHaveLength(10);
+
+    // All 5 reaction categories (excluding 'all') must be represented
+    const requiredCategories = REACTION_CATEGORIES.filter((c) => c.id !== 'all').map((c) => c.id);
+    expect(requiredCategories).toHaveLength(5);
+    requiredCategories.forEach((cat) => {
+      expect(EVERYDAY_REACTIONS.some((r) => r.category === cat)).toBe(true);
+    });
+
+    EVERYDAY_REACTIONS.forEach((r, idx) => {
+      expect(r.number).toBe(idx + 1);
+      expect(r.titleId.length).toBeGreaterThan(3);
+      expect(/[→⇌]/.test(r.equation)).toBe(true);
+      expect(r.phases.initial.length).toBeGreaterThan(20);
+      expect(r.phases.reacting.length).toBeGreaterThan(20);
+      expect(r.phases.product.length).toBeGreaterThan(20);
+      expect(r.keySpecies.length).toBeGreaterThanOrEqual(3);
+    });
+  });
+
+  it('maps 0-100% slider progress cleanly to the 3 live narration stages', () => {
+    expect(getReactionPhase(0).key).toBe('initial');
+    expect(getReactionPhase(24).key).toBe('initial');
+    expect(getReactionPhase(25).key).toBe('reacting');
+    expect(getReactionPhase(84).key).toBe('reacting');
+    expect(getReactionPhase(85).key).toBe('product');
+    expect(getReactionPhase(100).key).toBe('product');
+  });
+
+  it('audits all 10 procedural 3D reaction scenes as grounded on the bench with zero floating gaps', () => {
+    const audit = getReaction3DAssemblyAudit();
+    const reaction3dIds = EVERYDAY_REACTIONS.filter((r) => r.visualMode === '3d').map((r) => r.id);
+
+    expect(audit).toHaveLength(10);
+    expect(audit.map((a) => a.reactionId).sort()).toEqual([...reaction3dIds].sort());
+
+    audit.forEach((item) => {
+      expect(item.partsCount).toBeGreaterThanOrEqual(3);
+      expect(item.isGrounded).toBe(true);
+      expect(item.maxGap).toBeLessThanOrEqual(0);
+    });
+  });
+});
+

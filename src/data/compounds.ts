@@ -3,7 +3,8 @@ export type CompoundCategory =
   | 'acid_base'
   | 'gas'
   | 'industrial'
-  | 'organic';
+  | 'organic'
+  | 'pigment_indicator';
 
 export type CompoundPhysicalState = 'liquid' | 'solid' | 'gas';
 
@@ -20,7 +21,8 @@ export type CompoundActionType =
   | 'evaporate_vapor'
   | 'ph_reaction'
   | 'combustion_flame'
-  | 'gas_property';
+  | 'gas_property'
+  | 'indicator_shift';
 
 export interface CompoundPackagingProfile {
   containerType: ContainerArchetype;
@@ -41,6 +43,8 @@ export interface CompoundInteractionProfile {
   pHStripHex?: string;
   fizzing?: boolean;
   gasBehavior?: 'dense_sink' | 'buoyant_rise' | 'oxidizer_flare' | 'tinted_plume' | 'inert_stream';
+  targetColorHex?: string;
+  vaporColorHex?: string;
   equation: string;
   observationIdleId: string;
   observationActiveId: string;
@@ -75,6 +79,7 @@ export const COMPOUND_CATEGORIES: Array<{
   { id: 'gas', labelId: 'Gas', labelEn: 'Gases' },
   { id: 'industrial', labelId: 'Industri & Mineral', labelEn: 'Industrial' },
   { id: 'organic', labelId: 'Organik & Biokimia', labelEn: 'Organic & Biochem' },
+  { id: 'pigment_indicator', labelId: 'Pigmen & Indikator', labelEn: 'Pigments & Indicators' },
 ];
 
 export const COMPOUNDS_DATABASE: ChemicalCompound[] = [
@@ -173,7 +178,7 @@ export const COMPOUNDS_DATABASE: ChemicalCompound[] = [
       'Volatile polar-amphiphilic alcohol widely used as an antiseptic disinfectant, biofuel, and laboratory solvent.',
     packaging: {
       containerType: 'jerrycan',
-      containerColor: '#E2E8F0',
+      containerColor: '#0284C7',
       capColor: '#DC2626',
       labelAccent: '#38BDF8',
       sampleColor: '#BAE6FD',
@@ -250,9 +255,9 @@ export const COMPOUNDS_DATABASE: ChemicalCompound[] = [
       'Mild alkaline household salt used for baking leavening, acid neutralization, and fire suppression.',
     packaging: {
       containerType: 'powder_tub',
-      containerColor: '#F1F5F9',
+      containerColor: '#0284C7',
       capColor: '#F59E0B',
-      labelAccent: '#F59E0B',
+      labelAccent: '#FBBF24',
       sampleColor: '#F8FAFC',
       solutionColor: '#E0F2FE',
       hazardLabel: 'MILD ALKALI · pH 8.3',
@@ -400,7 +405,7 @@ export const COMPOUNDS_DATABASE: ChemicalCompound[] = [
       'Reactive peroxide containing an unstable O–O single bond; releases oxygen gas when exposed to catalase enzymes.',
     packaging: {
       containerType: 'reagent_bottle',
-      containerColor: '#78350F',
+      containerColor: '#C26D1F',
       capColor: '#F8FAFC',
       labelAccent: '#38BDF8',
       sampleColor: '#E0F2FE',
@@ -558,7 +563,7 @@ export const COMPOUNDS_DATABASE: ChemicalCompound[] = [
       'Strong oxidizing acid capable of dissolving copper and silver; key precursor for ammonium nitrate fertilizers.',
     packaging: {
       containerType: 'reagent_bottle',
-      containerColor: '#78350F',
+      containerColor: '#C26D1F',
       capColor: '#EF4444',
       labelAccent: '#F97316',
       sampleColor: '#FEF08A',
@@ -598,8 +603,8 @@ export const COMPOUNDS_DATABASE: ChemicalCompound[] = [
       'Deliquescent caustic strong base used in soap saponification, paper pulping, and drain cleaning.',
     packaging: {
       containerType: 'powder_tub',
-      containerColor: '#E2E8F0',
-      capColor: '#7C3AED',
+      containerColor: '#5B21B6',
+      capColor: '#C084FC',
       labelAccent: '#A855F7',
       sampleColor: '#F8FAFC',
       solutionColor: '#DDD6FE',
@@ -639,8 +644,8 @@ export const COMPOUNDS_DATABASE: ChemicalCompound[] = [
       'Highly soluble strong alkali base used as the electrolyte in alkaline batteries and for manufacturing liquid soaps.',
     packaging: {
       containerType: 'powder_tub',
-      containerColor: '#E2E8F0',
-      capColor: '#6366F1',
+      containerColor: '#3730A3',
+      capColor: '#818CF8',
       labelAccent: '#818CF8',
       sampleColor: '#F8FAFC',
       solutionColor: '#E0E7FF',
@@ -803,9 +808,9 @@ export const COMPOUNDS_DATABASE: ChemicalCompound[] = [
       'Essential atmospheric oxidizer supporting cellular respiration and combustion; paramagnetic due to two unpaired π* electrons.',
     packaging: {
       containerType: 'gas_cylinder',
-      containerColor: '#0284C7',
+      containerColor: '#16A34A',
       capColor: '#F8FAFC',
-      labelAccent: '#38BDF8',
+      labelAccent: '#4ADE80',
       sampleColor: '#BAE6FD',
       hazardLabel: 'OXIDIZER · MEDICAL / LAB O₂',
       netContentLabel: '150 bar · 99.5% O₂',
@@ -841,9 +846,9 @@ export const COMPOUNDS_DATABASE: ChemicalCompound[] = [
       'Makes up 78% of Earth’s atmosphere; exceptionally unreactive due to its strong N≡N triple bond (945 kJ/mol).',
     packaging: {
       containerType: 'gas_cylinder',
-      containerColor: '#1E293B',
-      capColor: '#38BDF8',
-      labelAccent: '#60A5FA',
+      containerColor: '#0891B2',
+      capColor: '#E0F2FE',
+      labelAccent: '#38BDF8',
       sampleColor: '#CBD5E1',
       hazardLabel: 'INERT GAS · COMPRESSED',
       netContentLabel: '200 bar · Ultra-Pure N₂',
@@ -879,9 +884,9 @@ export const COMPOUNDS_DATABASE: ChemicalCompound[] = [
       'Simplest hydrocarbon and primary component of natural gas with sp³ tetrahedral geometry and clean blue combustion.',
     packaging: {
       containerType: 'gas_cylinder',
-      containerColor: '#991B1B',
+      containerColor: '#DC2626',
       capColor: '#F59E0B',
-      labelAccent: '#EF4444',
+      labelAccent: '#F87171',
       sampleColor: '#93C5FD',
       hazardLabel: 'EXTREMELY FLAMMABLE GAS',
       netContentLabel: '120 bar · Natural Gas',
@@ -916,9 +921,9 @@ export const COMPOUNDS_DATABASE: ChemicalCompound[] = [
       'Three-carbon alkane easily liquefied under moderate pressure; primary component of cooking LPG cylinders.',
     packaging: {
       containerType: 'gas_cylinder',
-      containerColor: '#B91C1C',
+      containerColor: '#EF4444',
       capColor: '#FBBF24',
-      labelAccent: '#F97316',
+      labelAccent: '#FB923C',
       sampleColor: '#FDBA74',
       hazardLabel: 'FLAMMABLE LPG · PRESSURIZED',
       netContentLabel: '8 bar · Liquefied C₃H₈',
@@ -1067,8 +1072,8 @@ export const COMPOUNDS_DATABASE: ChemicalCompound[] = [
       'Lightest noble gas with closed 1s² shell; completely chemically inert, non-flammable, and used for MRI cryogenics and balloons.',
     packaging: {
       containerType: 'gas_cylinder',
-      containerColor: '#4C1D95',
-      capColor: '#C4B5FD',
+      containerColor: '#6D28D9',
+      capColor: '#DDD6FE',
       labelAccent: '#A78BFA',
       sampleColor: '#DDD6FE',
       hazardLabel: 'INERT NOBLE GAS · LIGHTER THAN AIR',
@@ -1254,7 +1259,7 @@ export const COMPOUNDS_DATABASE: ChemicalCompound[] = [
     formula: 'CuSO₄',
     nameEn: 'Copper(II) Sulfate',
     nameId: 'Tembaga(II) Sulfat (Terusi)',
-    category: 'industrial',
+    category: 'pigment_indicator',
     physicalState: 'solid',
     molarMassGmol: 159.609,
     compoundType: 'Transition Metal Sulfate Salt',
@@ -1266,7 +1271,7 @@ export const COMPOUNDS_DATABASE: ChemicalCompound[] = [
       'Forms iconic bright blue pentahydrate crystals; used in electroplating, fungicides, and Benedict reagent tests.',
     packaging: {
       containerType: 'powder_tub',
-      containerColor: '#1E3A8A',
+      containerColor: '#1E40AF',
       capColor: '#38BDF8',
       labelAccent: '#38BDF8',
       sampleColor: '#0284C7',
@@ -1304,14 +1309,14 @@ export const COMPOUNDS_DATABASE: ChemicalCompound[] = [
       'Photosensitive analytical reagent used to precipitate halide ions (Cl⁻, Br⁻, I⁻) in qualitative inorganic analysis.',
     packaging: {
       containerType: 'powder_tub',
-      containerColor: '#334155',
-      capColor: '#CBD5E1',
-      labelAccent: '#94A3B8',
+      containerColor: '#92400E',
+      capColor: '#E2E8F0',
+      labelAccent: '#F59E0B',
       sampleColor: '#E2E8F0',
       solutionColor: '#CBD5E1',
       hazardLabel: 'OXIDIZER · LIGHT-SENSITIVE',
       netContentLabel: '100 g · Analytical Grade',
-      containerNameId: 'Tabung Gelap Reagen Perak Nitrat',
+      containerNameId: 'Tabung Amber Reagen Perak Nitrat',
     },
     interaction: {
       actionType: 'dissolve_water',
@@ -1330,7 +1335,7 @@ export const COMPOUNDS_DATABASE: ChemicalCompound[] = [
     formula: 'KMnO₄',
     nameEn: 'Potassium Permanganate',
     nameId: 'Kalium Permanganat (PK)',
-    category: 'industrial',
+    category: 'pigment_indicator',
     physicalState: 'solid',
     molarMassGmol: 158.034,
     compoundType: 'Strong Oxidizing Salt',
@@ -1342,8 +1347,8 @@ export const COMPOUNDS_DATABASE: ChemicalCompound[] = [
       'Deep purple metallic-sheen oxidizing agent used in redox titrations, antiseptic washes, and water treatment.',
     packaging: {
       containerType: 'powder_tub',
-      containerColor: '#3B0764',
-      capColor: '#A855F7',
+      containerColor: '#581C87',
+      capColor: '#C084FC',
       labelAccent: '#C084FC',
       sampleColor: '#7E22CE',
       solutionColor: '#A855F7',
@@ -1539,9 +1544,9 @@ export const COMPOUNDS_DATABASE: ChemicalCompound[] = [
       'Key industrial alkali used in glass manufacturing, water softening (precipitating Ca²⁺/Mg²⁺), and detergent formulation.',
     packaging: {
       containerType: 'powder_tub',
-      containerColor: '#F1F5F9',
-      capColor: '#2563EB',
-      labelAccent: '#3B82F6',
+      containerColor: '#1D4ED8',
+      capColor: '#93C5FD',
+      labelAccent: '#60A5FA',
       sampleColor: '#F8FAFC',
       solutionColor: '#DBEAFE',
       hazardLabel: 'IRRITANT · WATER SOFTENER',
@@ -1774,7 +1779,7 @@ export const COMPOUNDS_DATABASE: ChemicalCompound[] = [
       'Archetypal planar 6-carbon aromatic ring stabilized by delocalized π electrons (Hückel 4n+2 rule).',
     packaging: {
       containerType: 'reagent_bottle',
-      containerColor: '#78350F',
+      containerColor: '#C26D1F',
       capColor: '#DC2626',
       labelAccent: '#EF4444',
       sampleColor: '#E2E8F0',
@@ -2016,6 +2021,982 @@ export const COMPOUNDS_DATABASE: ChemicalCompound[] = [
         'Tetesan air cepat melarutkan kristal Vitamin C membentuk larutan kuning pucat jernih yang asam ringan.',
       observationCompleteId:
         'Karena larut air (330 g/L), kelebihan Vitamin C tidak menumpuk di jaringan lemak tubuh dan bertindak sebagai antioksidan pelindung sel.',
+    },
+  },
+
+  // =========================================================================
+  // 6. VIBRANT TRANSITION-METAL SALTS, PIGMENTS, HALOGENS & INDICATORS (25 NEW)
+  // =========================================================================
+  {
+    id: 'k2cr2o7',
+    formula: 'K₂Cr₂O₇',
+    nameEn: 'Potassium Dichromate',
+    nameId: 'Kalium Dikromat',
+    category: 'pigment_indicator',
+    physicalState: 'solid',
+    molarMassGmol: 294.185,
+    compoundType: 'Oxidizing Chromium(VI) Salt',
+    meltingPointC: 398.0,
+    boilingPointC: 500.0,
+    waterSolubility: '115 g/L (20°C)',
+    elements: [8, 19, 24],
+    description:
+      'Brilliant red-orange crystalline chromium(VI) oxidizer widely used in redox titrations and alcohol breathalyzer chemistry.',
+    packaging: {
+      containerType: 'powder_tub',
+      containerColor: '#C2410C',
+      capColor: '#FB923C',
+      labelAccent: '#F97316',
+      sampleColor: '#EA580C',
+      solutionColor: '#F97316',
+      hazardLabel: 'OXIDIZER · TOXIC Cr(VI)',
+      netContentLabel: '250 g · Orange Crystals',
+      containerNameId: 'Tabung Reagen Kalium Dikromat',
+    },
+    interaction: {
+      actionType: 'dissolve_water',
+      buttonLabelId: 'Beri Air (Larutkan)',
+      equation: 'K₂Cr₂O₇(s) → 2 K⁺(aq) + Cr₂O₇²⁻(aq, jingga cerah)',
+      observationIdleId:
+        'Kristal jingga terang kalium dikromat dengan bilangan oksidasi kromium +6 yang bersifat oksidator kuat.',
+      observationActiveId:
+        'Tetesan air melarutkan kristal K₂Cr₂O₇ menghasilkan larutan jingga menyala yang khas dari ion dikromat.',
+      observationCompleteId:
+        'Ion Cr₂O₇²⁻ (jingga) berada dalam kesetimbangan pH dengan ion CrO₄²⁻ (kuning) dan berubah menjadi Cr³⁺ hijau bila mereduksi alkohol.',
+    },
+  },
+  {
+    id: 'k2cro4',
+    formula: 'K₂CrO₄',
+    nameEn: 'Potassium Chromate',
+    nameId: 'Kalium Kromat',
+    category: 'pigment_indicator',
+    physicalState: 'solid',
+    molarMassGmol: 194.19,
+    compoundType: 'Analytical Chromate Salt',
+    meltingPointC: 968.0,
+    boilingPointC: 1000.0,
+    waterSolubility: '629 g/L (20°C)',
+    elements: [8, 19, 24],
+    description:
+      'Vivid canary-yellow crystalline salt used as the classic Mohr titration indicator for detecting chloride ions with AgNO₃.',
+    packaging: {
+      containerType: 'powder_tub',
+      containerColor: '#A16207',
+      capColor: '#FDE047',
+      labelAccent: '#EAB308',
+      sampleColor: '#EAB308',
+      solutionColor: '#FACC15',
+      hazardLabel: 'OXIDIZER · MOHR INDICATOR',
+      netContentLabel: '250 g · Canary Yellow',
+      containerNameId: 'Tabung Reagen Kalium Kromat',
+    },
+    interaction: {
+      actionType: 'dissolve_water',
+      buttonLabelId: 'Beri Air (Larutkan)',
+      equation: 'K₂CrO₄(s) → 2 K⁺(aq) + CrO₄²⁻(aq, kuning kenari)',
+      observationIdleId:
+        'Kristal kuning kenari cerah K₂CrO₄ yang sangat larut dalam air dan digunakan sebagai indikator titrasi argentometri.',
+      observationActiveId:
+        'Air cepat melarutkan kristal kalium kromat membentuk larutan kuning terang berintensitas warna tinggi.',
+      observationCompleteId:
+        'Dalam larutan netral-basa, ion tetrahedral CrO₄²⁻ berwarna kuning stabil; penambahan asam akan mengubahnya menjadi Cr₂O₇²⁻ jingga.',
+    },
+  },
+  {
+    id: 'fecl3',
+    formula: 'FeCl₃',
+    nameEn: 'Iron(III) Chloride',
+    nameId: 'Besi(III) Klorida',
+    category: 'pigment_indicator',
+    physicalState: 'solid',
+    molarMassGmol: 162.2,
+    compoundType: 'Lewis Acid Transition Metal Halide',
+    meltingPointC: 306.0,
+    boilingPointC: 315.0,
+    waterSolubility: '920 g/L (20°C)',
+    elements: [17, 26],
+    description:
+      'Deliquescent amber-brown iron(III) Lewis acid used to etch copper printed circuit boards (PCBs), test phenols, and treat wastewater.',
+    packaging: {
+      containerType: 'powder_tub',
+      containerColor: '#92400E',
+      capColor: '#F59E0B',
+      labelAccent: '#D97706',
+      sampleColor: '#D97706',
+      solutionColor: '#B45309',
+      hazardLabel: 'CORROSIVE · PCB ETCHANT',
+      netContentLabel: '500 g · Hexahydrate Lumps',
+      containerNameId: 'Tabung Reagen Besi(III) Klorida',
+    },
+    interaction: {
+      actionType: 'dissolve_water',
+      buttonLabelId: 'Beri Air (Larutkan)',
+      equation: 'FeCl₃(s) + 6 H₂O → [Fe(H₂O)₆]³⁺(aq, kuning-cokelat) + 3 Cl⁻',
+      observationIdleId:
+        'Gumpalan kristal kuning-amber FeCl₃ yang bersifat higroskopis dan berfungsi sebagai asam Lewis kuat.',
+      observationActiveId:
+        'Tetesan air melarutkan FeCl₃ secara eksotermik membentuk larutan cokelat-amber pekat yang bersifat asam (pH ~2).',
+      observationCompleteId:
+        'Larutan FeCl₃ mengoksidasi logam tembaga (2 Fe³⁺ + Cu → 2 Fe²⁺ + Cu²⁺) sehingga populer untuk melarutkan jalur PCB elektronik.',
+    },
+  },
+  {
+    id: 'niso4',
+    formula: 'NiSO₄',
+    nameEn: 'Nickel(II) Sulfate',
+    nameId: 'Nikel(II) Sulfat',
+    category: 'pigment_indicator',
+    physicalState: 'solid',
+    molarMassGmol: 154.75,
+    compoundType: 'Transition Metal Electroplating Salt',
+    meltingPointC: 840.0,
+    boilingPointC: null,
+    waterSolubility: '650 g/L (20°C)',
+    elements: [8, 16, 28],
+    description:
+      'Emerald-green crystalline nickel(II) hexahydrate salt central to nickel electroplating baths and Li-ion battery cathode precursors.',
+    packaging: {
+      containerType: 'powder_tub',
+      containerColor: '#047857',
+      capColor: '#34D399',
+      labelAccent: '#10B981',
+      sampleColor: '#10B981',
+      solutionColor: '#34D399',
+      hazardLabel: 'TOXIC · ELECTROPLATING SALT',
+      netContentLabel: '500 g · Emerald Crystals',
+      containerNameId: 'Tabung Kristal Nikel(II) Sulfat',
+    },
+    interaction: {
+      actionType: 'dissolve_water',
+      buttonLabelId: 'Beri Air (Larutkan)',
+      equation: 'NiSO₄(s) + 6 H₂O → [Ni(H₂O)₆]²⁺(aq, hijau zamrud) + SO₄²⁻',
+      observationIdleId:
+        'Kristal hijau zamrud NiSO₄ yang menjadi sumber utama ion Ni²⁺ pada pelapisan logam (elektroplating) dan katoda baterai EV.',
+      observationActiveId:
+        'Kristal larut sempurna membentuk genangan larutan hijau zamrud cerah akibat kompleks oktahedral heksaakuanikel(II).',
+      observationCompleteId:
+        'Transisi elektron d⁸ pada [Ni(H₂O)₆]²⁺ menyerap cahaya merah dan biru-ungu sehingga memancarkan warna hijau zamrud murni.',
+    },
+  },
+  {
+    id: 'cocl2',
+    formula: 'CoCl₂',
+    nameEn: 'Cobalt(II) Chloride',
+    nameId: 'Kobalt(II) Klorida',
+    category: 'pigment_indicator',
+    physicalState: 'solid',
+    molarMassGmol: 129.839,
+    compoundType: 'Hygrochromic Cobalt Salt',
+    meltingPointC: 735.0,
+    boilingPointC: 1049.0,
+    waterSolubility: '529 g/L (20°C)',
+    elements: [17, 27],
+    description:
+      'Famous humidity indicator salt that shifts dramatically between sky-blue (anhydrous) and vivid magenta-rose (hexahydrate) upon hydration.',
+    packaging: {
+      containerType: 'powder_tub',
+      containerColor: '#9D174D',
+      capColor: '#F472B6',
+      labelAccent: '#EC4899',
+      sampleColor: '#DB2777',
+      solutionColor: '#F472B6',
+      hazardLabel: 'HUMIDITY INDICATOR · TOXIC',
+      netContentLabel: '250 g · Rose-Magenta',
+      containerNameId: 'Tabung Kristal Kobalt(II) Klorida',
+    },
+    interaction: {
+      actionType: 'dissolve_water',
+      buttonLabelId: 'Beri Air (Larutkan)',
+      equation: 'CoCl₂(s) + 6 H₂O → [Co(H₂O)₆]²⁺(aq, merah muda-magenta) + 2 Cl⁻',
+      observationIdleId:
+        'Kristal magenta-mawar CoCl₂·6H₂O yang terkenal sebagai indikator kelembapan udara dan tinta rahasia termokromik.',
+      observationActiveId:
+        'Saat terkena air, ion kobalt membentuk kompleks oktahedral [Co(H₂O)₆]²⁺ menghasilkan larutan merah muda-magenta terang.',
+      observationCompleteId:
+        'Perubahan koordinasi antara tetrahedral (biru anhidrat) dan oktahedral (magenta terhidrasi) menjadikan CoCl₂ sensor air klasik.',
+    },
+  },
+  {
+    id: 'cucl2',
+    formula: 'CuCl₂',
+    nameEn: 'Copper(II) Chloride',
+    nameId: 'Tembaga(II) Klorida',
+    category: 'pigment_indicator',
+    physicalState: 'solid',
+    molarMassGmol: 134.45,
+    compoundType: 'Transition Metal Halide Catalyst',
+    meltingPointC: 498.0,
+    boilingPointC: 993.0,
+    waterSolubility: '757 g/L (25°C)',
+    elements: [17, 29],
+    description:
+      'Turquoise blue-green dihydrate salt producing iconic blue-green flame tests and acting as a key Wacker oxidation catalyst.',
+    packaging: {
+      containerType: 'powder_tub',
+      containerColor: '#0E7490',
+      capColor: '#22D3EE',
+      labelAccent: '#06B6D4',
+      sampleColor: '#06B6D4',
+      solutionColor: '#0891B2',
+      hazardLabel: 'HARMFUL · AQUATIC TOXIC',
+      netContentLabel: '250 g · Turquoise Dihydrate',
+      containerNameId: 'Tabung Kristal Tembaga(II) Klorida',
+    },
+    interaction: {
+      actionType: 'dissolve_water',
+      buttonLabelId: 'Beri Air (Larutkan)',
+      equation: 'CuCl₂(s) + H₂O → [Cu(H₂O)₆]²⁺(aq, biru-toska) + 2 Cl⁻',
+      observationIdleId:
+        'Kristal biru-hijau toska CuCl₂·2H₂O yang menghasilkan nyala api biru-hijau mencolok pada kembang api dan uji nyala.',
+      observationActiveId:
+        'Tetesan air segera melarutkan kristal menghasilkan larutan hijau-toska pekat yang bergeser biru cerah saat makin encer.',
+      observationCompleteId:
+        'Pergeseran warna hijau (pekat, kompleks kloro [CuCl₄]²⁻) ke biru-toska (encer, kompleks akuo) menunjukkan kesetimbangan pertukaran ligan.',
+    },
+  },
+  {
+    id: 'pbi2',
+    formula: 'PbI₂',
+    nameEn: 'Lead(II) Iodide',
+    nameId: 'Timbal(II) Iodida (Hujan Emas)',
+    category: 'pigment_indicator',
+    physicalState: 'solid',
+    molarMassGmol: 461.01,
+    compoundType: 'Layered Halide Semiconductor Pigment',
+    meltingPointC: 402.0,
+    boilingPointC: 953.0,
+    waterSolubility: '0.756 g/L (20°C)',
+    elements: [53, 82],
+    description:
+      'Glittering golden-yellow hexagonal platelets famous for the "Golden Rain" recrystallization experiment and perovskite solar cell precursors.',
+    packaging: {
+      containerType: 'powder_tub',
+      containerColor: '#CA8A04',
+      capColor: '#FEF08A',
+      labelAccent: '#FACC15',
+      sampleColor: '#FACC15',
+      hazardLabel: 'HEAVY METAL · GOLDEN RAIN',
+      netContentLabel: '100 g · Golden Platelets',
+      containerNameId: 'Tabung Reagen Timbal(II) Iodida',
+    },
+    interaction: {
+      actionType: 'ph_reaction',
+      buttonLabelId: 'Uji pH / Reaksi',
+      pHValue: 6.8,
+      pHStripHex: '#22C55E',
+      fizzing: false,
+      equation: 'Pb²⁺(aq) + 2 I⁻(aq) → PbI₂(s↓, kristal emas berkilau)',
+      observationIdleId:
+        'Kepingan kristal kuning emas berkilau PbI₂ berstruktur lapisan heksagonal—bahan utama eksperimen klasik "Hujan Emas".',
+      observationActiveId:
+        'Pada suhu ruang PbI₂ hampir tak larut air (Ksp = 9,8×10⁻⁹) dan menunjukkan pH netral (~6,8) tanpa penguraian.',
+      observationCompleteId:
+        'Selain terkenal karena efek rekristalisasi berkilau emas, PbI₂ adalah prekursor penting sel surya perovskit generasi baru.',
+    },
+  },
+  {
+    id: 'hgs',
+    formula: 'HgS',
+    nameEn: 'Mercury(II) Sulfide (Cinnabar)',
+    nameId: 'Raksa(II) Sulfida (Sinabar/Vermilion)',
+    category: 'pigment_indicator',
+    physicalState: 'solid',
+    molarMassGmol: 232.66,
+    compoundType: 'Sulfide Mineral Pigment',
+    meltingPointC: 583.5,
+    boilingPointC: null,
+    waterSolubility: 'Insoluble (Ksp ≈ 10⁻⁵²)',
+    elements: [16, 80],
+    description:
+      'Brilliant vermilion-red cinnabar mineral; historically prized as vermilion artists’ pigment and primary ore of elemental mercury.',
+    packaging: {
+      containerType: 'powder_tub',
+      containerColor: '#991B1B',
+      capColor: '#FCA5A5',
+      labelAccent: '#EF4444',
+      sampleColor: '#DC2626',
+      hazardLabel: 'HEAVY METAL · VERMILION ORE',
+      netContentLabel: '100 g · Cinnabar α-HgS',
+      containerNameId: 'Tabung Mineral Sinabar Vermilion',
+    },
+    interaction: {
+      actionType: 'ph_reaction',
+      buttonLabelId: 'Uji pH / Reaksi',
+      pHValue: 7.0,
+      pHStripHex: '#22C55E',
+      fizzing: false,
+      equation: 'HgS(s, α-sinabar) + H₂O → Tidak Larut (Ksp ≈ 10⁻⁵²)',
+      observationIdleId:
+        'Pigmen merah vermilion cerah sinabar (α-HgS) dengan struktur rantai heliks –Hg–S– yang sangat stabil.',
+      observationActiveId:
+        'Strip pH tetap hijau netral (pH 7,0); mineral HgS tergolong salah satu senyawa paling sukar larut di dunia.',
+      observationCompleteId:
+        'Kestabilan kisi HgS begitu tinggi hingga bahkan asam kuat biasa tidak melarutkannya—hanya aqua regia yang mampu mengoksidasi sinabar.',
+    },
+  },
+  {
+    id: 'cr2o3',
+    formula: 'Cr₂O₃',
+    nameEn: 'Chromium(III) Oxide',
+    nameId: 'Kromium(III) Oksida (Hijau Krom)',
+    category: 'pigment_indicator',
+    physicalState: 'solid',
+    molarMassGmol: 151.99,
+    compoundType: 'Amphoteric Refractory Oxide Pigment',
+    meltingPointC: 2435.0,
+    boilingPointC: 4000.0,
+    waterSolubility: 'Insoluble',
+    elements: [8, 24],
+    description:
+      'Deep olive-emerald refractory pigment (viridian/chrome green) used in banknotes, ceramics, glass tinting, and metal polishing compounds.',
+    packaging: {
+      containerType: 'powder_tub',
+      containerColor: '#166534',
+      capColor: '#4ADE80',
+      labelAccent: '#22C55E',
+      sampleColor: '#15803D',
+      hazardLabel: 'REFRACTORY PIGMENT · Cr(III)',
+      netContentLabel: '250 g · Chrome Green',
+      containerNameId: 'Tabung Pigmen Kromium(III) Oksida',
+    },
+    interaction: {
+      actionType: 'ph_reaction',
+      buttonLabelId: 'Uji pH / Reaksi',
+      pHValue: 7.0,
+      pHStripHex: '#22C55E',
+      fizzing: false,
+      equation: 'Cr₂O₃(s) → Oksida Amfoter Sangat Tahan Panas (Tm 2435°C)',
+      observationIdleId:
+        'Serbuk pigmen hijau zaitun-krom Cr₂O₃ berstruktur korundum yang tidak larut dan amat tahan sinar UV serta suhu tinggi.',
+      observationActiveId:
+        'Dalam uji air netral pH tetap 7,0 karena ikatan Cr–O sangat kuat, namun Cr₂O₃ bersifat amfoter terhadap leburan asam/basa kuat.',
+      observationCompleteId:
+        'Berbeda dari Cr(VI) yang toksik, Cr₂O₃ bervalensi Cr(III) sangat stabil dan dipakai sebagai tinta keamanan uang kertas serta pasta poles baja.',
+    },
+  },
+  {
+    id: 'mno2',
+    formula: 'MnO₂',
+    nameEn: 'Manganese(IV) Dioxide',
+    nameId: 'Mangan(IV) Dioksida (Pirolusit)',
+    category: 'industrial',
+    physicalState: 'solid',
+    molarMassGmol: 86.937,
+    compoundType: 'Catalytic Transition Metal Oxide',
+    meltingPointC: 535.0,
+    boilingPointC: null,
+    waterSolubility: 'Insoluble',
+    elements: [8, 25],
+    description:
+      'Charcoal-black rutile-structure oxide used as the cathode in alkaline dry-cell batteries and a rapid catalyst for H₂O₂ decomposition.',
+    packaging: {
+      containerType: 'powder_tub',
+      containerColor: '#334155',
+      capColor: '#F59E0B',
+      labelAccent: '#94A3B8',
+      sampleColor: '#1E293B',
+      hazardLabel: 'OXIDIZER · BATTERY CATHODE',
+      netContentLabel: '500 g · Pyrolusite Powder',
+      containerNameId: 'Tabung Serbuk Mangan Dioksida',
+    },
+    interaction: {
+      actionType: 'ph_reaction',
+      buttonLabelId: 'Uji pH / Reaksi',
+      pHValue: 7.0,
+      pHStripHex: '#22C55E',
+      fizzing: true,
+      equation: '2 H₂O₂(aq) —[MnO₂ katalis]→ 2 H₂O(l) + O₂(g)↑',
+      observationIdleId:
+        'Serbuk hitam arang MnO₂ (mineral pirolusit) yang berfungsi sebagai katoda baterai alkalin dan katalis heterogen.',
+      observationActiveId:
+        'Uji permukaan memicu reaksi katalitik cepat dengan pelepasan gelembung oksigen halus sementara MnO₂ sendiri tetap utuh.',
+      observationCompleteId:
+        'MnO₂ menurunkan energi aktivasi penguraian H₂O₂ secara drastis dan tidak habis bereaksi karena bertindak sebagai katalis murni.',
+    },
+  },
+  {
+    id: 'cuo',
+    formula: 'CuO',
+    nameEn: 'Copper(II) Oxide',
+    nameId: 'Tembaga(II) Oksida (Tenorit)',
+    category: 'industrial',
+    physicalState: 'solid',
+    molarMassGmol: 79.545,
+    compoundType: 'Basic Transition Metal Oxide',
+    meltingPointC: 1326.0,
+    boilingPointC: 2000.0,
+    waterSolubility: 'Insoluble',
+    elements: [8, 29],
+    description:
+      'Jet-black p-type semiconductor oxide (tenorite) used in ceramic glazes, antifouling coatings, and copper salt synthesis with mineral acids.',
+    packaging: {
+      containerType: 'powder_tub',
+      containerColor: '#1E293B',
+      capColor: '#EA580C',
+      labelAccent: '#F97316',
+      sampleColor: '#0F172A',
+      hazardLabel: 'BASIC OXIDE · AQUATIC HAZARD',
+      netContentLabel: '500 g · Black Tenorite',
+      containerNameId: 'Tabung Serbuk Tembaga(II) Oksida',
+    },
+    interaction: {
+      actionType: 'ph_reaction',
+      buttonLabelId: 'Uji pH / Reaksi',
+      pHValue: 7.4,
+      pHStripHex: '#10B981',
+      fizzing: false,
+      equation: 'CuO(s, hitam) + H₂SO₄(aq) → CuSO₄(aq, biru) + H₂O(l)',
+      observationIdleId:
+        'Serbuk hitam pekat CuO yang terbentuk saat logam tembaga dipanaskan pada suhu tinggi di udara terbuka.',
+      observationActiveId:
+        'Dalam air murni CuO tidak larut (pH ~7,4), namun oksida basa ini bereaksi cepat dengan asam sulfat encer menghasilkan larutan biru.',
+      observationCompleteId:
+        'CuO merupakan semikonduktor tipe-p berstruktur planar persegi dan pewarna penting untuk glasir biru-hijau pada keramik.',
+    },
+  },
+  {
+    id: 'cuco3',
+    formula: 'CuCO₃',
+    nameEn: 'Copper(II) Carbonate (Malachite)',
+    nameId: 'Tembaga(II) Karbonat (Malasit)',
+    category: 'pigment_indicator',
+    physicalState: 'solid',
+    molarMassGmol: 123.555,
+    compoundType: 'Green Carbonate Mineral Pigment',
+    meltingPointC: 200.0,
+    boilingPointC: null,
+    waterSolubility: 'Insoluble',
+    elements: [6, 8, 29],
+    description:
+      'Rich malachite-green copper carbonate pigment responsible for the green patina on weathered bronze statues and historic mineral paints.',
+    packaging: {
+      containerType: 'powder_tub',
+      containerColor: '#065F46',
+      capColor: '#34D399',
+      labelAccent: '#10B981',
+      sampleColor: '#059669',
+      hazardLabel: 'HARMFUL · MALACHITE PIGMENT',
+      netContentLabel: '250 g · Malachite Green',
+      containerNameId: 'Tabung Pigmen Tembaga Karbonat',
+    },
+    interaction: {
+      actionType: 'ph_reaction',
+      buttonLabelId: 'Uji pH / Reaksi',
+      pHValue: 8.4,
+      pHStripHex: '#0D9488',
+      fizzing: true,
+      equation: 'CuCO₃(s, hijau) + 2 H⁺(aq) → Cu²⁺(aq, biru) + H₂O + CO₂(g)↑',
+      observationIdleId:
+        'Serbuk hijau malasit CuCO₃—senyawa yang memberi warna patina hijau ikonik pada patung perunggu dan kubah tembaga tua.',
+      observationActiveId:
+        'Uji asam memicu buih gelembung gas CO₂ deras dari serbuk hijau malasit dengan respon indikator basa lemah.',
+      observationCompleteId:
+        'Pemanasan CuCO₃ juga menguraikannya secara termal menjadi serbuk hitam CuO dan gas CO₂ (CuCO₃ → CuO + CO₂).',
+    },
+  },
+  {
+    id: 'k3fecn6',
+    formula: 'K₃[Fe(CN)₆]',
+    nameEn: 'Potassium Ferricyanide',
+    nameId: 'Kalium Ferisianida (Prussian Red)',
+    category: 'pigment_indicator',
+    physicalState: 'solid',
+    molarMassGmol: 329.24,
+    compoundType: 'Octahedral Coordination Complex Salt',
+    meltingPointC: 300.0,
+    boilingPointC: null,
+    waterSolubility: '464 g/L (20°C)',
+    elements: [6, 7, 19, 26],
+    description:
+      'Ruby-red coordination salt containing octahedral [Fe(CN)₆]³⁻ ions; key reagent for blueprint cyanotypes and detecting Fe²⁺ (Turnbull’s blue).',
+    packaging: {
+      containerType: 'powder_tub',
+      containerColor: '#9F1239',
+      capColor: '#FDA4AF',
+      labelAccent: '#F43F5E',
+      sampleColor: '#E11D48',
+      solutionColor: '#F59E0B',
+      hazardLabel: 'COORDINATION REAGENT · CYANOTYPE',
+      netContentLabel: '250 g · Ruby Red Crystals',
+      containerNameId: 'Tabung Kristal Kalium Ferisianida',
+    },
+    interaction: {
+      actionType: 'dissolve_water',
+      buttonLabelId: 'Beri Air (Larutkan)',
+      equation: 'K₃[Fe(CN)₆](s, merah rubi) → 3 K⁺(aq) + [Fe(CN)₆]³⁻(aq, kuning emas)',
+      observationIdleId:
+        'Kristal merah rubi berkilau K₃[Fe(CN)₆] dengan enam ligan sianida terikat kuat secara oktahedral pada atom pusat Fe(III).',
+      observationActiveId:
+        'Uniknya, saat kristal merah rubi ini dilarutkan dalam air, terbentuk genangan larutan kuning-keemasan jernih!',
+      observationCompleteId:
+        'Larutan [Fe(CN)₆]³⁻ bereaksi dengan ion Fe²⁺ membentuk pigmen Biru Prusia pekat—dasar cetak biru (blueprint) sianotipe klasik.',
+    },
+  },
+  {
+    id: 's8',
+    formula: 'S₈',
+    nameEn: 'Elemental Sulfur (Octasulfur)',
+    nameId: 'Belerang (Oktasulfur)',
+    category: 'industrial',
+    physicalState: 'solid',
+    molarMassGmol: 256.52,
+    compoundType: 'Cyclic Crown-Ring Nonmetal',
+    meltingPointC: 115.2,
+    boilingPointC: 444.6,
+    waterSolubility: 'Insoluble (Soluble in CS₂)',
+    elements: [16],
+    description:
+      'Bright lemon-yellow puckered 8-membered crown ring (S₈) mined near volcanic fumaroles; primary feedstock for sulfuric acid and rubber vulcanization.',
+    packaging: {
+      containerType: 'powder_tub',
+      containerColor: '#A16207',
+      capColor: '#FEF08A',
+      labelAccent: '#FDE047',
+      sampleColor: '#FDE047',
+      hazardLabel: 'FLAMMABLE SOLID · VOLCANIC S₈',
+      netContentLabel: '500 g · Rhombic Sulfur',
+      containerNameId: 'Tabung Serbuk Belerang Vulkanik',
+    },
+    interaction: {
+      actionType: 'combustion_flame',
+      buttonLabelId: 'Uji Pembakaran',
+      equation: 'S₈(s) + 8 O₂(g) → 8 SO₂(g)↑  (Nyala Biru Khas)',
+      observationIdleId:
+        'Serbuk kuning lemon cerah belerang kawah (cincin mahkota S₈) yang tak larut air dan banyak ditemukan di Kawah Ijen.',
+      observationActiveId:
+        'Belerang meleleh menjadi cairan merah-amber lalu menyala menghasilkan lidah api dan gas SO₂ berbau tajam.',
+      observationCompleteId:
+        'Pembakaran S₈ di alam menghasilkan fenomena "Api Biru" (Blue Fire) vulkanik sekaligus tahap awal proses kontak pembuatan H₂SO₄.',
+    },
+  },
+  {
+    id: 'i2',
+    formula: 'I₂',
+    nameEn: 'Iodine',
+    nameId: 'Iodin (Yodium)',
+    category: 'industrial',
+    physicalState: 'solid',
+    molarMassGmol: 253.809,
+    compoundType: 'Diatomic Halogen Solid',
+    meltingPointC: 113.7,
+    boilingPointC: 184.3,
+    waterSolubility: '0.29 g/L (20°C)',
+    elements: [53],
+    description:
+      'Dark metallic-violet halogen crystals that sublime directly into vivid purple vapor upon gentle warming; forms deep blue-black complex with starch.',
+    packaging: {
+      containerType: 'reagent_bottle',
+      containerColor: '#4C1D95',
+      capColor: '#C084FC',
+      labelAccent: '#A855F7',
+      sampleColor: '#4C1D95',
+      hazardLabel: 'SUBLIMING HALOGEN · STAINING',
+      netContentLabel: '100 g · Resublimed I₂',
+      containerNameId: 'Botol Reagen Kaca Kristal Iodin',
+    },
+    interaction: {
+      actionType: 'evaporate_vapor',
+      buttonLabelId: 'Uji Sublimasi Ungu',
+      vaporColorHex: '#9333EA',
+      equation: 'I₂(s, ungu logam) + kalor ⇌ I₂(g, uap ungu pekat)',
+      observationIdleId:
+        'Kristal padat ungu kehitaman berkilau logam I₂ yang terikat oleh gaya dispersi London antarmolekul diatomik.',
+      observationActiveId:
+        'Pemanasan lembut langsung menyublimkan kristal padat I₂ menjadi kepulan uap ungu-violet pekat tanpa melewati fase cair!',
+      observationCompleteId:
+        'Sublimasi indah ini dipakai untuk memurnikan iodin di laboratorium, sementara larutan I₂ menjadi reagen uji amilum (biru tua).',
+    },
+  },
+  {
+    id: 'br2',
+    formula: 'Br₂',
+    nameEn: 'Bromine',
+    nameId: 'Bromin',
+    category: 'industrial',
+    physicalState: 'liquid',
+    molarMassGmol: 159.808,
+    compoundType: 'Fuming Liquid Halogen',
+    meltingPointC: -7.2,
+    boilingPointC: 58.8,
+    waterSolubility: '33.6 g/L (25°C)',
+    elements: [35],
+    description:
+      'One of only two elements liquid at room temperature; dense fuming deep red-brown halogen used to test unsaturated C=C double bonds.',
+    packaging: {
+      containerType: 'reagent_bottle',
+      containerColor: '#7F1D1D',
+      capColor: '#F87171',
+      labelAccent: '#DC2626',
+      sampleColor: '#991B1B',
+      hazardLabel: 'TOXIC FUMING LIQUID · CORROSIVE',
+      netContentLabel: '100 mL · Liquid Br₂',
+      containerNameId: 'Botol Amber Tebal Bromin Cair',
+    },
+    interaction: {
+      actionType: 'evaporate_vapor',
+      buttonLabelId: 'Uji Uap Merah-Cokelat',
+      vaporColorHex: '#991B1B',
+      equation: 'Br₂(l, merah tua) ⇌ Br₂(g, uap cokelat-merah)  (Tb = 58,8°C)',
+      observationIdleId:
+        'Satu-satunya unsur nonlogam yang berwujud cair pada suhu ruang: cairan berat merah-cokelat gelap yang terus berasap.',
+      observationActiveId:
+        'Karena titik didihnya rendah (58,8°C) dan tekanan uap tinggi, cairan Br₂ cepat melepaskan kepulan uap merah-cokelat pekat.',
+      observationCompleteId:
+        'Air bromin digunakan di kimia organik untuk mendeteksi ikatan rangkap alkena (warna cokelat-merah langsung hilang saat adisi Br₂).',
+    },
+  },
+  {
+    id: 'cl2',
+    formula: 'Cl₂',
+    nameEn: 'Chlorine Gas',
+    nameId: 'Gas Klorin',
+    category: 'gas',
+    physicalState: 'gas',
+    molarMassGmol: 70.906,
+    compoundType: 'Oxidizing Diatomic Halogen Gas',
+    meltingPointC: -101.5,
+    boilingPointC: -34.04,
+    waterSolubility: '7.29 g/L (20°C)',
+    elements: [17],
+    description:
+      'Pungent yellow-green halogen gas denser than air; indispensable for municipal water disinfection, PVC polymer synthesis, and bleach manufacture.',
+    packaging: {
+      containerType: 'gas_cylinder',
+      containerColor: '#4D7C0F',
+      capColor: '#BEF264',
+      labelAccent: '#84CC16',
+      sampleColor: '#84CC16',
+      hazardLabel: 'TOXIC OXIDIZING HALOGEN GAS',
+      netContentLabel: '7 bar · Liquefied Cl₂',
+      containerNameId: 'Tabung Baja Gas Klorin',
+    },
+    interaction: {
+      actionType: 'gas_property',
+      buttonLabelId: 'Uji Sifat Gas',
+      gasBehavior: 'tinted_plume',
+      vaporColorHex: '#84CC16',
+      equation: 'Cl₂(g, kuning-hijau) + H₂O ⇌ HCl(aq) + HClO(aq)',
+      observationIdleId:
+        'Tabung gas klorin bertekanan dengan karakter warna kuning-hijau khas dan massa jenis 2,5 kali lebih berat daripada udara.',
+      observationActiveId:
+        'Kepulan gas kuning-hijau Cl₂ keluar dari diffuser; daya oksidasinya tinggi sehingga langsung memutihkan kertas lakmus lembap.',
+      observationCompleteId:
+        'Nama "chlorine" berasal dari bahasa Yunani chloros (kuning-hijau); dipakai luas untuk sterilisasi air minum dan produksi PVC.',
+    },
+  },
+  {
+    id: 'c20h14o4',
+    formula: 'C₂₀H₁₄O₄',
+    nameEn: 'Phenolphthalein (PP Indicator)',
+    nameId: 'Fenolftalein (Indikator PP)',
+    category: 'pigment_indicator',
+    physicalState: 'liquid',
+    molarMassGmol: 318.328,
+    compoundType: 'Acid-Base pH Indicator Dye',
+    meltingPointC: 262.5,
+    boilingPointC: null,
+    waterSolubility: 'Soluble in Ethanol (1% Indicator)',
+    elements: [1, 6, 8],
+    description:
+      'Classic acid-base titration indicator that stays completely colorless below pH 8.2 and transforms dramatically into vivid magenta-pink in basic solutions.',
+    packaging: {
+      containerType: 'reagent_bottle',
+      containerColor: '#CBD5E1',
+      capColor: '#EC4899',
+      labelAccent: '#EC4899',
+      sampleColor: '#E2E8F0',
+      hazardLabel: 'pH INDICATOR · 8.2–10.0',
+      netContentLabel: '100 mL · 1% in Ethanol',
+      containerNameId: 'Botol Tetes Indikator Fenolftalein',
+    },
+    interaction: {
+      actionType: 'indicator_shift',
+      buttonLabelId: 'Teteskan Basa (NaOH)',
+      pHValue: 9.8,
+      pHStripHex: '#EC4899',
+      targetColorHex: '#EC4899',
+      equation: 'H₂In(tak berwarna, pH<8,2) + 2 OH⁻ ⇌ In²⁻(magenta terang, pH>8,2)',
+      observationIdleId:
+        'Larutan indikator fenolftalein (PP) jernih tak berwarna karena cincin laktonnya masih tertutup pada suasana netral/asam.',
+      observationActiveId:
+        'Pipet meneteskan larutan basa NaOH—pembukaan cincin lakton memicu konjugasi π luas sehingga genangan langsung berubah MAGENTA terang!',
+      observationCompleteId:
+        'Perubahan jernih → magenta tajam pada rentang pH 8,2–10,0 menjadikan fenolftalein indikator favorit titrasi asam-basa.',
+    },
+  },
+  {
+    id: 'c14h14n3nao3s',
+    formula: 'C₁₄H₁₄N₃NaO₃S',
+    nameEn: 'Methyl Orange',
+    nameId: 'Metil Jingga (Indikator MO)',
+    category: 'pigment_indicator',
+    physicalState: 'liquid',
+    molarMassGmol: 327.33,
+    compoundType: 'Azo Acid-Base Indicator Dye',
+    meltingPointC: 300.0,
+    boilingPointC: null,
+    waterSolubility: '5.0 g/L (20°C)',
+    elements: [1, 6, 7, 8, 11, 16],
+    description:
+      'Vibrant orange azo-dye pH indicator that shifts sharply from yellow-orange (pH > 4.4) to deep crimson-red (pH < 3.1) in acidic media.',
+    packaging: {
+      containerType: 'reagent_bottle',
+      containerColor: '#FDBA74',
+      capColor: '#EA580C',
+      labelAccent: '#F97316',
+      sampleColor: '#F97316',
+      hazardLabel: 'AZO INDICATOR · pH 3.1–4.4',
+      netContentLabel: '100 mL · 0.1% Aqueous',
+      containerNameId: 'Botol Reagen Indikator Metil Jingga',
+    },
+    interaction: {
+      actionType: 'indicator_shift',
+      buttonLabelId: 'Teteskan Asam (HCl)',
+      pHValue: 2.8,
+      pHStripHex: '#DC2626',
+      targetColorHex: '#DC2626',
+      equation: 'MO⁻(jingga-kuning, pH>4,4) + H⁺ ⇌ HMO(merah tua, pH<3,1)',
+      observationIdleId:
+        'Larutan indikator azo metil jingga berwarna jingga-kuning cerah pada kondisi netral sebelum ditetesi asam kuat.',
+      observationActiveId:
+        'Tetesan HCl memprotonasi gugus azo (–N=N–), menggeser serapan kromofor sehingga warna larutan berubah cepat menjadi MERAH tua!',
+      observationCompleteId:
+        'Rentang transisi pH 3,1–4,4 membuat metil jingga sangat akurat untuk titrasi basa lemah (seperti Na₂CO₃) oleh asam kuat.',
+    },
+  },
+  {
+    id: 'c16h18cln3s',
+    formula: 'C₁₆H₁₈ClN₃S',
+    nameEn: 'Methylene Blue',
+    nameId: 'Metilen Biru',
+    category: 'pigment_indicator',
+    physicalState: 'liquid',
+    molarMassGmol: 319.85,
+    compoundType: 'Thiazine Redox Indicator & Biological Stain',
+    meltingPointC: 105.0,
+    boilingPointC: null,
+    waterSolubility: '43.6 g/L (25°C)',
+    elements: [1, 6, 7, 16, 17],
+    description:
+      'Intense cobalt-blue thiazine dye famous for the "Blue Bottle" redox oscillation, microscopy cell staining, and medical methemoglobinemia treatment.',
+    packaging: {
+      containerType: 'reagent_bottle',
+      containerColor: '#1E3A8A',
+      capColor: '#3B82F6',
+      labelAccent: '#2563EB',
+      sampleColor: '#1D4ED8',
+      hazardLabel: 'REDOX DYE · BIOLOGICAL STAIN',
+      netContentLabel: '100 mL · 1% Aqueous Stain',
+      containerNameId: 'Botol Reagen Pewarna Metilen Biru',
+    },
+    interaction: {
+      actionType: 'indicator_shift',
+      buttonLabelId: 'Uji Redoks (Glukosa Basa)',
+      pHValue: 7.0,
+      pHStripHex: '#1D4ED8',
+      targetColorHex: '#BAE6FD',
+      equation: 'MB⁺(biru kobalt) + 2 e⁻ + H⁺ ⇌ Leucomethylene Blue(pucat/bening)',
+      observationIdleId:
+        'Larutan metilen biru berkonsentrasi warna biru kobalt sangat pekat—indikator redoks klasik eksperimen "Blue Bottle".',
+      observationActiveId:
+        'Penambahan reduktor glukosa basa mereduksi cincin tiazina menjadi bentuk leuko-metilen sehingga biru pekat memudar menjadi jernih!',
+      observationCompleteId:
+        'Bila larutan dikocok kembali dengan oksigen udara, bentuk leuko teroksidasi lagi dan warna biru kobalt muncul kembali secara reversibel.',
+    },
+  },
+  {
+    id: 'cacl2',
+    formula: 'CaCl₂',
+    nameEn: 'Calcium Chloride',
+    nameId: 'Kalsium Klorida (Desikan)',
+    category: 'industrial',
+    physicalState: 'solid',
+    molarMassGmol: 110.98,
+    compoundType: 'Deliquescent Desiccant Halide Salt',
+    meltingPointC: 775.0,
+    boilingPointC: 1935.0,
+    waterSolubility: '745 g/L (20°C)',
+    elements: [17, 20],
+    description:
+      'Strongly hygroscopic calcium halide widely used in laboratory desiccators, road de-icing, tofu coagulation, and exothermic heat packs.',
+    packaging: {
+      containerType: 'powder_tub',
+      containerColor: '#0F766E',
+      capColor: '#5EEAD4',
+      labelAccent: '#14B8A6',
+      sampleColor: '#F8FAFC',
+      solutionColor: '#CCFBF1',
+      hazardLabel: 'DESICCANT · EXOTHERMIC',
+      netContentLabel: '500 g · Anhydrous Prills',
+      containerNameId: 'Tabung Desikan Kalsium Klorida',
+    },
+    interaction: {
+      actionType: 'dissolve_water',
+      buttonLabelId: 'Beri Air (Larutkan)',
+      equation: 'CaCl₂(s) → Ca²⁺(aq) + 2 Cl⁻(aq)  (ΔH = -81,3 kJ/mol · Panas)',
+      observationIdleId:
+        'Butiran putih anhidrat CaCl₂ yang amat haus air sehingga kerap dipasang di desikator pengering laboratorium.',
+      observationActiveId:
+        'Begitu terkena tetesan air, CaCl₂ larut sangat cepat disertai pelepasan kalor hidrasi eksotermik yang menghangatkan wadah.',
+      observationCompleteId:
+        'Berkebalikan dengan NH₄NO₃ (dingin), pelarutan CaCl₂ melepaskan -81,3 kJ/mol panas dan menurunkan titik beku air secara drastis.',
+    },
+  },
+  {
+    id: 'kno3',
+    formula: 'KNO₃',
+    nameEn: 'Potassium Nitrate (Saltpeter)',
+    nameId: 'Kalium Nitrat (Sendawa)',
+    category: 'industrial',
+    physicalState: 'solid',
+    molarMassGmol: 101.103,
+    compoundType: 'Oxidizing Fertilizer Nitrate Salt',
+    meltingPointC: 334.0,
+    boilingPointC: 400.0,
+    waterSolubility: '316 g/L (20°C)',
+    elements: [7, 8, 19],
+    description:
+      'Versatile potassium-nitrogen agricultural fertilizer and classic thermal oxidizer with steep temperature-dependent water solubility.',
+    packaging: {
+      containerType: 'powder_tub',
+      containerColor: '#4338CA',
+      capColor: '#FB923C',
+      labelAccent: '#F97316',
+      sampleColor: '#F1F5F9',
+      solutionColor: '#E0E7FF',
+      hazardLabel: 'OXIDIZER · FERTILIZER',
+      netContentLabel: '500 g · Technical Prills',
+      containerNameId: 'Tabung Reagen Kalium Nitrat',
+    },
+    interaction: {
+      actionType: 'dissolve_water',
+      buttonLabelId: 'Beri Air (Larutkan)',
+      equation: 'KNO₃(s) + kalor → K⁺(aq) + NO₃⁻(aq)  (ΔH = +34,9 kJ/mol)',
+      observationIdleId:
+        'Kristal putih kalium nitrat (sendawa) sumber unsur hara K & N sekaligus oksidator klasik kembang api.',
+      observationActiveId:
+        'Tetesan air melarutkan kristal KNO₃ secara endotermik; kelarutannya melonjak hampir 8 kali lipat dari 20°C ke 100°C.',
+      observationCompleteId:
+        'Kurva kelarutan yang sangat curam membuat KNO₃ menjadi contoh utama percobaan rekristalisasi pemurnian garam di sekolah.',
+    },
+  },
+  {
+    id: 'na2s2o3',
+    formula: 'Na₂S₂O₃',
+    nameEn: 'Sodium Thiosulfate',
+    nameId: 'Natrium Tiosulfat (Hipo Fotografi)',
+    category: 'industrial',
+    physicalState: 'solid',
+    molarMassGmol: 158.11,
+    compoundType: 'Reducing Thiosulfate Salt',
+    meltingPointC: 48.3,
+    boilingPointC: 100.0,
+    waterSolubility: '701 g/L (20°C)',
+    elements: [8, 11, 16],
+    description:
+      'Colorless translucent pentahydrate salt used as photographic fixer ("hypo"), aquarium water dechlorinator, and iodometric titration standard.',
+    packaging: {
+      containerType: 'jar_shaker',
+      containerColor: '#E0F2FE',
+      capColor: '#0284C7',
+      labelAccent: '#0EA5E9',
+      sampleColor: '#F8FAFC',
+      solutionColor: '#DBEAFE',
+      hazardLabel: 'DECHLORINATOR · IODOMETRY',
+      netContentLabel: '500 g · Pentahydrate',
+      containerNameId: 'Stoples Kristal Natrium Tiosulfat',
+    },
+    interaction: {
+      actionType: 'dissolve_water',
+      buttonLabelId: 'Beri Air (Larutkan)',
+      equation: '2 S₂O₃²⁻(aq) + I₂(aq) → S₄O₆²⁻(aq) + 2 I⁻(aq)',
+      observationIdleId:
+        'Kristal bening natrium tiosulfat ("hipo") yang berperan sebagai penetral klorin akuarium dan reagen titrasi iodometri.',
+      observationActiveId:
+        'Kristal larut sangat mudah dalam air sambil menyerap sedikit kalor, menghasilkan larutan jernih kaya ion reduktor S₂O₃²⁻.',
+      observationCompleteId:
+        'Dalam fotografi analog, Na₂S₂O₃ melarutkan sisa AgBr tak terekspos; di kimia analitik ia mereduksi I₂ cokelat menjadi I⁻ bening.',
+    },
+  },
+  {
+    id: 'zno',
+    formula: 'ZnO',
+    nameEn: 'Zinc Oxide',
+    nameId: 'Seng Oksida (Tabir Surya)',
+    category: 'household',
+    physicalState: 'solid',
+    molarMassGmol: 81.38,
+    compoundType: 'Amphoteric UV-Blocking Oxide',
+    meltingPointC: 1975.0,
+    boilingPointC: 2360.0,
+    waterSolubility: 'Insoluble (0.0016 g/L)',
+    elements: [8, 30],
+    description:
+      'Wide-bandgap white semiconductor oxide prized as a broad-spectrum mineral UV sunscreen blocker, soothing skin ointment, and rubber activator.',
+    packaging: {
+      containerType: 'powder_tub',
+      containerColor: '#0EA5E9',
+      capColor: '#F8FAFC',
+      labelAccent: '#38BDF8',
+      sampleColor: '#FFFFFF',
+      hazardLabel: 'MINERAL UV BLOCKER · SPF',
+      netContentLabel: '250 g · USP Cosmetic Grade',
+      containerNameId: 'Tabung Serbuk Seng Oksida',
+    },
+    interaction: {
+      actionType: 'ph_reaction',
+      buttonLabelId: 'Uji pH / Reaksi',
+      pHValue: 7.3,
+      pHStripHex: '#22C55E',
+      fizzing: false,
+      equation: 'ZnO(s) → Semikonduktor Amfoter (Penghalang UV-A & UV-B)',
+      observationIdleId:
+        'Serbuk putih sangat halus seng oksida (ZnO) yang memantulkan dan menyerap sinar UV-A/UV-B pada tabir surya mineral.',
+      observationActiveId:
+        'Uji pH pada suspensi air menunjukkan sifat netral lembut (~7,3) sehingga aman bagi kulit sensitif dan salep ruam bayi.',
+      observationCompleteId:
+        'Uniknya, ZnO bersifat termokromik: saat dipanaskan tinggi ia berubah sementara dari putih menjadi kuning kenari lalu putih lagi saat dingin.',
+    },
+  },
+  {
+    id: 'baso4',
+    formula: 'BaSO₄',
+    nameEn: 'Barium Sulfate',
+    nameId: 'Barium Sulfat (Kontras Sinar-X)',
+    category: 'industrial',
+    physicalState: 'solid',
+    molarMassGmol: 233.39,
+    compoundType: 'Radiopaque Insoluble Sulfate Mineral',
+    meltingPointC: 1580.0,
+    boilingPointC: null,
+    waterSolubility: 'Insoluble (0.0024 g/L)',
+    elements: [8, 16, 56],
+    description:
+      'Dense white barite mineral practically insoluble in water and stomach acid; safely ingested as radiopaque X-ray contrast for gastrointestinal imaging.',
+    packaging: {
+      containerType: 'powder_tub',
+      containerColor: '#0369A1',
+      capColor: '#CBD5E1',
+      labelAccent: '#38BDF8',
+      sampleColor: '#F8FAFC',
+      hazardLabel: 'RADIOPAQUE · MEDICAL GRADE',
+      netContentLabel: '500 g · Barite Suspension',
+      containerNameId: 'Tabung Medis Barium Sulfat',
+    },
+    interaction: {
+      actionType: 'ph_reaction',
+      buttonLabelId: 'Uji pH / Reaksi',
+      pHValue: 7.0,
+      pHStripHex: '#22C55E',
+      fizzing: false,
+      equation: 'BaSO₄(s) ⇌ Ba²⁺ + SO₄²⁻  (Ksp = 1,1×10⁻¹⁰ · Tak Larut Asam)',
+      observationIdleId:
+        'Serbuk putih berat barium sulfat (barit, ρ = 4,49 g/cm³) yang menyerap sinar-X kuat karena nomor atom Barium tinggi (Z=56).',
+      observationActiveId:
+        'Meskipun ion Ba²⁺ bebas bersifat racun, BaSO₄ sama sekali tak larut di air maupun asam lambung (pH tetap netral 7,0).',
+      observationCompleteId:
+        'Kelarutan ekstrem rendah inilah yang membuat suspensi "Barium Meal" aman diminum pasien untuk pencitraan saluran pencernaan sinar-X.',
     },
   },
 ];
