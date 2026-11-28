@@ -202,25 +202,33 @@ const TokamakCoreScene: React.FC<FusionTokamak3DProps> = ({
         ? Math.max(0.12, quenchFlashRef.current * 0.7)
         : Math.min(0.92, 0.34 + fieldRatio * 0.34 + (isIgnited ? density * 0.24 : 0));
 
-      const pinchScale = 1.15 - fieldRatio * 0.32 + (isIgnited ? density * 0.14 : 0);
-      // Erratic MHD wobble proportional to instabilityPct
-      const wobbleAmp = instab * instab * 0.14;
-      const wx = Math.sin(t * 13.7) * wobbleAmp + Math.cos(t * 21.3) * wobbleAmp * 0.5;
-      const wz = Math.cos(t * 15.1) * wobbleAmp;
-      const wy = Math.sin(t * 17.9) * wobbleAmp * 0.65;
-      plasmaMeshRef.current.position.set(wx, centerY + wy, wz);
-      plasmaMeshRef.current.rotation.set(
-        Math.PI / 2 + Math.sin(t * 11.4) * instab * 0.14,
-        t * (0.45 + tempRatio * 1.6 + (isIgnited ? density * 1.1 : 0)),
-        Math.cos(t * 14.2) * instab * 0.14
+      const pinchZ = THREE.MathUtils.clamp(
+        1.06 - fieldRatio * 0.26 + (isIgnited ? density * 0.1 : 0),
+        0.72,
+        1.12
       );
-      const radialJitter = 1 + Math.sin(t * 24) * instab * 0.09;
-      plasmaMeshRef.current.scale.set(radialJitter, pinchScale * (1 + Math.cos(t * 19) * instab * 0.12), radialJitter);
+      // Subtle MHD kink wobble bounded strictly inside the orange toroidal coils (never flips upright)
+      const wobbleAmp = instab * instab * 0.065;
+      const wx = Math.sin(t * 13.7) * wobbleAmp + Math.cos(t * 21.3) * wobbleAmp * 0.35;
+      const wz = Math.cos(t * 15.1) * wobbleAmp;
+      const wy = Math.sin(t * 17.9) * wobbleAmp * 0.6;
+      plasmaMeshRef.current.position.set(wx, centerY + wy, wz);
+
+      // TorusGeometry lies in local XY; X = Math.PI / 2 lays it flat horizontally in world XZ.
+      // Spin toroidally around local Z (world vertical) and limit tilt wobble to <= ±0.08 rad.
+      const tiltX = Math.sin(t * 11.4) * instab * 0.055;
+      const tiltY = Math.cos(t * 14.2) * instab * 0.055;
+      const toroidalSpin = t * (0.45 + tempRatio * 1.6 + (isIgnited ? density * 1.1 : 0));
+      plasmaMeshRef.current.rotation.set(Math.PI / 2 + tiltX, tiltY, toroidalSpin);
+
+      const radialJitter = 1 + Math.sin(t * 24) * instab * 0.04;
+      const verticalJitter = pinchZ * (1 + Math.cos(t * 19) * instab * 0.06);
+      plasmaMeshRef.current.scale.set(radialJitter, radialJitter, verticalJitter);
     }
 
-    // 2. Flickering Magnetic Field Cage Ring
+    // 2. Flickering Magnetic Field Cage Ring (locked flat horizontally)
     if (magFieldRingRef.current && magFieldMatRef.current) {
-      magFieldRingRef.current.rotation.z = t * (0.5 + fieldRatio * 1.5);
+      magFieldRingRef.current.rotation.set(Math.PI / 2, 0, t * (0.5 + fieldRatio * 1.5));
       const magFlicker = instab > 0.35 ? (Math.sin(t * 32) > -0.2 ? 0.5 : 0.08) : 0.45;
       magFieldMatRef.current.opacity = Math.max(0.08, (0.18 + fieldRatio * 0.42) * magFlicker);
       magFieldMatRef.current.color.set(instab > 0.65 ? '#F59E0B' : '#38BDF8');

@@ -13,6 +13,7 @@ import {
 import {
   FusionPlasmaState,
   INITIAL_FUSION_PLASMA_STATE,
+  computeRequiredMagneticFieldT,
   evaluateFusionIgnition,
   stepFusionPlasma,
 } from './nuclearPhysics';
@@ -40,9 +41,7 @@ export const NuclearFusionTab: React.FC = () => {
   const [magneticFieldT, setMagneticFieldT] = useState<number>(8.5);
   const [triggerId, setTriggerId] = useState<number>(0);
   const [plasmaState, setPlasmaState] = useState<FusionPlasmaState>(INITIAL_FUSION_PLASMA_STATE);
-  const [lastEventNote, setLastEventNote] = useState<string>(
-    'Atur Suhu Plasma (≥ 100 Juta K) & Medan Magnet (≥ 4,0 T) lalu klik "Picu Fusi" untuk menyalakan reaksi berantai.'
-  );
+  const [idleNoticeKind, setIdleNoticeKind] = useState<'default' | 'coulomb' | 'reset'>('default');
 
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const animRef = useRef<CanvasFusionAnim>({ phase: 'idle', t: 0 });
@@ -53,6 +52,12 @@ export const NuclearFusionTab: React.FC = () => {
   const ignition = useMemo(
     () => evaluateFusionIgnition(plasmaTempMK, magneticFieldT),
     [plasmaTempMK, magneticFieldT]
+  );
+
+  // Live dynamic magnetic field needed for full stability (shared 1:1 between top-right HUD & bottom status text)
+  const liveRequiredFieldT = useMemo(
+    () => computeRequiredMagneticFieldT(plasmaTempMK, plasmaState.plasmaDensity),
+    [plasmaTempMK, plasmaState.plasmaDensity]
   );
 
   // Escalating & Unstable Fusion Plasma Simulation Tick (100ms cadence)
@@ -87,22 +92,8 @@ export const NuclearFusionTab: React.FC = () => {
       if (justQuenched) {
         quenchFlashRef.current = 1.0;
         soundManager.play('alert');
-        setLastEventNote(
-          `PLASMA DISRUPTION / QUENCH! Medan magnet (${magneticFieldT.toFixed(
-            1
-          )} T) terlalu lemah untuk menahan tekanan plasma ${plasmaTempMK} Juta K (butuh ≥ ${next.requiredFieldT.toFixed(
-            1
-          )} T). Naikkan Tesla lalu picu ulang!`
-        );
       } else if (next.isIgnited && next.instabilityPct >= 70 && prev.instabilityPct < 70) {
         soundManager.play('alert');
-        setLastEventNote(
-          `PERINGATAN INSTABILITAS (${Math.round(
-            next.instabilityPct
-          )}%)! Percikan plasma menyentuh dinding tokamak — segera naikkan Medan Magnet ≥ ${next.requiredFieldT.toFixed(
-            1
-          )} T!`
-        );
       }
     }, 100);
 
@@ -114,25 +105,23 @@ export const NuclearFusionTab: React.FC = () => {
     animRef.current = { phase: 'approach', t: 0 };
 
     if (ignition.canFuse) {
+      const nextDensity = Math.max(plasmaRef.current.plasmaDensity, 0.34);
       const nextState: FusionPlasmaState = {
         ...plasmaRef.current,
         isIgnited: true,
         quenched: false,
         fusionCount: plasmaRef.current.fusionCount + 1,
-        plasmaDensity: Math.max(plasmaRef.current.plasmaDensity, 0.34),
+        plasmaDensity: nextDensity,
+        requiredFieldT: computeRequiredMagneticFieldT(plasmaTempMK, nextDensity),
         instabilityPct: plasmaRef.current.quenched ? 18 : plasmaRef.current.instabilityPct,
       };
       plasmaRef.current = nextState;
       setPlasmaState(nextState);
-      setLastEventNote(
-        `FUSI MENYALA! Reaksi berantai D–T terus meningkat — pantau meter Instabilitas & jaga Medan Magnet ≥ ${nextState.requiredFieldT.toFixed(
-          1
-        )} T agar tidak terjadi Plasma Quench!`
-      );
+      setIdleNoticeKind('default');
       playCompoundReactionSound('combustion_flame');
       soundManager.play('income');
     } else {
-      setLastEventNote(`TOLAKAN COULOMB! ${ignition.reasonId}`);
+      setIdleNoticeKind('coulomb');
       soundManager.play('alert');
     }
   };
@@ -143,8 +132,45 @@ export const NuclearFusionTab: React.FC = () => {
     burstsRef.current = [];
     quenchFlashRef.current = 0;
     animRef.current = { phase: 'idle', t: 0 };
-    setLastEventNote('Ruang tokamak dikosongkan. Siap memicu reaksi fusi baru.');
+    setIdleNoticeKind('reset');
   };
+
+  // Live bottom status text strictly synchronized with the top-right Instability HUD threshold
+  const liveStatusNote = useMemo(() => {
+    const reqStr = liveRequiredFieldT.toFixed(1);
+    const fieldStr = magneticFieldT.toFixed(1);
+
+    if (plasmaState.quenched) {
+      return `PLASMA DISRUPTION / QUENCH! Medan magnet (${fieldStr} T) terlalu lemah untuk menahan plasma ${plasmaTempMK} Juta K (min. anti-quench 4.0 T · stabil penuh ≥ ${reqStr} T). Naikkan Tesla lalu picu ulang!`;
+    }
+
+    if (plasmaState.isIgnited) {
+      if (magneticFieldT < 4.0) {
+        return `BAHAYA QUENCH INSTAN (${Math.round(plasmaState.instabilityPct)}%)! Medan magnet ${fieldStr} T di bawah batas kurungan dasar 4.0 T — segera naikkan ke ≥ ${reqStr} T untuk stabilitas penuh!`;
+      }
+      if (magneticFieldT < liveRequiredFieldT || plasmaState.instabilityPct >= 70) {
+        return `PERINGATAN INSTABILITAS (${Math.round(plasmaState.instabilityPct)}%)! Medan magnet ${fieldStr} T masih kurang — jaga > 4.0 T agar tidak quench cepat & naikkan ke ≥ ${reqStr} T untuk stabilitas penuh!`;
+      }
+      return `FUSI MENYALA & STABIL! Reaksi berantai D–T aktif pada ${fieldStr} T (batas anti-quench dasar ≥ 4.0 T · stabil penuh ≥ ${reqStr} T).`;
+    }
+
+    if (idleNoticeKind === 'coulomb') {
+      return `TOLAKAN COULOMB! ${ignition.reasonId} (Ambang nyala ≥ 4.0 T · stabil penuh ≥ ${reqStr} T).`;
+    }
+    if (idleNoticeKind === 'reset') {
+      return `Ruang tokamak dikosongkan. Siap memicu fusi baru (min. nyala ≥ 4.0 T · stabil penuh ≥ ${reqStr} T pada ${plasmaTempMK} Juta K).`;
+    }
+    return `Atur Suhu ≥ 100 Juta K & Medan Magnet ≥ 4.0 T (batas anti-quench) — butuh ≥ ${reqStr} T agar stabil penuh pada suhu ini, lalu klik "Picu Fusi".`;
+  }, [
+    plasmaState.quenched,
+    plasmaState.isIgnited,
+    plasmaState.instabilityPct,
+    magneticFieldT,
+    plasmaTempMK,
+    liveRequiredFieldT,
+    idleNoticeKind,
+    ignition.reasonId,
+  ]);
 
   // High-FPS Interactive 2D Escalating & Unstable Plasma Canvas
   useEffect(() => {
@@ -608,11 +634,11 @@ export const NuclearFusionTab: React.FC = () => {
 
           {/* Top-Left Threshold & Density Badge */}
           <div className="pointer-events-none absolute top-2.5 left-3 bg-[#09090D]/85 border border-white/10 rounded-lg px-2.5 py-1 text-[10px] font-mono text-[#CBD5E1] tabular-nums">
-            Ambang: ≥ 100 Juta K · ≥ 4,0 T · Densitas: {Math.round(plasmaState.plasmaDensity * 100)}%
+            Ambang: ≥ 100 Juta K · Min. 4.0 T · Densitas: {Math.round(plasmaState.plasmaDensity * 100)}%
           </div>
 
           {/* Top-Right Instability % Live Meter */}
-          <div className="pointer-events-none absolute top-2.5 right-3 bg-[#09090D]/88 border border-white/12 rounded-lg px-2.5 py-1.5 w-44">
+          <div className="pointer-events-none absolute top-2.5 right-3 bg-[#09090D]/88 border border-white/12 rounded-lg px-2.5 py-1.5 w-48">
             <div className="flex items-center justify-between text-[10px] font-mono font-bold">
               <span className="inline-flex items-center gap-1 text-[#CBD5E1]">
                 <Activity className="w-3 h-3 text-[#FF8733]" />
@@ -631,10 +657,16 @@ export const NuclearFusionTab: React.FC = () => {
                 }}
               />
             </div>
-            <div className="mt-1 text-[9px] font-mono text-[#94A3B8] flex justify-between tabular-nums">
-              <span>Stabil di: ≥ {plasmaState.requiredFieldT.toFixed(1)} T</span>
-              {magneticFieldT < plasmaState.requiredFieldT && plasmaState.isIgnited && (
-                <span className="text-red-400 font-bold">Kurang T!</span>
+            <div className="mt-1 text-[9px] font-mono text-[#94A3B8] flex justify-between gap-1 tabular-nums">
+              <span>Stabil: ≥ {liveRequiredFieldT.toFixed(1)} T</span>
+              {magneticFieldT < 4.0 ? (
+                <span className="text-red-400 font-bold">Quench! (&lt;4.0 T)</span>
+              ) : magneticFieldT < liveRequiredFieldT && plasmaState.isIgnited ? (
+                <span className="text-amber-300 font-bold">Kurang T!</span>
+              ) : plasmaState.isIgnited ? (
+                <span className="text-emerald-300 font-bold">Terkendali</span>
+              ) : (
+                <span className="text-slate-400">Anti-Quench ≥ 4.0 T</span>
               )}
             </div>
           </div>
@@ -693,19 +725,21 @@ export const NuclearFusionTab: React.FC = () => {
                 className="w-full h-1.5 rounded-lg cursor-pointer accent-[#38BDF8]"
               />
               <div className="flex justify-between text-[10px] font-mono text-[#64748B]">
-                <span>1,0 T (Quench)</span>
-                <span>8,0 T</span>
-                <span>14,0 T (Stabil Maks)</span>
+                <span>1.0 T (Quench)</span>
+                <span>4.0 T (Min. Nyala)</span>
+                <span>14.0 T (Stabil Maks)</span>
               </div>
             </div>
           </div>
 
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 pt-2 border-t border-white/10">
             <p className="text-xs text-[#CBD5E1] leading-relaxed flex items-start gap-1.5">
-              {plasmaState.quenched || plasmaState.instabilityPct >= 70 ? (
+              {plasmaState.quenched ||
+              plasmaState.instabilityPct >= 70 ||
+              (plasmaState.isIgnited && magneticFieldT < liveRequiredFieldT) ? (
                 <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
               ) : null}
-              <span>{lastEventNote}</span>
+              <span>{liveStatusNote}</span>
             </p>
             <div className="flex items-center gap-2 shrink-0">
               {(plasmaState.isIgnited || plasmaState.quenched || plasmaState.fusionCount > 0) && (

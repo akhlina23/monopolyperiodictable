@@ -105,6 +105,10 @@ export interface GameWorkspaceProps {
   onInitialActionHandled?: () => void;
   onActiveGameSaved?: (state: GameState) => void;
   onActiveAccentChange?: (hex: string) => void;
+  embeddedInHub?: boolean;
+  externalModalSignal?: { type: 'ai' | 'admin'; nonce: number } | null;
+  onHeavy3DChange?: (isHeavy3D: boolean) => void;
+  onActiveSpuCategoryChange?: (categoryId: string | null) => void;
 }
 
 export const GameWorkspace: React.FC<GameWorkspaceProps> = ({
@@ -113,8 +117,13 @@ export const GameWorkspace: React.FC<GameWorkspaceProps> = ({
   onInitialActionHandled,
   onActiveGameSaved,
   onActiveAccentChange,
+  embeddedInHub = false,
+  externalModalSignal = null,
+  onHeavy3DChange,
+  onActiveSpuCategoryChange,
 }) => {
   const [gameState, setGameState] = useState<GameState | null>(null);
+  const [ptableHeavy3D, setPtableHeavy3D] = useState<boolean>(false);
   const [selectedTile, setSelectedTile] = useState<BoardTile | null>(null);
   const [selectedElement, setSelectedElement] = useState<ChemicalElement>(ELEMENTS_LIST[0]);
   const [diceRolling, setDiceRolling] = useState(false);
@@ -297,6 +306,24 @@ export const GameWorkspace: React.FC<GameWorkspaceProps> = ({
     }
     onInitialActionHandled?.();
   }, [gameState, initialAction, onInitialActionHandled]);
+
+  // Respond to GlobalNavbar Settings/Admin modal signals when embedded in Nexus Science Hub
+  useEffect(() => {
+    if (!externalModalSignal) return;
+    if (externalModalSignal.type === 'ai') {
+      setIsAISettingsOpen(true);
+    } else if (externalModalSignal.type === 'admin') {
+      setIsAdminOpen(true);
+    }
+  }, [externalModalSignal]);
+
+  // Report active heavy 3D scene status (3D Monopoly board or nested 3D chemistry labs) for GPU Performance Guard
+  useEffect(() => {
+    onHeavy3DChange?.(workspaceLayout !== 'ptable' || ptableHeavy3D);
+    return () => {
+      onHeavy3DChange?.(false);
+    };
+  }, [workspaceLayout, ptableHeavy3D, onHeavy3DChange]);
 
   // Subscribe to online room updates when V2 Firebase env vars are configured
   useEffect(() => {
@@ -1035,166 +1062,263 @@ export const GameWorkspace: React.FC<GameWorkspaceProps> = ({
 
   return (
     <div className="min-h-screen bg-transparent text-[#F4F1EA] flex flex-col overflow-x-hidden">
-      {/* Top 3-Zone Command Bar (V2 Research Edition Direct Entry) */}
-      <header className="bg-[#171820]/92 backdrop-blur-md border-b border-white/10 px-4 py-2.5 flex flex-wrap items-center justify-between gap-3">
-        <div className="flex items-center gap-3">
-          {onBackToHome && (
-            <button
-              type="button"
-              onClick={() => {
-                if (latestStateRef.current && latestStateRef.current.phase !== 'GAME_OVER') {
-                  saveLocalGame(latestStateRef.current).catch(() => {});
-                }
-                onBackToHome();
-              }}
-              title="Back to Homescreen"
-              className="px-3 py-1.5 rounded-xl bg-[#20222D] hover:bg-[#2C2F3D] border border-white/15 hover:border-[#286BFF] text-xs font-bold text-[#F4F1EA] flex items-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap shrink-0"
-            >
-              <ArrowLeft className="w-3.5 h-3.5 text-[#A6A9B7]" />
-              <span>Back</span>
-            </button>
-          )}
-          <div className="w-9 h-9 rounded-xl flex items-center justify-center shadow-lg bg-[#286BFF]">
-            <Atom className="w-5 h-5 text-white" />
-          </div>
-          <div>
-            <div className="flex items-center gap-2">
-              <h1 className="font-display text-base font-bold tracking-tight text-[#F4F1EA] leading-tight">
-                {V2_TITLE}
-              </h1>
-              <span className="font-mono text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded bg-[#20222D] border border-white/10 text-[#FF8733]">
-                {V2_BADGE}
-              </span>
+      {/* Top Command Bar — streamlined Monopoly sub-bar when embedded under GlobalNavbar */}
+      {embeddedInHub ? (
+        <div className="max-w-[1920px] mx-auto w-full px-3 pt-2">
+          <div className="bg-slate-950/60 backdrop-blur-md border border-white/12 rounded-2xl px-3.5 py-2 flex flex-wrap items-center justify-between gap-2.5">
+            <div className="flex items-center gap-2.5">
+              <div className="w-7 h-7 rounded-lg flex items-center justify-center bg-[#286BFF]/25 border border-[#60A5FA]/35">
+                <Atom className="w-4 h-4 text-[#60A5FA]" />
+              </div>
+              <div className="flex items-center gap-2">
+                <span className="font-display text-sm font-bold tracking-tight text-[#F4F1EA]">
+                  {V2_TITLE}
+                </span>
+                <span className="font-mono text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded bg-white/[0.06] border border-white/10 text-[#FBBF24]">
+                  {V2_BADGE}
+                </span>
+              </div>
             </div>
-            <p className="text-[11px] text-[#A6A9B7] hidden sm:block">{V2_SUBTITLE}</p>
+
+            {/* Center: Workspace Layout Switcher */}
+            <div className="flex items-center bg-slate-950/75 p-1 rounded-xl border border-white/10 gap-1 text-xs font-bold">
+              <button
+                type="button"
+                onClick={() => setWorkspaceLayout('split')}
+                className={`px-3 py-1 rounded-lg flex items-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap shrink-0 ${
+                  workspaceLayout === 'split'
+                    ? 'bg-[#286BFF] text-white'
+                    : 'text-[#A6A9B7] hover:text-white'
+                }`}
+              >
+                <LayoutGrid className="w-3.5 h-3.5" /> Split Lab
+              </button>
+              <button
+                type="button"
+                onClick={() => setWorkspaceLayout('board')}
+                className={`px-3 py-1 rounded-lg flex items-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap shrink-0 ${
+                  workspaceLayout === 'board'
+                    ? 'bg-[#7029FF] text-white'
+                    : 'text-[#A6A9B7] hover:text-white'
+                }`}
+              >
+                <Box className="w-3.5 h-3.5" /> 3D Board
+              </button>
+              <button
+                type="button"
+                onClick={() => setWorkspaceLayout('ptable')}
+                className={`px-3 py-1 rounded-lg flex items-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap shrink-0 ${
+                  workspaceLayout === 'ptable'
+                    ? 'bg-[#FF8733] text-[#09090D]'
+                    : 'text-[#A6A9B7] hover:text-white'
+                }`}
+              >
+                <Grid3x3 className="w-3.5 h-3.5" /> Periodic Explorer
+              </button>
+            </div>
+
+            {/* Right: Monopoly-specific controls */}
+            <div className="flex flex-wrap items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => setReducedMotion((v) => !v)}
+                title="Toggle Reduced Motion"
+                className={`px-2.5 py-1.5 rounded-xl border text-xs font-bold flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0 ${
+                  reducedMotion
+                    ? 'bg-[#382F10] border-[#F5B942]/60 text-[#FEF08A]'
+                    : 'bg-white/[0.06] hover:bg-white/[0.12] border-white/10 text-[#CBD5E1]'
+                }`}
+              >
+                <Accessibility className="w-3.5 h-3.5" />
+                <span className="hidden lg:inline">{reducedMotion ? 'Motion: Off' : 'Motion'}</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setIsOnlineOpen(true)}
+                className="px-2.5 py-1.5 rounded-xl bg-white/[0.06] hover:bg-white/[0.12] border border-white/10 text-xs font-bold flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
+              >
+                <Globe className="w-3.5 h-3.5 text-[#38BDF8]" />
+                <span>
+                  {gameState.mode === 'online'
+                    ? `Room: ${gameState.roomCode}`
+                    : firebaseStatus.configured
+                    ? 'Online Sync'
+                    : 'Online Sync'}
+                </span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setIsSetupOpen(true)}
+                className="px-3 py-1.5 rounded-xl bg-[#7029FF] hover:bg-[#5E1FE0] text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
+              >
+                <Users className="w-3.5 h-3.5" /> New Game
+              </button>
+            </div>
           </div>
         </div>
+      ) : (
+        <header className="bg-slate-950/70 backdrop-blur-md border-b border-white/10 px-4 py-2.5 flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-3">
+            {onBackToHome && (
+              <button
+                type="button"
+                onClick={() => {
+                  if (latestStateRef.current && latestStateRef.current.phase !== 'GAME_OVER') {
+                    saveLocalGame(latestStateRef.current).catch(() => {});
+                  }
+                  onBackToHome();
+                }}
+                title="Back to Homescreen"
+                className="px-3 py-1.5 rounded-xl bg-[#20222D] hover:bg-[#2C2F3D] border border-white/15 hover:border-[#286BFF] text-xs font-bold text-[#F4F1EA] flex items-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap shrink-0"
+              >
+                <ArrowLeft className="w-3.5 h-3.5 text-[#A6A9B7]" />
+                <span>Back</span>
+              </button>
+            )}
+            <div className="w-9 h-9 rounded-xl flex items-center justify-center shadow-lg bg-[#286BFF]">
+              <Atom className="w-5 h-5 text-white" />
+            </div>
+            <div>
+              <div className="flex items-center gap-2">
+                <h1 className="font-display text-base font-bold tracking-tight text-[#F4F1EA] leading-tight">
+                  {V2_TITLE}
+                </h1>
+                <span className="font-mono text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded bg-[#20222D] border border-white/10 text-[#FF8733]">
+                  {V2_BADGE}
+                </span>
+              </div>
+              <p className="text-[11px] text-[#A6A9B7] hidden sm:block">{V2_SUBTITLE}</p>
+            </div>
+          </div>
 
-        {/* Center: Workspace Layout Switcher */}
-        <div className="flex items-center bg-[#09090D] p-1 rounded-xl border border-white/10 gap-1 text-xs font-bold">
-          <button
-            type="button"
-            onClick={() => setWorkspaceLayout('split')}
-            className={`px-3 py-1.5 rounded-lg flex items-center gap-1.5 cursor-pointer transition-colors ${
-              workspaceLayout === 'split'
-                ? 'bg-[#286BFF] text-white'
-                : 'text-[#A6A9B7] hover:text-white'
-            }`}
-          >
-            <LayoutGrid className="w-3.5 h-3.5" /> Split Lab
-          </button>
-          <button
-            type="button"
-            onClick={() => setWorkspaceLayout('board')}
-            className={`px-3 py-1.5 rounded-lg flex items-center gap-1.5 cursor-pointer transition-colors ${
-              workspaceLayout === 'board'
-                ? 'bg-[#7029FF] text-white'
-                : 'text-[#A6A9B7] hover:text-white'
-            }`}
-          >
-            <Box className="w-3.5 h-3.5" /> 3D Board
-          </button>
-          <button
-            type="button"
-            onClick={() => setWorkspaceLayout('ptable')}
-            className={`px-3 py-1.5 rounded-lg flex items-center gap-1.5 cursor-pointer transition-colors ${
-              workspaceLayout === 'ptable'
-                ? 'bg-[#FF8733] text-[#09090D]'
-                : 'text-[#A6A9B7] hover:text-white'
-            }`}
-          >
-            <Grid3x3 className="w-3.5 h-3.5" /> Periodic Explorer
-          </button>
-        </div>
-
-        {/* Right: Audio, Motion, AI, Online, Admin Commands & Setup */}
-        <div className="flex flex-wrap items-center gap-2">
-          <div className="hidden md:flex items-center gap-2 bg-[#09090D] px-2.5 py-1.5 rounded-xl border border-white/10">
+          {/* Center: Workspace Layout Switcher */}
+          <div className="flex items-center bg-[#09090D] p-1 rounded-xl border border-white/10 gap-1 text-xs font-bold">
             <button
               type="button"
-              aria-label={isMuted ? 'Unmute audio' : 'Mute audio'}
-              onClick={handleToggleMute}
-              className="text-[#A6A9B7] hover:text-white cursor-pointer"
+              onClick={() => setWorkspaceLayout('split')}
+              className={`px-3 py-1.5 rounded-lg flex items-center gap-1.5 cursor-pointer transition-colors ${
+                workspaceLayout === 'split'
+                  ? 'bg-[#286BFF] text-white'
+                  : 'text-[#A6A9B7] hover:text-white'
+              }`}
             >
-              {isMuted ? (
-                <VolumeX className="w-4 h-4 text-[#F45B69]" />
-              ) : (
-                <Volume2 className="w-4 h-4 text-[#32C48D]" />
-              )}
+              <LayoutGrid className="w-3.5 h-3.5" /> Split Lab
             </button>
-            <input
-              type="range"
-              aria-label="Audio volume"
-              min={0}
-              max={1}
-              step={0.05}
-              value={isMuted ? 0 : volume}
-              onChange={(e) => handleVolumeChange(Number(e.target.value))}
-              className="w-14 h-1 accent-[#286BFF] cursor-pointer"
-            />
+            <button
+              type="button"
+              onClick={() => setWorkspaceLayout('board')}
+              className={`px-3 py-1.5 rounded-lg flex items-center gap-1.5 cursor-pointer transition-colors ${
+                workspaceLayout === 'board'
+                  ? 'bg-[#7029FF] text-white'
+                  : 'text-[#A6A9B7] hover:text-white'
+              }`}
+            >
+              <Box className="w-3.5 h-3.5" /> 3D Board
+            </button>
+            <button
+              type="button"
+              onClick={() => setWorkspaceLayout('ptable')}
+              className={`px-3 py-1.5 rounded-lg flex items-center gap-1.5 cursor-pointer transition-colors ${
+                workspaceLayout === 'ptable'
+                  ? 'bg-[#FF8733] text-[#09090D]'
+                  : 'text-[#A6A9B7] hover:text-white'
+              }`}
+            >
+              <Grid3x3 className="w-3.5 h-3.5" /> Periodic Explorer
+            </button>
           </div>
 
-          <button
-            type="button"
-            onClick={() => setReducedMotion((v) => !v)}
-            title="Toggle Reduced Motion"
-            className={`px-2.5 py-1.5 rounded-xl border text-xs font-bold flex items-center gap-1.5 cursor-pointer ${
-              reducedMotion
-                ? 'bg-[#382F10] border-[#F5B942]/60 text-[#FEF08A]'
-                : 'bg-[#20222D] hover:bg-[#2C2F3D] border-white/10 text-[#A6A9B7]'
-            }`}
-          >
-            <Accessibility className="w-3.5 h-3.5" />
-            <span className="hidden lg:inline">{reducedMotion ? 'Motion: Off' : 'Motion'}</span>
-          </button>
+          {/* Right: Audio, Motion, AI, Online, Admin Commands & Setup */}
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="hidden md:flex items-center gap-2 bg-[#09090D] px-2.5 py-1.5 rounded-xl border border-white/10">
+              <button
+                type="button"
+                aria-label={isMuted ? 'Unmute audio' : 'Mute audio'}
+                onClick={handleToggleMute}
+                className="text-[#A6A9B7] hover:text-white cursor-pointer"
+              >
+                {isMuted ? (
+                  <VolumeX className="w-4 h-4 text-[#F45B69]" />
+                ) : (
+                  <Volume2 className="w-4 h-4 text-[#32C48D]" />
+                )}
+              </button>
+              <input
+                type="range"
+                aria-label="Audio volume"
+                min={0}
+                max={1}
+                step={0.05}
+                value={isMuted ? 0 : volume}
+                onChange={(e) => handleVolumeChange(Number(e.target.value))}
+                className="w-14 h-1 accent-[#286BFF] cursor-pointer"
+              />
+            </div>
 
-          <button
-            type="button"
-            onClick={() => setIsAISettingsOpen(true)}
-            className="px-2.5 py-1.5 rounded-xl bg-[#20222D] hover:bg-[#2C2F3D] border border-white/10 text-xs font-bold flex items-center gap-1.5 cursor-pointer"
-          >
-            <Cpu className="w-3.5 h-3.5 text-[#32C48D]" />
-            <span className="hidden sm:inline">AI Settings</span>
-          </button>
+            <button
+              type="button"
+              onClick={() => setReducedMotion((v) => !v)}
+              title="Toggle Reduced Motion"
+              className={`px-2.5 py-1.5 rounded-xl border text-xs font-bold flex items-center gap-1.5 cursor-pointer ${
+                reducedMotion
+                  ? 'bg-[#382F10] border-[#F5B942]/60 text-[#FEF08A]'
+                  : 'bg-[#20222D] hover:bg-[#2C2F3D] border-white/10 text-[#A6A9B7]'
+              }`}
+            >
+              <Accessibility className="w-3.5 h-3.5" />
+              <span className="hidden lg:inline">{reducedMotion ? 'Motion: Off' : 'Motion'}</span>
+            </button>
 
-          <button
-            type="button"
-            onClick={() => setIsOnlineOpen(true)}
-            className="px-2.5 py-1.5 rounded-xl bg-[#20222D] hover:bg-[#2C2F3D] border border-white/10 text-xs font-bold flex items-center gap-1.5 cursor-pointer"
-          >
-            <Globe className="w-3.5 h-3.5 text-[#286BFF]" />
-            <span>
-              {gameState.mode === 'online'
-                ? `Room: ${gameState.roomCode}`
-                : firebaseStatus.configured
-                ? 'Online Sync'
-                : 'Online Sync (Setup)'}
-            </span>
-          </button>
+            <button
+              type="button"
+              onClick={() => setIsAISettingsOpen(true)}
+              className="px-2.5 py-1.5 rounded-xl bg-[#20222D] hover:bg-[#2C2F3D] border border-white/10 text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+            >
+              <Cpu className="w-3.5 h-3.5 text-[#32C48D]" />
+              <span className="hidden sm:inline">AI Settings</span>
+            </button>
 
-          <button
-            type="button"
-            onClick={() => setIsAdminOpen(true)}
-            className="px-2.5 py-1.5 rounded-xl bg-[#20222D] hover:bg-[#2C2F3D] border border-[#FF8733]/50 text-[#FF8733] text-xs font-bold flex items-center gap-1.5 cursor-pointer"
-          >
-            <Shield className="w-3.5 h-3.5" />
-            <span>Admin Commands</span>
-          </button>
+            <button
+              type="button"
+              onClick={() => setIsOnlineOpen(true)}
+              className="px-2.5 py-1.5 rounded-xl bg-[#20222D] hover:bg-[#2C2F3D] border border-white/10 text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+            >
+              <Globe className="w-3.5 h-3.5 text-[#286BFF]" />
+              <span>
+                {gameState.mode === 'online'
+                  ? `Room: ${gameState.roomCode}`
+                  : firebaseStatus.configured
+                  ? 'Online Sync'
+                  : 'Online Sync (Setup)'}
+              </span>
+            </button>
 
-          <button
-            type="button"
-            onClick={() => setIsSetupOpen(true)}
-            className="px-3 py-1.5 rounded-xl bg-[#7029FF] hover:bg-[#5E1FE0] text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer"
-          >
-            <Users className="w-3.5 h-3.5" /> New Game
-          </button>
-        </div>
-      </header>
+            <button
+              type="button"
+              onClick={() => setIsAdminOpen(true)}
+              className="px-2.5 py-1.5 rounded-xl bg-[#20222D] hover:bg-[#2C2F3D] border border-[#FF8733]/50 text-[#FF8733] text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+            >
+              <Shield className="w-3.5 h-3.5" />
+              <span>Admin Commands</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setIsSetupOpen(true)}
+              className="px-3 py-1.5 rounded-xl bg-[#7029FF] hover:bg-[#5E1FE0] text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+            >
+              <Users className="w-3.5 h-3.5" /> New Game
+            </button>
+          </div>
+        </header>
+      )}
 
       {/* Main Content Area */}
       <main className="flex-1 flex flex-col xl:flex-row gap-3 p-3 max-w-[1920px] mx-auto w-full min-w-0">
         <div className="flex-1 flex flex-col gap-3 min-w-0">
-          <div className="bg-[#171820] border border-white/10 rounded-xl px-4 py-2 flex flex-wrap items-center justify-between gap-2 text-xs">
+          <div className="bg-slate-950/60 backdrop-blur-md border border-white/12 rounded-xl px-4 py-2 flex flex-wrap items-center justify-between gap-2 text-xs">
             <div className="flex items-center gap-2.5 min-w-0">
               <span
                 className="w-2.5 h-2.5 rounded-full shrink-0"
@@ -1370,6 +1494,8 @@ export const GameWorkspace: React.FC<GameWorkspaceProps> = ({
                   colorMode={colorMode}
                   onColorModeChange={setColorMode}
                   selectedBoardElementId={activeTileElement?.atomicNumber ?? null}
+                  onActiveCategoryChange={onActiveSpuCategoryChange}
+                  onHeavy3DChange={setPtableHeavy3D}
                 />
               </Suspense>
             </div>
@@ -1378,7 +1504,7 @@ export const GameWorkspace: React.FC<GameWorkspaceProps> = ({
 
         {/* Right Turn Control & Financial Ledger Sidebar */}
         <aside className="w-full xl:w-88 shrink-0 flex flex-col gap-3 min-w-0">
-          <div className="bg-[#171820] border border-white/10 rounded-2xl p-4 flex flex-col gap-3">
+          <div className="bg-slate-950/60 backdrop-blur-md border border-white/12 rounded-2xl p-4 flex flex-col gap-3">
             <div className="flex items-center justify-between border-b border-white/10 pb-2">
               <span className="text-[11px] font-mono uppercase tracking-wider text-[#A6A9B7]">
                 Active Turn

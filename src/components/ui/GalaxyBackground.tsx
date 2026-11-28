@@ -1,5 +1,11 @@
 import React, { useEffect, useRef } from 'react';
 
+export interface FluidTriBandPaletteInput {
+  primary: string;
+  depth: string;
+  highlight: string;
+}
+
 export interface GalaxyBackgroundProps {
   /** 'contained' fills its positioned parent; 'fixed' covers the full viewport */
   positioning?: 'contained' | 'fixed';
@@ -7,6 +13,10 @@ export interface GalaxyBackgroundProps {
   intensity?: 'observatory' | 'vivid';
   /** Active element/flask accent hex smoothly blended into the cosmic fluid dye palette */
   accentHex?: string;
+  /** Optional explicit 3-band palette (primary, depth, highlight) with smooth RGB lerping */
+  paletteColors?: FluidTriBandPaletteInput;
+  /** Automatically dims fluid and lowers background FPS (~20 FPS) when heavy 3D WebGL scenes are active */
+  gpuGuardActive?: boolean;
   className?: string;
 }
 
@@ -140,6 +150,72 @@ export function buildSyncedFluidPalette(accentHex?: string): SyncedFluidPalette 
     highlightBand,
     all: [...primaryBand, ...primaryBand, ...cosmicDepthBand, ...highlightBand],
   };
+}
+
+function buildTriBandFluidPalette(colors: FluidTriBandPaletteInput): SyncedFluidPalette {
+  const primary = hexToNormalizedRgb(colors.primary) ?? [0.486, 0.227, 0.929];
+  const depth = hexToNormalizedRgb(colors.depth) ?? [0.192, 0.18, 0.506];
+  const highlight = hexToNormalizedRgb(colors.highlight) ?? [0.0, 0.824, 1.0];
+
+  const primaryBand: [number, number, number][] = [
+    primary,
+    blendRgb(primary, highlight, 0.24),
+    blendRgb(primary, depth, 0.28),
+  ];
+
+  const cosmicDepthBand: [number, number, number][] = [
+    depth,
+    blendRgb(depth, [0.04, 0.07, 0.2], 0.28),
+    blendRgb(depth, primary, 0.32),
+  ];
+
+  const highlightBand: [number, number, number][] = [
+    highlight,
+    blendRgb(highlight, [1, 1, 1], 0.18),
+    blendRgb(highlight, primary, 0.34),
+  ];
+
+  return {
+    primaryBand,
+    cosmicDepthBand,
+    highlightBand,
+    all: [...primaryBand, ...primaryBand, ...cosmicDepthBand, ...highlightBand],
+  };
+}
+
+function cloneSyncedPalette(src: SyncedFluidPalette): SyncedFluidPalette {
+  const primaryBand = src.primaryBand.map((c) => [c[0], c[1], c[2]] as [number, number, number]);
+  const cosmicDepthBand = src.cosmicDepthBand.map((c) => [c[0], c[1], c[2]] as [number, number, number]);
+  const highlightBand = src.highlightBand.map((c) => [c[0], c[1], c[2]] as [number, number, number]);
+  return {
+    primaryBand,
+    cosmicDepthBand,
+    highlightBand,
+    all: [...primaryBand, ...primaryBand, ...cosmicDepthBand, ...highlightBand],
+  };
+}
+
+function lerpBandInPlace(
+  curr: [number, number, number][],
+  target: [number, number, number][],
+  alpha: number
+): void {
+  const len = Math.min(curr.length, target.length);
+  for (let i = 0; i < len; i++) {
+    curr[i][0] += (target[i][0] - curr[i][0]) * alpha;
+    curr[i][1] += (target[i][1] - curr[i][1]) * alpha;
+    curr[i][2] += (target[i][2] - curr[i][2]) * alpha;
+  }
+}
+
+function lerpSyncedPaletteInPlace(
+  curr: SyncedFluidPalette,
+  target: SyncedFluidPalette,
+  alpha: number
+): void {
+  lerpBandInPlace(curr.primaryBand, target.primaryBand, alpha);
+  lerpBandInPlace(curr.cosmicDepthBand, target.cosmicDepthBand, alpha);
+  lerpBandInPlace(curr.highlightBand, target.highlightBand, alpha);
 }
 
 function createSeededRandom(seed: number): () => number {
@@ -373,6 +449,9 @@ const DISPLAY_SHADER = `
   varying vec2 vB;
   uniform sampler2D uTexture;
   uniform float uGlowGain;
+  uniform vec3 uFilamentA;
+  uniform vec3 uFilamentB;
+  uniform vec3 uDeepFloor;
   void main () {
     vec3 c = texture2D(uTexture, vUv).rgb;
     vec3 lc = texture2D(uTexture, vL).rgb;
@@ -384,7 +463,7 @@ const DISPLAY_SHADER = `
     float luma = dot(c, vec3(0.2126, 0.7152, 0.0722));
     vec3 vivid = max(mix(vec3(luma), c, 1.48), 0.0);
 
-    // Silk-like cosmic filament ridge highlights tinted Neon Blue (#00D2FF) & Cosmic Purple (#A855F7)
+    // Silk-like cosmic filament ridge highlights tinted dynamically by active palette
     float dx = length(rc) - length(lc);
     float dy = length(tc) - length(bc);
     vec3 normal = normalize(vec3(dx * 3.1, dy * 3.1, 0.062));
@@ -393,15 +472,15 @@ const DISPLAY_SHADER = `
     float edgeMask = smoothstep(0.035, 0.42, length(vec2(dx, dy)) + luma * 0.45);
 
     float intensity = max(vivid.r, max(vivid.g, vivid.b));
-    float purpleRatio = clamp(vivid.r / (vivid.b + 0.08), 0.0, 1.0);
-    vec3 filamentTint = mix(vec3(0.0, 0.824, 1.0), vec3(0.659, 0.333, 0.969), purpleRatio);
+    float mixRatio = clamp(vivid.r / (vivid.b + vivid.g * 0.5 + 0.08), 0.0, 1.0);
+    vec3 filamentTint = mix(uFilamentA, uFilamentB, mixRatio);
 
-    // Deep dark-blue galactic undertone (#0F172A -> #1D4ED8) prevents low-density tails from turning gray
-    vec3 deepCosmicFloor = vec3(0.059, 0.118, 0.38) * smoothstep(0.01, 0.32, intensity) * 0.42;
+    // Deep atmospheric undertone prevents low-density tails from turning gray
+    vec3 deepCosmicFloor = uDeepFloor * smoothstep(0.01, 0.34, intensity) * 0.42;
 
     vec3 silkColor = vivid * uGlowGain + deepCosmicFloor + filamentTint * spec * edgeMask;
 
-    // Hue/chroma-preserving luminance compression (keeps purple & neon blue vivid without clipping)
+    // Hue/chroma-preserving luminance compression
     float peak = max(silkColor.r, max(silkColor.g, silkColor.b));
     float mappedPeak = peak / (1.0 + peak * 0.42);
     silkColor *= mappedPeak / max(peak, 0.0001);
@@ -446,7 +525,12 @@ interface WebGLFluidEngine {
     radiusScale?: number
   ) => void;
   step: (dt: number) => void;
-  render: (glowGain: number) => void;
+  render: (
+    glowGain: number,
+    filamentA: [number, number, number],
+    filamentB: [number, number, number],
+    deepFloor: [number, number, number]
+  ) => void;
   resize: (width: number, height: number) => void;
   dispose: () => void;
 }
@@ -790,7 +874,12 @@ function createWebGLFluidEngine(canvas: HTMLCanvasElement): WebGLFluidEngine | n
     dye.swap();
   };
 
-  const render = (glowGain: number) => {
+  const render = (
+    glowGain: number,
+    filamentA: [number, number, number],
+    filamentB: [number, number, number],
+    deepFloor: [number, number, number]
+  ) => {
     gl!.viewport(0, 0, canvasWidth, canvasHeight);
     gl!.bindFramebuffer(gl!.FRAMEBUFFER, null);
     gl!.clearColor(0, 0, 0, 0);
@@ -802,6 +891,9 @@ function createWebGLFluidEngine(canvas: HTMLCanvasElement): WebGLFluidEngine | n
     gl!.uniform2f(displayProg.uniforms.texelSize, dye.texelSizeX, dye.texelSizeY);
     gl!.uniform1i(displayProg.uniforms.uTexture, dye.read.attach(0));
     gl!.uniform1f(displayProg.uniforms.uGlowGain, glowGain);
+    gl!.uniform3f(displayProg.uniforms.uFilamentA, filamentA[0], filamentA[1], filamentA[2]);
+    gl!.uniform3f(displayProg.uniforms.uFilamentB, filamentB[0], filamentB[1], filamentB[2]);
+    gl!.uniform3f(displayProg.uniforms.uDeepFloor, deepFloor[0], deepFloor[1], deepFloor[2]);
     gl!.drawElements(gl!.TRIANGLES, 6, gl!.UNSIGNED_SHORT, 0);
   };
 
@@ -830,44 +922,71 @@ const GalaxyBackgroundComponent: React.FC<GalaxyBackgroundProps> = ({
   positioning = 'fixed',
   intensity = 'observatory',
   accentHex,
+  paletteColors,
+  gpuGuardActive = false,
   className = '',
 }) => {
   const containerRef = useRef<HTMLDivElement>(null);
   const starCanvasRef = useRef<HTMLCanvasElement>(null);
   const fluidCanvasRef = useRef<HTMLCanvasElement>(null);
-  const syncedPaletteRef = useRef<SyncedFluidPalette>(buildSyncedFluidPalette(accentHex));
-  const liveFluidRef = useRef<WebGLFluidEngine | null>(null);
-  const lastAccentHexRef = useRef<string | undefined>(accentHex);
 
-  // Smoothly update live dye palette whenever the selected element / flask color changes
+  const initialPalette = paletteColors
+    ? buildTriBandFluidPalette(paletteColors)
+    : buildSyncedFluidPalette(accentHex);
+
+  const targetPaletteRef = useRef<SyncedFluidPalette>(initialPalette);
+  const syncedPaletteRef = useRef<SyncedFluidPalette>(cloneSyncedPalette(initialPalette));
+  const liveFluidRef = useRef<WebGLFluidEngine | null>(null);
+  const gpuGuardRef = useRef<boolean>(gpuGuardActive);
+  const lastPaletteSignatureRef = useRef<string>(
+    paletteColors
+      ? `${paletteColors.primary}|${paletteColors.depth}|${paletteColors.highlight}`
+      : accentHex ?? 'default'
+  );
+
+  useEffect(() => {
+    gpuGuardRef.current = gpuGuardActive;
+  }, [gpuGuardActive]);
+
+  // Smoothly update live dye target palette whenever paletteColors or accentHex changes
   // WITHOUT restarting or clearing the WebGL context.
   useEffect(() => {
-    const nextPalette = buildSyncedFluidPalette(accentHex);
-    syncedPaletteRef.current = nextPalette;
+    const nextSignature = paletteColors
+      ? `${paletteColors.primary}|${paletteColors.depth}|${paletteColors.highlight}`
+      : accentHex ?? 'default';
 
-    if (lastAccentHexRef.current !== accentHex) {
-      lastAccentHexRef.current = accentHex;
+    const nextPalette = paletteColors
+      ? buildTriBandFluidPalette(paletteColors)
+      : buildSyncedFluidPalette(accentHex);
+
+    targetPaletteRef.current = nextPalette;
+
+    if (lastPaletteSignatureRef.current !== nextSignature) {
+      lastPaletteSignatureRef.current = nextSignature;
       const fluid = liveFluidRef.current;
-      const rgb = hexToNormalizedRgb(accentHex);
-      if (fluid && rgb) {
-        // Gently infuse two ambient ribbons of the newly selected element color
+      if (fluid) {
+        const primaryRgb = nextPalette.primaryBand[0];
+        const highlightRgb = nextPalette.highlightBand[0];
+        const ribbons: [number, number, number][] = [primaryRgb, highlightRgb];
+        const intensityScale = gpuGuardRef.current ? 0.36 : 0.56;
         for (let i = 0; i < 2; i++) {
-          const x = 0.22 + Math.random() * 0.56;
-          const y = 0.2 + Math.random() * 0.6;
+          const x = 0.18 + Math.random() * 0.64;
+          const y = 0.18 + Math.random() * 0.64;
           const ang = Math.random() * Math.PI * 2;
           const force = 95 + Math.random() * 95;
+          const rgb = ribbons[i];
           fluid.splat(
             x,
             y,
             Math.cos(ang) * force,
             Math.sin(ang) * force,
-            [rgb[0] * 0.58, rgb[1] * 0.58, rgb[2] * 0.58],
-            1.28
+            [rgb[0] * intensityScale, rgb[1] * intensityScale, rgb[2] * intensityScale],
+            1.32
           );
         }
       }
     }
-  }, [accentHex]);
+  }, [accentHex, paletteColors?.primary, paletteColors?.depth, paletteColors?.highlight]);
 
   useEffect(() => {
     const container = containerRef.current;
@@ -877,7 +996,9 @@ const GalaxyBackgroundComponent: React.FC<GalaxyBackgroundProps> = ({
 
     const starCtx = starCanvas.getContext('2d', { alpha: true });
     const stars = buildStars(126);
-    const glowGain = intensity === 'vivid' ? 1.38 : 1.18;
+    const baseGlowGain = intensity === 'vivid' ? 1.38 : 1.18;
+    let currentGlowGain = gpuGuardRef.current ? baseGlowGain * 0.56 : baseGlowGain;
+    let currentStarScale = gpuGuardRef.current ? 0.58 : 1.0;
 
     let width = 1;
     let height = 1;
@@ -890,6 +1011,7 @@ const GalaxyBackgroundComponent: React.FC<GalaxyBackgroundProps> = ({
     let lastTime = 0;
     let elapsedSec = 0;
     let nextAmbientSplatSec = 2.0;
+    let lastGuardedRenderMs = 0;
 
     const pointerParallaxTarget = { x: 0, y: 0 };
     const pointerParallaxCurr = { x: 0, y: 0 };
@@ -944,7 +1066,7 @@ const GalaxyBackgroundComponent: React.FC<GalaxyBackgroundProps> = ({
       }
     };
 
-    const drawStars = (timeSec: number) => {
+    const drawStars = (timeSec: number, alphaScale = 1) => {
       if (!starCtx) return;
       starCtx.clearRect(0, 0, width, height);
       const px = pointerParallaxCurr.x;
@@ -959,7 +1081,7 @@ const GalaxyBackgroundComponent: React.FC<GalaxyBackgroundProps> = ({
 
         const twinkle =
           0.58 + 0.42 * Math.sin(timeSec * star.twinkleSpeed + star.twinklePhase);
-        const alpha = Math.min(0.92, star.baseAlpha * twinkle);
+        const alpha = Math.min(0.92, star.baseAlpha * twinkle * alphaScale);
         const [r, g, b] = star.rgb;
 
         starCtx.fillStyle = `rgba(${r}, ${g}, ${b}, ${alpha.toFixed(3)})`;
@@ -974,6 +1096,20 @@ const GalaxyBackgroundComponent: React.FC<GalaxyBackgroundProps> = ({
           starCtx.fill();
         }
       }
+    };
+
+    const renderFluidFrame = () => {
+      if (!fluid) return;
+      const pal = syncedPaletteRef.current;
+      const filamentA = pal.highlightBand[0];
+      const filamentB = pal.primaryBand[0];
+      const depthColor = pal.cosmicDepthBand[0];
+      const deepFloor: [number, number, number] = [
+        depthColor[0] * 0.48,
+        depthColor[1] * 0.48,
+        depthColor[2] * 0.48,
+      ];
+      fluid.render(currentGlowGain, filamentA, filamentB, deepFloor);
     };
 
     const resize = (force = false) => {
@@ -1025,8 +1161,8 @@ const GalaxyBackgroundComponent: React.FC<GalaxyBackgroundProps> = ({
       }
 
       // Immediately redraw existing simulation state on resize to eliminate any single-frame blank flash
-      drawStars(elapsedSec);
-      fluid?.render(glowGain);
+      drawStars(elapsedSec, currentStarScale);
+      renderFluidFrame();
     };
 
     const tick = (now: number) => {
@@ -1035,38 +1171,60 @@ const GalaxyBackgroundComponent: React.FC<GalaxyBackgroundProps> = ({
         return;
       }
 
+      const isGuarded = gpuGuardRef.current;
+
+      // GPU Performance Guard: throttle background simulation + redraw to ~20 FPS (50ms)
+      // when heavy foreground 3D WebGL labs are active so 3D scenes stay locked at 60 FPS.
+      if (isGuarded && lastGuardedRenderMs > 0 && now - lastGuardedRenderMs < 50) {
+        rafId = window.requestAnimationFrame(tick);
+        return;
+      }
+      lastGuardedRenderMs = now;
+
       const rawDt = lastTime === 0 ? 0.016 : (now - lastTime) / 1000;
       lastTime = now;
-      const dt = Math.min(Math.max(rawDt, 0.004), 0.033);
+      const dt = Math.min(Math.max(rawDt, 0.004), isGuarded ? 0.05 : 0.033);
       elapsedSec += dt;
+
+      // Smooth continuous RGB palette lerp toward target theme / SPU category
+      const colorLerp = 1 - Math.exp(-3.2 * dt);
+      lerpSyncedPaletteInPlace(syncedPaletteRef.current, targetPaletteRef.current, colorLerp);
+
+      // Smooth GPU guard dimming transition
+      const targetGlow = isGuarded ? baseGlowGain * 0.56 : baseGlowGain;
+      const targetStarScale = isGuarded ? 0.58 : 1.0;
+      const guardLerp = 1 - Math.exp(-4.5 * dt);
+      currentGlowGain += (targetGlow - currentGlowGain) * guardLerp;
+      currentStarScale += (targetStarScale - currentStarScale) * guardLerp;
 
       // Smooth starfield parallax
       const lerpAlpha = 1 - Math.exp(-4.0 * dt);
       pointerParallaxCurr.x += (pointerParallaxTarget.x - pointerParallaxCurr.x) * lerpAlpha;
       pointerParallaxCurr.y += (pointerParallaxTarget.y - pointerParallaxCurr.y) * lerpAlpha;
 
-      drawStars(elapsedSec);
+      drawStars(elapsedSec, currentStarScale);
 
       if (fluid) {
         // Gentle slow-drifting ambient cosmic swirl so canvas morphs organically while idle
         if (elapsedSec >= nextAmbientSplatSec) {
-          nextAmbientSplatSec = elapsedSec + 1.9 + Math.random() * 1.5;
+          nextAmbientSplatSec =
+            elapsedSec + (isGuarded ? 3.8 + Math.random() * 2.2 : 1.9 + Math.random() * 1.5);
           const x = 0.12 + Math.random() * 0.76;
           const y = 0.14 + Math.random() * 0.72;
           const ang = Math.random() * Math.PI * 2;
-          const force = 85 + Math.random() * 125;
+          const force = isGuarded ? 55 + Math.random() * 65 : 85 + Math.random() * 125;
           fluid.splat(
             x,
             y,
             Math.cos(ang) * force,
             Math.sin(ang) * force,
-            pickCosmicColor(0.52),
+            pickCosmicColor(isGuarded ? 0.36 : 0.52),
             1.28
           );
         }
 
-        fluid.step(dt);
-        fluid.render(glowGain);
+        fluid.step(isGuarded ? Math.min(dt, 0.025) : dt);
+        renderFluidFrame();
       }
 
       rafId = window.requestAnimationFrame(tick);
@@ -1074,8 +1232,8 @@ const GalaxyBackgroundComponent: React.FC<GalaxyBackgroundProps> = ({
 
     const startLoop = () => {
       if (prefersReducedMotion) {
-        drawStars(0);
-        fluid?.render(glowGain);
+        drawStars(0, currentStarScale);
+        renderFluidFrame();
         return;
       }
       if (!rafId && isVisible && isTabVisible) {
@@ -1112,7 +1270,7 @@ const GalaxyBackgroundComponent: React.FC<GalaxyBackgroundProps> = ({
         pointerParallaxTarget.y = e.clientY / window.innerHeight - 0.5;
       }
 
-      if (!fluid || prefersReducedMotion) return;
+      if (!fluid || prefersReducedMotion || gpuGuardRef.current) return;
       const uv = mapClientToContainerUv(e.clientX, e.clientY);
       if (!uv || !uv.inside) {
         lastPointerUv.initialized = false;
@@ -1212,8 +1370,8 @@ const GalaxyBackgroundComponent: React.FC<GalaxyBackgroundProps> = ({
       prefersReducedMotion = e.matches;
       if (prefersReducedMotion) {
         stopLoop();
-        drawStars(0);
-        fluid?.render(glowGain);
+        drawStars(0, currentStarScale);
+        renderFluidFrame();
       } else {
         startLoop();
       }
@@ -1234,8 +1392,8 @@ const GalaxyBackgroundComponent: React.FC<GalaxyBackgroundProps> = ({
 
     resize(true);
     spawnInitialSwirls();
-    drawStars(0);
-    fluid?.render(glowGain);
+    drawStars(0, currentStarScale);
+    renderFluidFrame();
     startLoop();
 
     window.addEventListener('resize', handleWindowResize, { passive: true });

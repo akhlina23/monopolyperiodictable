@@ -6,13 +6,24 @@ import { NuclearPowerPlantTab } from './NuclearPowerPlantTab';
 interface NuclearLabModalProps {
   isOpen: boolean;
   onClose: () => void;
+  initialSubTab?: 'fusion' | 'pltn';
 }
 
 type NuclearSubTab = 'fusion' | 'pltn';
 
-export const NuclearLabModal: React.FC<NuclearLabModalProps> = ({ isOpen, onClose }) => {
-  const [activeSubTab, setActiveSubTab] = useState<NuclearSubTab>('fusion');
+export const NuclearLabModal: React.FC<NuclearLabModalProps> = ({
+  isOpen,
+  onClose,
+  initialSubTab = 'fusion',
+}) => {
+  const [activeSubTab, setActiveSubTab] = useState<NuclearSubTab>(initialSubTab);
   const [hasNestedModalOpen, setHasNestedModalOpen] = useState<boolean>(false);
+
+  useEffect(() => {
+    if (isOpen) {
+      setActiveSubTab(initialSubTab);
+    }
+  }, [isOpen, initialSubTab]);
 
   // Close Nuclear Lab on Escape only when no child repair minigame is open
   useEffect(() => {

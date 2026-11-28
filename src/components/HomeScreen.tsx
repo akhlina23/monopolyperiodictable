@@ -1,14 +1,25 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { ArrowLeft, Grid3x3, Play, RotateCcw } from 'lucide-react';
-import { ELEMENTS_118 } from '../data/elements';
-import { CATEGORY_META_BY_ID } from '../data/categories';
-import { ChemicalElement } from '../types/game';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
-  InteractiveErlenmeyerFlask,
-  deriveFlaskReagentPalette,
-} from './ui/InteractiveErlenmeyerFlask';
-import { triggerGalaxyFluidPulse } from './ui/GalaxyBackground';
-import { playFlaskSwirlSound } from '../utils/sound';
+  ArrowRight,
+  Atom,
+  Box,
+  FlaskConical,
+  Gauge,
+  Play,
+  Radiation,
+  RotateCcw,
+  Search,
+  SearchCheck,
+  TestTube2,
+  Wind,
+  X,
+} from 'lucide-react';
+import {
+  HubLaunchIntent,
+  HubSearchResult,
+  HubTab,
+  searchScienceHub,
+} from '../types/hub';
 
 export interface SavedSessionSummary {
   activeTeamName: string;
@@ -17,502 +28,373 @@ export interface SavedSessionSummary {
 }
 
 export interface HomeScreenProps {
-  onPlay: () => void;
-  onNewGame: () => void;
-  onOpenResearchLab: () => void;
-  onBack?: () => void;
-  onActiveAccentChange?: (hex: string) => void;
   savedSession: SavedSessionSummary | null;
+  onNavigate: (tab: HubTab, intent?: Omit<HubLaunchIntent, 'nonce'>) => void;
 }
 
-const SHELL_LETTERS = ['K', 'L', 'M', 'N', 'O', 'P'] as const;
+const FEATURED_QUICK_LAUNCH: Array<{
+  id: string;
+  label: string;
+  tab: HubTab;
+  intent: Omit<HubLaunchIntent, 'nonce'>;
+  icon: React.ComponentType<{ className?: string }>;
+  accentClass: string;
+}> = [
+  {
+    id: 'ql-wind-tunnel',
+    label: 'Wind Tunnel 2D/3D',
+    tab: 'physics',
+    intent: { physicsModule: 'wind-tunnel', windTunnelMode: '2d' },
+    icon: Wind,
+    accentClass: 'text-[#38BDF8]',
+  },
+  {
+    id: 'ql-pltn',
+    label: 'PLTN Simulator',
+    tab: 'chemistry',
+    intent: { chemistryTool: 'nuclear_pltn' },
+    icon: Radiation,
+    accentClass: 'text-[#4ADE80]',
+  },
+  {
+    id: 'ql-detektif',
+    label: 'Detektif Kimia',
+    tab: 'chemistry',
+    intent: { chemistryTool: 'mystery_lab' },
+    icon: SearchCheck,
+    accentClass: 'text-[#F59E0B]',
+  },
+  {
+    id: 'ql-titrasi',
+    label: 'Titrasi 3D',
+    tab: 'chemistry',
+    intent: { chemistryTool: 'titration_3d' },
+    icon: TestTube2,
+    accentClass: 'text-[#F472B6]',
+  },
+  {
+    id: 'ql-fase',
+    label: 'Ruang Fase',
+    tab: 'chemistry',
+    intent: { chemistryTool: 'phase_chamber' },
+    icon: Gauge,
+    accentClass: 'text-[#A78BFA]',
+  },
+];
 
-export const HomeScreen: React.FC<HomeScreenProps> = ({
-  onPlay,
-  onNewGame,
-  onOpenResearchLab,
-  onBack,
-  onActiveAccentChange,
-  savedSession,
-}) => {
-  const tungsten = useMemo<ChemicalElement>(() => {
-    return (
-      ELEMENTS_118.find((el) => el.atomicNumber === 74) ??
-      ELEMENTS_118[73] ??
-      ELEMENTS_118[0]
-    );
-  }, []);
+export const HomeScreen: React.FC<HomeScreenProps> = ({ savedSession, onNavigate }) => {
+  const [searchQuery, setSearchQuery] = useState('');
+  const [isSearchOpen, setIsSearchOpen] = useState(false);
+  const [activeIndex, setActiveIndex] = useState(0);
+  const searchBoxRef = useRef<HTMLDivElement | null>(null);
 
-  const tungstenShells = useMemo(() => {
-    const shells = tungsten.electronShells?.length
-      ? tungsten.electronShells
-      : [2, 8, 18, 32, 12, 2];
-    return shells.map((electrons, idx) => ({
-      index: idx,
-      letter: SHELL_LETTERS[idx] ?? `S${idx + 1}`,
-      electrons,
-      radius: 42 + idx * 24,
-      durationSec: 16 + idx * 7,
-      clockwise: idx % 2 === 0,
-      isValence: idx === shells.length - 1,
-    }));
-  }, [tungsten]);
-
-  const [selectedShellIndex, setSelectedShellIndex] = useState<number>(
-    Math.max(0, tungstenShells.length - 1)
+  const searchResults = useMemo(
+    () => searchScienceHub(searchQuery, 9),
+    [searchQuery]
   );
-  // Click locks the active element reagent color; hover previews temporarily while over the mini table
-  const [lockedElement, setLockedElement] = useState<ChemicalElement>(tungsten);
-  const [previewElement, setPreviewElement] = useState<ChemicalElement | null>(null);
-  const [flaskSwirlActive, setFlaskSwirlActive] = useState(false);
-  const [flaskResetSignal, setFlaskResetSignal] = useState(0);
-  const [resetFeedback, setResetFeedback] = useState(false);
 
-  const activeElement = previewElement ?? lockedElement;
+  useEffect(() => {
+    setActiveIndex(0);
+  }, [searchQuery]);
 
-  const handleBackReset = () => {
-    setSelectedShellIndex(Math.max(0, tungstenShells.length - 1));
-    setLockedElement(tungsten);
-    setPreviewElement(null);
-    setFlaskSwirlActive(false);
-    setFlaskResetSignal((c) => c + 1);
-    setResetFeedback(true);
-    window.setTimeout(() => setResetFeedback(false), 1400);
-    onBack?.();
+  useEffect(() => {
+    if (!isSearchOpen) return undefined;
+    const handleOutside = (e: MouseEvent) => {
+      if (searchBoxRef.current && !searchBoxRef.current.contains(e.target as Node)) {
+        setIsSearchOpen(false);
+      }
+    };
+    window.addEventListener('mousedown', handleOutside);
+    return () => window.removeEventListener('mousedown', handleOutside);
+  }, [isSearchOpen]);
+
+  const handleSelectResult = (result: HubSearchResult) => {
+    setIsSearchOpen(false);
+    setSearchQuery('');
+    onNavigate(result.tab, result.intent);
   };
 
-  const activeShell =
-    tungstenShells[selectedShellIndex] ?? tungstenShells[tungstenShells.length - 1];
-  const activeCategory = activeElement.category
-    ? CATEGORY_META_BY_ID[activeElement.category]
-    : undefined;
-  const activeReagentPalette = useMemo(
-    () => deriveFlaskReagentPalette(activeElement.category),
-    [activeElement.category]
-  );
-
-  // Sync the global cosmic fluid background dye palette smoothly with the active flask reagent color
-  useEffect(() => {
-    onActiveAccentChange?.(activeReagentPalette.baseHex);
-  }, [activeReagentPalette.baseHex, onActiveAccentChange]);
-
-  const handleFlaskSwirlTrigger = useCallback(
-    (origin: { clientX: number; clientY: number; hexColor: string }) => {
-      triggerGalaxyFluidPulse(origin);
-      playFlaskSwirlSound();
-    },
-    []
-  );
-
-  const positionedElements = useMemo(() => {
-    return ELEMENTS_118.map((el) => {
-      let col = el.groupNumber ?? 1;
-      let row = el.period ?? 1;
-      if (el.atomicNumber >= 57 && el.atomicNumber <= 71) {
-        row = 9;
-        col = el.atomicNumber - 57 + 4;
-      } else if (el.atomicNumber >= 89 && el.atomicNumber <= 103) {
-        row = 10;
-        col = el.atomicNumber - 89 + 4;
-      }
-      return { el, col, row };
-    });
-  }, []);
+  const handleSearchKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    if (!isSearchOpen && (e.key === 'ArrowDown' || e.key === 'Enter')) {
+      setIsSearchOpen(true);
+    }
+    if (e.key === 'ArrowDown') {
+      e.preventDefault();
+      setActiveIndex((idx) => (searchResults.length > 0 ? (idx + 1) % searchResults.length : 0));
+    } else if (e.key === 'ArrowUp') {
+      e.preventDefault();
+      setActiveIndex((idx) =>
+        searchResults.length > 0 ? (idx - 1 + searchResults.length) % searchResults.length : 0
+      );
+    } else if (e.key === 'Enter' && searchResults[activeIndex]) {
+      e.preventDefault();
+      handleSelectResult(searchResults[activeIndex]);
+    } else if (e.key === 'Escape') {
+      setIsSearchOpen(false);
+    }
+  };
 
   return (
-    <div className="min-h-screen bg-transparent text-[#F4F1EA] flex flex-col justify-between relative overflow-hidden">
-
-      {/* Top Bar with mandatory top-left Back button */}
-      <header className="relative z-20 w-full max-w-[1440px] mx-auto px-5 sm:px-8 pt-5 pb-2 flex items-center justify-between gap-4">
-        <div className="flex items-center gap-3">
-          <button
-            type="button"
-            onClick={handleBackReset}
-            title="Reset homescreen visual state"
-            aria-label="Back / Reset homescreen view"
-            className="min-h-[40px] px-4 py-2 rounded-xl bg-[#0B0D16]/85 backdrop-blur-md border border-white/15 hover:border-[#286BFF] hover:bg-[#191C2A]/90 text-xs sm:text-sm font-semibold text-[#F4F1EA] flex items-center gap-2 cursor-pointer transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#286BFF] whitespace-nowrap shrink-0"
-          >
-            <ArrowLeft className="w-4 h-4 text-[#A6A9B7] shrink-0" />
-            <span>Back</span>
-          </button>
-          {resetFeedback && (
-            <span className="text-xs font-mono text-[#32C48D] whitespace-nowrap drop-shadow-[0_1px_6px_rgba(4,5,10,0.9)]">
-              View reset
-            </span>
-          )}
-        </div>
-
-        <div className="hidden sm:flex items-center gap-3 text-xs font-mono text-[#C8CCD9] tabular-nums drop-shadow-[0_1px_8px_rgba(4,5,10,0.9)]">
-          <span>Research Edition</span>
-          <span aria-hidden="true">·</span>
-          <span>118 Elements</span>
-          <span aria-hidden="true">·</span>
-          <span>130-Tile 3D Board</span>
-        </div>
-      </header>
-
-      {/* Main 3-Column Stage: Left Tungsten Bohr | Center Title + Play + Footer | Right Tilted Ptable + Interactive Reagent Flask */}
-      <main className="relative z-10 flex-1 w-full max-w-[1440px] mx-auto px-5 sm:px-8 py-6 grid grid-cols-1 lg:grid-cols-12 items-center gap-8 lg:gap-6">
-        {/* LEFT ZONE: Tungsten (W, Z=74) Bohr Shell Model */}
-        <section
-          aria-label="Tungsten Bohr atomic shell model"
-          className="lg:col-span-4 order-2 lg:order-1 flex flex-col items-center justify-center gap-4"
-        >
-          <div className="relative w-full max-w-[368px] aspect-square flex items-center justify-center">
-            {/* Soft dark radial backdrop/vignette so bright fluid swirls never wash out Tungsten's rings */}
-            <div
-              aria-hidden="true"
-              className="pointer-events-none absolute -inset-5 rounded-full"
-              style={{
-                background:
-                  'radial-gradient(circle, rgba(5,6,11,0.78) 0%, rgba(5,6,11,0.45) 55%, transparent 75%)',
-              }}
-            />
-
-            <svg
-              viewBox="0 0 360 360"
-              className="relative z-10 w-full h-full overflow-visible select-none"
-              role="img"
-              aria-label={`Bohr shell model of ${tungsten.nameEn} (${tungsten.symbol}, Z=${tungsten.atomicNumber})`}
-            >
-              <defs>
-                <radialGradient id="tungstenNucleusGlow" cx="50%" cy="50%" r="50%">
-                  <stop offset="0%" stopColor="#FFBE6B" stopOpacity="0.98" />
-                  <stop offset="52%" stopColor="#FF7800" stopOpacity="0.52" />
-                  <stop offset="100%" stopColor="#286BFF" stopOpacity="0" />
-                </radialGradient>
-                <radialGradient id="tungstenCore" cx="38%" cy="35%" r="65%">
-                  <stop offset="0%" stopColor="#FFE1AC" />
-                  <stop offset="55%" stopColor="#FF8733" />
-                  <stop offset="100%" stopColor="#B84B0A" />
-                </radialGradient>
-                <filter id="tungstenRingGlow" x="-20%" y="-20%" width="140%" height="140%">
-                  <feGaussianBlur stdDeviation="1.6" result="ringBlur" />
-                  <feMerge>
-                    <feMergeNode in="ringBlur" />
-                    <feMergeNode in="SourceGraphic" />
-                  </feMerge>
-                </filter>
-                <filter id="tungstenSelectedGlow" x="-25%" y="-25%" width="150%" height="150%">
-                  <feGaussianBlur stdDeviation="2.6" result="selBlur" />
-                  <feMerge>
-                    <feMergeNode in="selBlur" />
-                    <feMergeNode in="SourceGraphic" />
-                  </feMerge>
-                </filter>
-              </defs>
-
-              {/* Soft nucleus ambient glow */}
-              <circle cx="180" cy="180" r="48" fill="url(#tungstenNucleusGlow)" />
-
-              {/* 6 High-Contrast Bohr Electron Shells: K(2), L(8), M(18), N(32), O(12), P(2) */}
-              {tungstenShells.map((shell) => {
-                const isSelected = activeShell?.index === shell.index;
-                const strokeColor = isSelected
-                  ? '#FF9642'
-                  : shell.isValence
-                  ? 'rgba(255, 166, 92, 0.84)'
-                  : 'rgba(186, 224, 255, 0.54)';
-
-                return (
-                  <g key={shell.letter}>
-                    <circle
-                      cx="180"
-                      cy="180"
-                      r={shell.radius}
-                      fill="none"
-                      stroke={strokeColor}
-                      strokeWidth={isSelected ? 2.35 : shell.isValence ? 1.65 : 1.45}
-                      strokeDasharray={shell.isValence && !isSelected ? '5 4' : undefined}
-                      filter={isSelected ? 'url(#tungstenSelectedGlow)' : 'url(#tungstenRingGlow)'}
-                      className="cursor-pointer transition-colors duration-150"
-                      onClick={() => setSelectedShellIndex(shell.index)}
-                      onMouseEnter={() => setSelectedShellIndex(shell.index)}
-                    />
-
-                    {/* Rotating electron group */}
-                    <g
-                      className={shell.clockwise ? 'ptm-orbit-cw' : 'ptm-orbit-ccw'}
-                      style={
-                        {
-                          '--orbit-duration': `${shell.durationSec}s`,
-                          transformOrigin: '180px 180px',
-                        } as React.CSSProperties
-                      }
-                    >
-                      {Array.from({ length: shell.electrons }).map((_, eIdx) => {
-                        const angle = (eIdx / shell.electrons) * Math.PI * 2;
-                        const ex = 180 + Math.cos(angle) * shell.radius;
-                        const ey = 180 + Math.sin(angle) * shell.radius;
-                        const electronFill = isSelected
-                          ? '#FF9F4D'
-                          : shell.isValence
-                          ? '#FFC285'
-                          : '#93C5FD';
-                        const electronStroke = isSelected
-                          ? '#FFF1E0'
-                          : shell.isValence
-                          ? '#FFF4E6'
-                          : '#E0F2FE';
-
-                        return (
-                          <circle
-                            key={`${shell.letter}-${eIdx}`}
-                            cx={ex}
-                            cy={ey}
-                            r={isSelected ? 3.9 : shell.isValence ? 3.5 : 2.65}
-                            fill={electronFill}
-                            stroke={electronStroke}
-                            strokeWidth={isSelected ? 0.85 : 0.55}
-                            opacity={isSelected ? 1 : 0.96}
-                          />
-                        );
-                      })}
-                    </g>
-                  </g>
-                );
-              })}
-
-              {/* Tungsten Nucleus */}
-              <circle
-                cx="180"
-                cy="180"
-                r="22.5"
-                fill="url(#tungstenCore)"
-                stroke="#FFE8C2"
-                strokeWidth="1.5"
-              />
-              <text
-                x="180"
-                y="178"
-                textAnchor="middle"
-                fill="#09090D"
-                fontFamily="Outfit, sans-serif"
-                fontSize="15"
-                fontWeight="800"
-              >
-                W
-              </text>
-              <text
-                x="180"
-                y="192"
-                textAnchor="middle"
-                fill="#09090D"
-                fontFamily="JetBrains Mono, monospace"
-                fontSize="9"
-                fontWeight="700"
-              >
-                74
-              </text>
-            </svg>
-          </div>
-
-          {/* Dark Glass Element Info & Shell Selector Container */}
-          <div className="w-full max-w-[368px] bg-[#05060B]/70 backdrop-blur-md border border-white/10 rounded-xl px-3 py-2.5 space-y-2.5 text-center shadow-[0_12px_32px_rgba(4,5,10,0.55)]">
-            <div className="flex items-center justify-center gap-2 text-xs font-mono text-[#C8CCD9] tabular-nums">
-              <span className="text-[#F4F1EA] font-semibold">
-                {tungsten.atomicNumber} {tungsten.symbol} · {tungsten.nameEn}
-              </span>
-              <span aria-hidden="true">·</span>
-              <span>{tungsten.atomicMassDisplay} u</span>
-            </div>
-
-            <div
-              role="group"
-              aria-label="Tungsten electron shell selector"
-              className="grid grid-cols-6 gap-1.5"
-            >
-              {tungstenShells.map((shell) => {
-                const selected = activeShell?.index === shell.index;
-                return (
-                  <button
-                    key={shell.letter}
-                    type="button"
-                    onClick={() => setSelectedShellIndex(shell.index)}
-                    className={`py-1.5 px-1 rounded-lg border text-[11px] font-mono tabular-nums cursor-pointer transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[#FF8733] ${
-                      selected
-                        ? 'bg-[#2E1E12]/95 border-[#FF9642] text-[#FFC082] font-bold'
-                        : 'bg-[#0F121D]/85 border-white/12 text-[#C8CCD9] hover:text-[#F4F1EA] hover:border-white/30'
-                    }`}
-                  >
-                    {shell.letter}
-                    {shell.electrons}
-                  </button>
-                );
-              })}
-            </div>
-
-            <div className="text-[11px] font-mono text-[#C8CCD9] tabular-nums">
-              Shell {activeShell?.letter}: {activeShell?.electrons} e⁻ · {tungsten.electronConfig}
-            </div>
-          </div>
-        </section>
-
-        {/* CENTER ZONE: Hero Title, Play CTA, Secondary Navigation & Footer */}
-        <section className="relative lg:col-span-4 order-1 lg:order-2 flex flex-col items-center text-center justify-center gap-7 py-4 px-2">
-          {/* Subtle dark radial scrim behind center hero block for effortless typography contrast */}
-          <div
-            aria-hidden="true"
-            className="pointer-events-none absolute -inset-x-6 -inset-y-6 rounded-3xl"
-            style={{
-              background:
-                'radial-gradient(ellipse at 50% 48%, rgba(5, 6, 11, 0.72) 0%, rgba(5, 6, 11, 0.44) 52%, transparent 78%)',
-            }}
-          />
-
-          <div className="relative z-10 space-y-4 max-w-md">
-            <p className="font-mono text-xs font-semibold tracking-wider text-[#FF9642] drop-shadow-[0_2px_8px_rgba(4,5,10,0.92)]">
-              V2 · Research Edition
+    <div className="min-h-[calc(100vh-68px)] flex flex-col justify-between px-4 sm:px-6 lg:px-8 pt-6 sm:pt-10 pb-6">
+      <main className="max-w-[1220px] mx-auto w-full flex-1 flex flex-col justify-center gap-8 sm:gap-10">
+        {/* HERO SECTION + SMART GLOBAL SEARCH */}
+        <section className="relative text-center flex flex-col items-center gap-5 max-w-3xl mx-auto w-full">
+          <div className="space-y-3">
+            <p className="font-mono text-xs text-[#7DD3FC] tracking-wide">
+              Kimia 3D · Fisika Komputasi · Periodic Monopoly
             </p>
             <h1
-              className="font-display font-extrabold tracking-tight text-[#F4F1EA] leading-[1.04] drop-shadow-[0_4px_20px_rgba(4,5,10,0.88)]"
+              className="font-display font-extrabold tracking-tight text-[#F4F1EA] leading-[1.06] drop-shadow-[0_4px_24px_rgba(2,6,23,0.9)]"
               style={{
-                fontSize: 'clamp(2.35rem, 3.6vw, 3.5rem)',
+                fontSize: 'clamp(2.25rem, 4.4vw, 3.65rem)',
                 textWrap: 'balance',
               }}
             >
-              PERIODIC TABLE MONOPOLY
+              Nexus Science Lab 3D
             </h1>
-            <p className="text-sm sm:text-[15px] text-[#D2D6E2] leading-relaxed drop-shadow-[0_2px_10px_rgba(4,5,10,0.94)]">
-              3D Chemistry Monopoly board merged with an interactive 118-element Periodic Explorer,
-              3D orbitals, compounds, and temperature phase simulation.
+            <p className="text-sm sm:text-base text-[#CBD5E1] max-w-xl mx-auto leading-relaxed drop-shadow-[0_2px_12px_rgba(2,6,23,0.85)]">
+              Pusat laboratorium sains interaktif multi-disiplin untuk mengeksplorasi unsur, reaksi, reaktor nuklir, aerodinamika, hingga permainan papan 3D.
             </p>
           </div>
 
-          <div className="relative z-10 w-full max-w-xs flex flex-col items-stretch gap-3">
-            <button
-              type="button"
-              onClick={onPlay}
-              className="w-full min-h-[52px] px-8 py-3.5 rounded-xl bg-[#7029FF] hover:bg-[#5F1EE3] active:scale-[0.99] text-white font-display font-bold text-base tracking-wide shadow-[0_12px_36px_rgba(112,41,255,0.44)] flex items-center justify-center gap-2.5 cursor-pointer transition-all duration-150 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#7029FF] whitespace-nowrap shrink-0"
-            >
-              <Play className="w-5 h-5 fill-current shrink-0" />
-              <span>Play</span>
-            </button>
-
-            <div className="grid grid-cols-2 gap-2.5">
-              <button
-                type="button"
-                onClick={onNewGame}
-                className="min-h-[42px] px-4 py-2 rounded-xl bg-[#0B0D16]/85 backdrop-blur-md border border-white/15 hover:border-[#286BFF] hover:bg-[#191C2A]/90 text-xs font-semibold text-[#F4F1EA] flex items-center justify-center gap-1.5 cursor-pointer transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#286BFF] whitespace-nowrap shrink-0"
-              >
-                <RotateCcw className="w-3.5 h-3.5 text-[#286BFF] shrink-0" />
-                <span>New Game</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={onOpenResearchLab}
-                className="min-h-[42px] px-4 py-2 rounded-xl bg-[#0B0D16]/85 backdrop-blur-md border border-white/15 hover:border-[#FF8733] hover:bg-[#191C2A]/90 text-xs font-semibold text-[#F4F1EA] flex items-center justify-center gap-1.5 cursor-pointer transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#FF8733] whitespace-nowrap shrink-0"
-              >
-                <Grid3x3 className="w-3.5 h-3.5 text-[#FF8733] shrink-0" />
-                <span>Research Lab</span>
-              </button>
+          {/* Smart Global Search Input */}
+          <div ref={searchBoxRef} className="relative w-full max-w-xl z-30">
+            <div className="relative flex items-center rounded-2xl bg-slate-950/75 backdrop-blur-md border border-white/15 focus-within:border-[#38BDF8] shadow-[0_14px_40px_rgba(2,6,23,0.65)] transition-colors">
+              <Search className="w-4 h-4 text-[#94A3B8] ml-4 shrink-0" />
+              <input
+                type="text"
+                value={searchQuery}
+                onFocus={() => setIsSearchOpen(true)}
+                onChange={(e) => {
+                  setSearchQuery(e.target.value);
+                  setIsSearchOpen(true);
+                }}
+                onKeyDown={handleSearchKeyDown}
+                aria-label="Cari simulasi, unsur, senyawa, atau laboratorium"
+                placeholder="Cari simulasi, unsur, atau lab... (mis. Tokamak, Titrasi, Wind Tunnel, NaCl, Fosil)"
+                className="w-full bg-transparent px-3 py-3.5 text-sm text-[#F4F1EA] placeholder:text-[#94A3B8]/80 focus:outline-none"
+              />
+              {searchQuery && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSearchQuery('');
+                    setIsSearchOpen(true);
+                  }}
+                  aria-label="Hapus pencarian"
+                  className="mr-3 p-1 rounded-lg text-[#94A3B8] hover:text-white hover:bg-white/10 cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              )}
             </div>
 
-            {savedSession && (
-              <p className="text-xs font-mono text-[#C8CCD9] tabular-nums pt-0.5 drop-shadow-[0_2px_8px_rgba(4,5,10,0.92)]">
-                Saved match · {savedSession.teamCount} teams · Turn: {savedSession.activeTeamName}
-              </p>
+            {/* Instant Search Dropdown */}
+            {isSearchOpen && (
+              <div
+                role="listbox"
+                aria-label="Hasil pencarian global"
+                className="absolute left-0 right-0 mt-2 rounded-2xl bg-slate-950/95 backdrop-blur-xl border border-white/15 shadow-[0_24px_60px_rgba(2,6,23,0.88)] overflow-hidden text-left max-h-[340px] overflow-y-auto"
+              >
+                {searchResults.length === 0 ? (
+                  <div className="px-4 py-5 text-xs text-[#94A3B8] text-center">
+                    Tidak ditemukan hasil untuk &ldquo;{searchQuery}&rdquo;. Coba ketik{' '}
+                    <span className="font-mono text-[#7DD3FC]">Tokamak</span>,{' '}
+                    <span className="font-mono text-[#7DD3FC]">NaCl</span>, atau{' '}
+                    <span className="font-mono text-[#7DD3FC]">Wind Tunnel</span>.
+                  </div>
+                ) : (
+                  <div className="p-1.5 space-y-0.5">
+                    {searchResults.map((item, idx) => {
+                      const highlighted = idx === activeIndex;
+                      return (
+                        <button
+                          key={item.id}
+                          type="button"
+                          role="option"
+                          aria-selected={highlighted}
+                          onMouseEnter={() => setActiveIndex(idx)}
+                          onClick={() => handleSelectResult(item)}
+                          className={`w-full px-3 py-2.5 rounded-xl flex items-center justify-between gap-3 cursor-pointer transition-colors ${
+                            highlighted
+                              ? 'bg-[#286BFF]/25 text-white'
+                              : 'text-[#E2E8F0] hover:bg-white/6'
+                          }`}
+                        >
+                          <div className="min-w-0">
+                            <div className="text-xs sm:text-sm font-semibold truncate">
+                              {item.title}
+                            </div>
+                            <div className="text-[11px] text-[#94A3B8] truncate">
+                              {item.subtitle}
+                            </div>
+                          </div>
+                          <span className="text-[10px] font-mono text-[#7DD3FC] whitespace-nowrap shrink-0">
+                            {item.group}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
             )}
           </div>
-
-          <footer className="relative z-10 w-full max-w-xs pt-5 border-t border-white/12">
-            <p className="font-mono text-xs text-[#C8CCD9] drop-shadow-[0_1px_6px_rgba(4,5,10,0.9)]">
-              © Akhdan Habibi Ramadhani
-            </p>
-          </footer>
         </section>
 
-        {/* RIGHT ZONE: Floating Tilted Periodic Table + Dynamic Interactive Erlenmeyer Flask */}
+        {/* 3 PRIMARY BENTO GLASS PORTAL CARDS */}
         <section
-          aria-label="Floating periodic table and interactive reagent Erlenmeyer flask"
-          className="lg:col-span-4 order-3 flex flex-col items-center justify-center gap-4"
+          aria-label="Portal Disiplin Sains Utama"
+          className="grid grid-cols-1 md:grid-cols-3 gap-4 sm:gap-5 items-stretch"
         >
-          <div className="relative w-full max-w-[436px] pt-2 pb-4 flex flex-col items-center">
-            {/* Floating Tilted Periodic Table (z-10, below foreground flask stacking layer) */}
-            <div className="relative z-10 w-full flex justify-center lg:justify-start pr-4 sm:pr-10">
-              <div
-                onMouseLeave={() => setPreviewElement(null)}
-                className="ptm-ptable-float w-[310px] sm:w-[345px] bg-[#141621]/92 backdrop-blur-sm border border-white/15 rounded-2xl p-2.5 shadow-[0_24px_60px_rgba(0,0,0,0.68)]"
-              >
-                <div
-                  className="grid gap-[2px]"
-                  style={{
-                    gridTemplateColumns: 'repeat(18, minmax(0, 1fr))',
-                    gridTemplateRows: 'repeat(10, minmax(0, 1fr))',
-                  }}
-                >
-                  {positionedElements.map(({ el, col, row }) => {
-                    const meta = el.category ? CATEGORY_META_BY_ID[el.category] : undefined;
-                    const isLocked = lockedElement.atomicNumber === el.atomicNumber;
-                    const isPreview = previewElement?.atomicNumber === el.atomicNumber;
-                    const isHighlighted = isPreview || isLocked;
-
-                    return (
-                      <button
-                        key={el.atomicNumber}
-                        type="button"
-                        onMouseEnter={() => setPreviewElement(el)}
-                        onFocus={() => setPreviewElement(el)}
-                        onBlur={() => setPreviewElement(null)}
-                        onClick={() => {
-                          setLockedElement(el);
-                          setPreviewElement(null);
-                        }}
-                        aria-label={`${el.nameEn} (${el.symbol}) — click to set flask reagent color`}
-                        aria-pressed={isLocked}
-                        style={{
-                          gridColumn: col,
-                          gridRow: row,
-                          backgroundColor: isHighlighted
-                            ? meta?.accentHex || '#286BFF'
-                            : meta?.surfaceHex || '#20222D',
-                          borderColor: isLocked
-                            ? '#FFFFFF'
-                            : isPreview
-                            ? '#F4F1EA'
-                            : meta?.borderHex || 'rgba(255,255,255,0.12)',
-                        }}
-                        className="aspect-square rounded-[2px] border flex items-center justify-center text-[6px] sm:text-[7px] font-mono font-bold leading-none text-[#F4F1EA] cursor-pointer transition-transform duration-150 hover:scale-125 hover:z-10 focus-visible:outline-1 focus-visible:outline-white"
-                      >
-                        {el.symbol}
-                      </button>
-                    );
-                  })}
+          {/* Card 1: Chemistry Lab */}
+          <article className="group rounded-2xl bg-slate-950/60 backdrop-blur-md border border-white/12 hover:border-[#38BDF8]/60 p-5 sm:p-6 flex flex-col justify-between gap-5 transition-all duration-200 hover:-translate-y-0.5 shadow-[0_16px_44px_rgba(2,6,23,0.45)]">
+            <div className="space-y-3">
+              <div className="flex items-center justify-between">
+                <div className="w-10 h-10 rounded-xl bg-[#06B6D4]/20 border border-[#38BDF8]/40 flex items-center justify-center">
+                  <FlaskConical className="w-5 h-5 text-[#38BDF8]" />
                 </div>
+                <span className="font-mono text-[11px] text-[#7DD3FC] tabular-nums">
+                  118 Unsur · 75 Senyawa
+                </span>
+              </div>
+
+              <div className="space-y-1.5">
+                <h2 className="font-display text-xl font-bold text-[#F4F1EA]">Chemistry Lab</h2>
+                <p className="text-xs sm:text-sm text-[#CBD5E1] leading-relaxed">
+                  118 Unsur SPU, 75 Senyawa 3D, 20 Reaksi, Nuclear Lab, Titrasi, Detektif Kimia, dan Fosil.
+                </p>
+              </div>
+
+              <div className="text-[11px] font-mono text-[#94A3B8] pt-1">
+                Orbital 3D · PLTN &amp; Tokamak · Ruang Fase
               </div>
             </div>
 
-            {/* Foreground Interactive Erlenmeyer Flask (isolated at z-30, never blocked by tilted mini table) */}
-            <div className="relative z-30 pointer-events-auto -mt-8 sm:-mt-10 self-end mr-1 sm:mr-2 isolate">
-              <InteractiveErlenmeyerFlask
-                categoryId={activeElement.category}
-                elementSymbol={activeElement.symbol}
-                elementNameEn={activeElement.nameEn}
-                resetSignal={flaskResetSignal}
-                onSwirlStateChange={setFlaskSwirlActive}
-                onSwirlTrigger={handleFlaskSwirlTrigger}
-              />
+            <button
+              type="button"
+              onClick={() => onNavigate('chemistry')}
+              className="w-full min-h-[42px] px-4 py-2.5 rounded-xl bg-[#286BFF] hover:bg-[#1D57DC] text-white text-xs sm:text-sm font-bold flex items-center justify-between cursor-pointer transition-colors whitespace-nowrap"
+            >
+              <span>Buka Chemistry Lab</span>
+              <ArrowRight className="w-4 h-4 shrink-0 group-hover:translate-x-0.5 transition-transform" />
+            </button>
+          </article>
+
+          {/* Card 2: Physics Lab */}
+          <article className="group rounded-2xl bg-slate-950/60 backdrop-blur-md border border-white/12 hover:border-[#F59E0B]/60 p-5 sm:p-6 flex flex-col justify-between gap-5 transition-all duration-200 hover:-translate-y-0.5 shadow-[0_16px_44px_rgba(2,6,23,0.45)]">
+            <div className="space-y-3">
+              <div className="flex items-center justify-between">
+                <div className="w-10 h-10 rounded-xl bg-[#F59E0B]/20 border border-[#F59E0B]/40 flex items-center justify-center">
+                  <Wind className="w-5 h-5 text-[#FBBF24]" />
+                </div>
+                <span className="font-mono text-[11px] text-[#FCD34D] tabular-nums">
+                  5 Modul Fisika
+                </span>
+              </div>
+
+              <div className="space-y-1.5">
+                <h2 className="font-display text-xl font-bold text-[#F4F1EA]">Physics Lab</h2>
+                <p className="text-xs sm:text-sm text-[#CBD5E1] leading-relaxed">
+                  Aerodynamics 2D &amp; 3D Wind Tunnel, Optics, Gravity, Waves &amp; Electromagnetism.
+                </p>
+              </div>
+
+              <div className="text-[11px] font-mono text-[#94A3B8] pt-1">
+                Airfoil NACA Live · Lift &amp; Drag · Stall
+              </div>
             </div>
 
-            {/* Frosted Dark Caption Pill under the mini Periodic Table / Erlenmeyer flask */}
-            <div className="relative z-20 mt-2 max-w-full bg-[#05060B]/75 backdrop-blur-md px-3.5 py-1.5 rounded-full border border-white/10 text-center font-mono text-[11px] text-[#C8CCD9] tabular-nums shadow-[0_8px_24px_rgba(4,5,10,0.55)]">
-              <span className="text-[#F4F1EA] font-semibold">
-                {activeElement.atomicNumber} · {activeElement.symbol} · {activeElement.nameEn}
-              </span>
-              <span aria-hidden="true"> · </span>
-              <span>{activeCategory?.nameEn ?? activeElement.category}</span>
-              <span aria-hidden="true"> · </span>
-              <span
-                className="font-semibold transition-colors duration-500"
-                style={{ color: activeReagentPalette.meniscusHex }}
-              >
-                {flaskSwirlActive ? 'Swirling Reagent' : 'Click flask to swirl'}
-              </span>
+            <button
+              type="button"
+              onClick={() => onNavigate('physics', { physicsModule: 'wind-tunnel', windTunnelMode: '2d' })}
+              className="w-full min-h-[42px] px-4 py-2.5 rounded-xl bg-slate-900/90 hover:bg-[#F59E0B] border border-[#F59E0B]/50 text-[#FEF3C7] hover:text-slate-950 text-xs sm:text-sm font-bold flex items-center justify-between cursor-pointer transition-colors whitespace-nowrap"
+            >
+              <span>Buka Physics Lab</span>
+              <ArrowRight className="w-4 h-4 shrink-0 group-hover:translate-x-0.5 transition-transform" />
+            </button>
+          </article>
+
+          {/* Card 3: Periodic Monopoly */}
+          <article className="group rounded-2xl bg-slate-950/60 backdrop-blur-md border border-white/12 hover:border-[#A855F7]/60 p-5 sm:p-6 flex flex-col justify-between gap-5 transition-all duration-200 hover:-translate-y-0.5 shadow-[0_16px_44px_rgba(2,6,23,0.45)]">
+            <div className="space-y-3">
+              <div className="flex items-center justify-between">
+                <div className="w-10 h-10 rounded-xl bg-[#7029FF]/25 border border-[#A855F7]/45 flex items-center justify-center">
+                  <Box className="w-5 h-5 text-[#C084FC]" />
+                </div>
+                <span className="font-mono text-[11px] text-[#D8B4FE] tabular-nums">
+                  130 Petak 3D
+                </span>
+              </div>
+
+              <div className="space-y-1.5">
+                <h2 className="font-display text-xl font-bold text-[#F4F1EA]">Periodic Monopoly</h2>
+                <p className="text-xs sm:text-sm text-[#CBD5E1] leading-relaxed">
+                  3D Board Game (Mode Klasik &amp; AI) dengan lelang unsur, kuis kimia, dan ekonomi laboratorium.
+                </p>
+              </div>
+
+              <div className="text-[11px] font-mono text-[#94A3B8] pt-1 tabular-nums">
+                {savedSession
+                  ? `Sesi tersimpan · ${savedSession.teamCount} tim · Giliran ${savedSession.activeTeamName}`
+                  : 'Mode Klasik · Lawan AI · Online Sync'}
+              </div>
             </div>
+
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => onNavigate('monopoly', { monopolyAction: 'resume' })}
+                className="flex-1 min-h-[42px] px-4 py-2.5 rounded-xl bg-[#7029FF] hover:bg-[#5E1FE0] text-white text-xs sm:text-sm font-bold flex items-center justify-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap"
+              >
+                <Play className="w-3.5 h-3.5 fill-current shrink-0" />
+                <span>{savedSession ? 'Lanjutkan' : 'Mainkan 3D'}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => onNavigate('monopoly', { monopolyAction: 'new-game' })}
+                title="Mulai pertandingan baru"
+                aria-label="Mulai pertandingan Monopoly baru"
+                className="min-h-[42px] px-3 py-2.5 rounded-xl bg-slate-900/85 hover:bg-slate-800 border border-white/15 text-[#E2E8F0] text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap shrink-0"
+              >
+                <RotateCcw className="w-3.5 h-3.5 shrink-0" />
+                <span>Baru</span>
+              </button>
+            </div>
+          </article>
+        </section>
+
+        {/* FEATURED QUICK-LAUNCH HORIZONTAL STRIP */}
+        <section aria-label="Akses Cepat Simulasi Unggulan" className="space-y-2.5">
+          <div className="flex items-center justify-center gap-2 text-xs font-mono text-[#94A3B8]">
+            <Atom className="w-3.5 h-3.5 text-[#7DD3FC]" />
+            <span>Akses Cepat Lab Unggulan</span>
+          </div>
+
+          <div className="flex flex-wrap items-center justify-center gap-2">
+            {FEATURED_QUICK_LAUNCH.map((item) => {
+              const Icon = item.icon;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => onNavigate(item.tab, item.intent)}
+                  className="px-3.5 py-2 rounded-xl bg-slate-950/65 backdrop-blur-md border border-white/12 hover:border-[#38BDF8]/60 hover:bg-slate-900/85 text-xs font-semibold text-[#F4F1EA] inline-flex items-center gap-2 cursor-pointer transition-all duration-150 whitespace-nowrap shrink-0"
+                >
+                  <Icon className={`w-3.5 h-3.5 shrink-0 ${item.accentClass}`} />
+                  <span>{item.label}</span>
+                </button>
+              );
+            })}
           </div>
         </section>
       </main>
+
+      {/* Quiet Footer */}
+      <footer className="max-w-[1220px] mx-auto w-full pt-6 mt-4 border-t border-white/10 flex flex-wrap items-center justify-between gap-2 text-xs font-mono text-[#94A3B8]">
+        <span>© Akhdan Habibi Ramadhani</span>
+        <span>Nexus Science Lab 3D · Interactive STEM Observatory</span>
+      </footer>
     </div>
   );
 };

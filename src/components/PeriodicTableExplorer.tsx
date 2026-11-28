@@ -4,6 +4,7 @@ import {
   ChemicalElement,
   TemperatureUnit,
 } from '../types/game';
+import { HubLaunchIntent } from '../types/hub';
 import {
   CATEGORY_COLORS,
   ELEMENTS_BY_ID,
@@ -85,6 +86,10 @@ interface PeriodicTableExplorerProps {
   colorMode: BoardColorMode;
   onColorModeChange: (mode: BoardColorMode) => void;
   selectedBoardElementId?: number | null;
+  launchIntent?: HubLaunchIntent | null;
+  onLaunchIntentHandled?: () => void;
+  onActiveCategoryChange?: (categoryId: string | null) => void;
+  onHeavy3DChange?: (isHeavy3D: boolean) => void;
 }
 
 export interface PeriodicTableHighlightParams {
@@ -238,6 +243,10 @@ export const PeriodicTableExplorer: React.FC<PeriodicTableExplorerProps> = ({
   colorMode,
   onColorModeChange,
   selectedBoardElementId,
+  launchIntent = null,
+  onLaunchIntentHandled,
+  onActiveCategoryChange,
+  onHeavy3DChange,
 }) => {
   const [hoveredElement, setHoveredElement] = useState<ChemicalElement | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
@@ -268,10 +277,69 @@ export const PeriodicTableExplorer: React.FC<PeriodicTableExplorerProps> = ({
   >('none');
   const [molarMassInitialFormula, setMolarMassInitialFormula] = useState<string | null>(null);
   const [focusedCompoundId, setFocusedCompoundId] = useState<string | null>(null);
+  const [nuclearInitialSubTab, setNuclearInitialSubTab] = useState<'fusion' | 'pltn'>('fusion');
   const [isLabToolsMenuOpen, setIsLabToolsMenuOpen] = useState(false);
   const labToolsMenuRef = useRef<HTMLDivElement | null>(null);
   const [isVirtualLabsMenuOpen, setIsVirtualLabsMenuOpen] = useState(false);
   const virtualLabsMenuRef = useRef<HTMLDivElement | null>(null);
+
+  // Consume deep-link launch intents from the Nexus Science Hub search or Quick Launch strip
+  useEffect(() => {
+    if (!launchIntent) return;
+
+    if (launchIntent.elementAtomicNumber && ELEMENTS_BY_ID[launchIntent.elementAtomicNumber]) {
+      onSelectElement(ELEMENTS_BY_ID[launchIntent.elementAtomicNumber]);
+      setActiveTab(launchIntent.chemistryTab ?? 'properties');
+      setSelectedCategoryFilter(null);
+      setSelectedGroupFilter(null);
+      setPeriodFilter('all');
+      setBlockFilter('all');
+      setSearchQuery('');
+      setActiveToolModal('none');
+    } else if (launchIntent.compoundId) {
+      setFocusedCompoundId(launchIntent.compoundId);
+      setActiveTab('compounds');
+      setActiveToolModal('none');
+    } else if (launchIntent.chemistryTool) {
+      if (launchIntent.chemistryTool === 'nuclear_fusion') {
+        setNuclearInitialSubTab('fusion');
+        setActiveToolModal('nuclear_lab');
+      } else if (launchIntent.chemistryTool === 'nuclear_pltn') {
+        setNuclearInitialSubTab('pltn');
+        setActiveToolModal('nuclear_lab');
+      } else {
+        setActiveToolModal(launchIntent.chemistryTool);
+      }
+    } else if (launchIntent.chemistryTab) {
+      setActiveTab(launchIntent.chemistryTab);
+    }
+
+    onLaunchIntentHandled?.();
+  }, [launchIntent, onSelectElement, onLaunchIntentHandled]);
+
+  // Sync active SPU category filter / hovered / selected element category to global adaptive fluid background
+  useEffect(() => {
+    const activeCat =
+      selectedCategoryFilter ?? hoveredElement?.category ?? selectedElement.category ?? null;
+    onActiveCategoryChange?.(activeCat);
+  }, [selectedCategoryFilter, hoveredElement, selectedElement.category, onActiveCategoryChange]);
+
+  // Report heavy 3D WebGL activity so the root fluid background engages GPU Performance Guard
+  useEffect(() => {
+    const isHeavy3D =
+      activeTab === 'electrons' ||
+      activeTab === 'compounds' ||
+      activeToolModal === 'nuclear_lab' ||
+      activeToolModal === 'mystery_lab' ||
+      activeToolModal === 'titration_3d' ||
+      activeToolModal === 'phase_chamber' ||
+      activeToolModal === 'radiometric_lab' ||
+      activeToolModal === 'everyday_reactions';
+    onHeavy3DChange?.(isHeavy3D);
+    return () => {
+      onHeavy3DChange?.(false);
+    };
+  }, [activeTab, activeToolModal, onHeavy3DChange]);
 
   // Blind Periodic Table Memory Challenge ("Tantangan SPU") State — default scope: all 118 elements
   const [isBlindChallengeActive, setIsBlindChallengeActive] = useState(false);
@@ -763,11 +831,17 @@ export const PeriodicTableExplorer: React.FC<PeriodicTableExplorerProps> = ({
     );
   };
 
+  const hasInline3DCanvas = activeTab === 'electrons' || activeTab === 'compounds';
+
   return (
-    <div className="relative w-full h-full flex flex-col rounded-xl overflow-hidden bg-[#05060B]/28 text-[#F4F1EA] p-2 sm:p-2.5 border border-white/10">
+    <div
+      className={`relative w-full h-full flex flex-col rounded-2xl overflow-hidden text-[#F4F1EA] p-2 sm:p-3 border border-white/12 ${
+        hasInline3DCanvas ? 'bg-slate-950/65' : 'bg-slate-950/60 backdrop-blur-md'
+      }`}
+    >
       <div className="relative z-10 flex-1 flex flex-col gap-3 min-h-0">
       {/* Top Ptable Header Bar: Tabs + Search + Temperature Simulation */}
-      <div className="bg-[#10121B]/82 border border-white/10 rounded-xl p-2.5 flex flex-wrap items-center justify-between gap-2.5">
+      <div className="bg-slate-950/65 backdrop-blur-md border border-white/12 rounded-xl p-2.5 flex flex-wrap items-center justify-between gap-2.5">
         {/* 5 Navigation Tabs */}
         <div className="flex items-center bg-[#09090D] p-1 rounded-lg border border-white/10 gap-1 flex-wrap">
           {[
@@ -1853,7 +1927,11 @@ export const PeriodicTableExplorer: React.FC<PeriodicTableExplorerProps> = ({
 
       <NuclearLabModal
         isOpen={activeToolModal === 'nuclear_lab'}
-        onClose={() => setActiveToolModal('none')}
+        initialSubTab={nuclearInitialSubTab}
+        onClose={() => {
+          setActiveToolModal('none');
+          setNuclearInitialSubTab('fusion');
+        }}
       />
 
       <MysterySubstanceLab

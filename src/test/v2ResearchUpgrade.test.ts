@@ -140,6 +140,17 @@ import {
   parseChemicalFormula,
   wavelengthToRgbHex,
 } from '../components/chemistry-tools/chemistryToolsData';
+import {
+  FLUID_THEME_OPTIONS,
+  resolveFluidPalette,
+  searchScienceHub,
+} from '../types/hub';
+import {
+  AIRFOIL_PROFILES,
+  buildNacaAirfoilPoints,
+  computeAirfoilTelemetry,
+  evaluateAirfoilFlowField,
+} from '../components/physics-lab/aerodynamicsPhysics';
 
 describe('V2 Local Multiplayer Auction System', () => {
   function setupOwnedCleanElement() {
@@ -1588,6 +1599,74 @@ describe('Three Interactive 3D Chemistry Labs (Titration, Phase Chamber & Radiom
     expect(clusterAudit.partsCount).toBe(3);
     expect(clusterAudit.isGrounded).toBe(true);
     expect(clusterAudit.maxGap).toBeLessThanOrEqual(0);
+  });
+
+  it('resolves all 7 Fluid Color Palette themes and Auto-Adaptive tab/SPU category palettes', () => {
+    expect(FLUID_THEME_OPTIONS).toHaveLength(7);
+    expect(FLUID_THEME_OPTIONS[0].id).toBe('auto');
+
+    const emerald = resolveFluidPalette('emerald-lab', 'home', null);
+    const emeraldInPhys = resolveFluidPalette('emerald-lab', 'physics', 'Logam Alkali');
+    expect(emerald).toEqual(emeraldInPhys);
+    expect(emerald.primary).toMatch(/^#[0-9A-F]{6}$/i);
+
+    const homeAuto = resolveFluidPalette('auto', 'home', null);
+    const physicsAuto = resolveFluidPalette('auto', 'physics', null);
+    const monopolyAuto = resolveFluidPalette('auto', 'monopoly', null);
+    const alkaliAuto = resolveFluidPalette('auto', 'chemistry', 'Logam Alkali');
+    const nobleAuto = resolveFluidPalette('auto', 'chemistry', 'Gas Mulia');
+    const halogenAuto = resolveFluidPalette('auto', 'chemistry', 'Halogen');
+
+    expect(homeAuto.primary).not.toBe(physicsAuto.primary);
+    expect(physicsAuto.primary).not.toBe(monopolyAuto.primary);
+    expect(alkaliAuto.primary).not.toBe(nobleAuto.primary);
+    expect(halogenAuto.primary).not.toBe(nobleAuto.primary);
+  });
+
+  it('routes unified Nexus Science Hub search queries across labs, physics modules, compounds, and elements', () => {
+    const tokamak = searchScienceHub('Tokamak');
+    expect(tokamak.length).toBeGreaterThan(0);
+    expect(tokamak[0].tab).toBe('chemistry');
+    expect(tokamak[0].intent.chemistryTool).toBe('nuclear_fusion');
+
+    const wind = searchScienceHub('Wind Tunnel');
+    expect(wind.length).toBeGreaterThan(0);
+    expect(wind[0].tab).toBe('physics');
+    expect(wind[0].intent.physicsModule).toBe('wind-tunnel');
+
+    const titration = searchScienceHub('Titrasi');
+    expect(titration.some((r) => r.intent.chemistryTool === 'titration_3d')).toBe(true);
+
+    const fossil = searchScienceHub('Fosil');
+    expect(fossil.some((r) => r.intent.chemistryTool === 'radiometric_lab')).toBe(true);
+
+    const nacl = searchScienceHub('NaCl');
+    expect(nacl.some((r) => r.tab === 'chemistry' && r.intent.compoundId === 'nacl')).toBe(true);
+
+    const gold = searchScienceHub('Au');
+    expect(gold.some((r) => r.tab === 'chemistry' && r.intent.elementAtomicNumber === 79)).toBe(true);
+  });
+
+  it('computes realistic 2D NACA airfoil lift, drag, stall collapse, geometry, and velocity fields', () => {
+    expect(Object.keys(AIRFOIL_PROFILES)).toHaveLength(3);
+    const points = buildNacaAirfoilPoints('naca2412', 32);
+    expect(points.length).toBeGreaterThan(50);
+
+    const cruise = computeAirfoilTelemetry('naca2412', 45, 6);
+    const lowAoA = computeAirfoilTelemetry('naca2412', 45, 0);
+    const stalled = computeAirfoilTelemetry('naca2412', 45, 22);
+
+    expect(cruise.cl).toBeGreaterThan(lowAoA.cl);
+    expect(cruise.isStalled).toBe(false);
+    expect(cruise.reynoldsApprox).toBeGreaterThan(1e5);
+
+    expect(stalled.isStalled).toBe(true);
+    expect(stalled.cd).toBeGreaterThan(cruise.cd * 2);
+
+    const flow = evaluateAirfoilFlowField(340, 140, 320, 180, 180, 6, cruise.cl, false, 1.0);
+    expect(Number.isFinite(flow.vx)).toBe(true);
+    expect(Number.isFinite(flow.vy)).toBe(true);
+    expect(flow.speedRatio).toBeGreaterThan(0.2);
   });
 });
 
