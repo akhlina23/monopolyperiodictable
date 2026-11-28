@@ -52,6 +52,16 @@ import {
 } from '../components/chemistry-tools/everydayReactionsData';
 import { getReaction3DAssemblyAudit } from '../components/chemistry-tools/EverydayReactionScene3D';
 import {
+  WIRE_TERMINALS_15,
+  applySkillCheckResult,
+  createRandomSkillCheckLayout,
+  createShuffledRightTerminals,
+  evaluateCircularSkillCheckAngle,
+  evaluateFusionIgnition,
+  stepReactorPhysics,
+} from '../components/chemistry-tools/nuclear/nuclearPhysics';
+import { getTokamak3DAssemblyAudit } from '../components/chemistry-tools/nuclear/FusionTokamak3D';
+import {
   ATOMIC_THEORIES,
   computeNuclideStats,
   generateQuantumConfigForZ,
@@ -1236,6 +1246,104 @@ describe('Everyday Reactions Lab (20 Curated Reactions & Zero-Gap 3D Audit)', ()
     expect(end.ph).toBeCloseTo(7.0, 2);
     expect(end.needleAngleDeg).toBeCloseTo(82, 2);
     expect(end.zone).toBe('neutral');
+  });
+});
+
+describe('Nuclear Lab (Fusion 2D/3D Physics, PLTN Control Room & Repair Minigames)', () => {
+  it('evaluates D-T fusion ignition threshold, Coulomb repulsion, and 17.6 MeV yield accurately', () => {
+    const cold = evaluateFusionIgnition(40, 8.0);
+    expect(cold.canFuse).toBe(false);
+    expect(cold.energyYieldMeV).toBe(0);
+
+    const weakMagnet = evaluateFusionIgnition(160, 2.0);
+    expect(weakMagnet.canFuse).toBe(false);
+
+    const hotConfined = evaluateFusionIgnition(140, 10.0);
+    expect(hotConfined.canFuse).toBe(true);
+    expect(hotConfined.energyYieldMeV).toBeCloseTo(17.6, 2);
+    expect(hotConfined.massDefectU).toBeCloseTo(0.01888, 5);
+  });
+
+  it('simulates PLTN core heating, erratic server crash drift, generator cooling drop, and meltdown trigger', () => {
+    const base = {
+      isRunning: true,
+      coreTempC: 450,
+      powerOutputMW: 600,
+      coolantFlow: 70,
+      controlRodDepth: 55,
+      serverCrashed: false,
+      generatorOffline: false,
+      status: 'STABLE' as const,
+    };
+
+    // Generator offline drastically weakens electrical output and marks WARNING
+    const genDown = stepReactorPhysics({ ...base, generatorOffline: true }, 0.5);
+    expect(genDown.status).toBe('WARNING');
+    expect(genDown.powerOutputMW).toBeLessThan(200);
+
+    // Server crash causes erratic drift & pushes temp upward toward meltdown
+    let crashed: ReturnType<typeof stepReactorPhysics> = { ...base, serverCrashed: true };
+    for (let i = 0; i < 40; i++) {
+      crashed = stepReactorPhysics(crashed, 0.5, i * 0.4);
+    }
+    expect(crashed.coreTempC).toBeGreaterThan(base.coreTempC);
+    expect(crashed.controlRodDepth).toBeLessThan(base.controlRodDepth);
+    expect(crashed.coolantFlow).toBeLessThan(base.coolantFlow);
+
+    // Crossing 1200°C triggers MELTDOWN
+    const meltdown = stepReactorPhysics({ ...base, coreTempC: 1210, controlRodDepth: 0, coolantFlow: 0 }, 0.2);
+    expect(meltdown.status).toBe('MELTDOWN');
+  });
+
+  it('evaluates 360-degree Circular Skill-Check zones (Yellow=1 instant win, Green=3 hits, Gray=3 fails cooldown)', () => {
+    const layout = createRandomSkillCheckLayout(42);
+    const yellowMid = (layout.yellowStartDeg + layout.yellowSpanDeg / 2) % 360;
+    const greenEdge = (layout.greenStartDeg + 4) % 360;
+    const grayOpposite = (layout.greenStartDeg + 180) % 360;
+
+    expect(evaluateCircularSkillCheckAngle(yellowMid, layout)).toBe('yellow');
+    expect(evaluateCircularSkillCheckAngle(greenEdge, layout)).toBe('green');
+    expect(evaluateCircularSkillCheckAngle(grayOpposite, layout)).toBe('gray');
+
+    const init = { hits: 0, fails: 0, maxHits: 3, maxFails: 3, status: 'active' as const };
+    // Yellow immediately wins on 1st hit
+    expect(applySkillCheckResult(init, 'yellow').status).toBe('won');
+
+    // Green requires 3 hits to win
+    const g1 = applySkillCheckResult(init, 'green');
+    expect(g1.status).toBe('active');
+    const g2 = applySkillCheckResult(g1, 'green');
+    expect(g2.status).toBe('active');
+    const g3 = applySkillCheckResult(g2, 'green');
+    expect(g3.status).toBe('won');
+
+    // Gray fails 3 times -> triggers 30s cooldown state
+    const f1 = applySkillCheckResult(init, 'gray');
+    const f2 = applySkillCheckResult(f1, 'gray');
+    const f3 = applySkillCheckResult(f2, 'gray');
+    expect(f3.status).toBe('failed_cooldown');
+  });
+
+  it('provides 15 uniquely colored & badged wire pairs with valid right-hand shuffling and a grounded zero-gap 3D Tokamak', () => {
+    expect(WIRE_TERMINALS_15).toHaveLength(15);
+    const uniqueColors = new Set(WIRE_TERMINALS_15.map((w) => w.colorHex));
+    const uniqueBadges = new Set(WIRE_TERMINALS_15.map((w) => w.badge));
+    expect(uniqueColors.size).toBe(15);
+    expect(uniqueBadges.size).toBe(15);
+    expect(WIRE_TERMINALS_15[0].badge).toBe('01');
+    expect(WIRE_TERMINALS_15[14].badge).toBe('15');
+
+    const shuffled = createShuffledRightTerminals(99);
+    expect(shuffled).toHaveLength(15);
+    expect(shuffled.map((w) => w.id).sort((a, b) => a - b)).toEqual(
+      WIRE_TERMINALS_15.map((w) => w.id)
+    );
+    expect(shuffled.every((w, i) => w.id === i + 1)).toBe(false);
+
+    const tokamakAudit = getTokamak3DAssemblyAudit();
+    expect(tokamakAudit.partsCount).toBeGreaterThanOrEqual(5);
+    expect(tokamakAudit.isGrounded).toBe(true);
+    expect(tokamakAudit.maxGap).toBeLessThanOrEqual(0);
   });
 });
 
