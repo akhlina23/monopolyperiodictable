@@ -4,34 +4,50 @@ import {
   AlertTriangle,
   ArrowDown,
   ArrowUp,
+  Box,
   Cpu,
   Droplets,
+  Flame,
   Gauge,
+  Layers,
   PlugZap,
   Power,
   RotateCcw,
   ShieldAlert,
   Sliders,
   Thermometer,
+  Waves,
   Zap,
 } from 'lucide-react';
 import {
+  COOLANT_BOILING_POINT_C,
   ReactorPhysicsState,
+  WIRE_TERMINALS_7,
+  WireTerminalSpec,
+  createShuffledRightTerminals,
   stepReactorPhysics,
 } from './nuclearPhysics';
 import { ServerSkillCheckModal } from './ServerSkillCheckModal';
 import { GeneratorWireModal } from './GeneratorWireModal';
+import { PowerPlant3D } from './PowerPlant3D';
 import { soundManager } from '../../../utils/sound';
 
 interface NuclearPowerPlantTabProps {
   onNestedModalOpenChange?: (isOpen: boolean) => void;
 }
 
+type PlantViewMode = '2d' | '3d';
+
+const TOTAL_GEN_WIRES = WIRE_TERMINALS_7.length; // 7 pairs
+
 const INITIAL_REACTOR_STATE: ReactorPhysicsState = {
   isRunning: false,
   coreTempC: 32,
+  coolantTempC: 32,
+  coolantLevel: 100,
+  isBoiling: false,
   powerOutputMW: 0,
-  coolantFlow: 65,
+  coolantFlow: 70,
   controlRodDepth: 85,
   serverCrashed: false,
   generatorOffline: false,
@@ -41,11 +57,19 @@ const INITIAL_REACTOR_STATE: ReactorPhysicsState = {
 export const NuclearPowerPlantTab: React.FC<NuclearPowerPlantTabProps> = ({
   onNestedModalOpenChange,
 }) => {
+  const [plantViewMode, setPlantViewMode] = useState<PlantViewMode>('2d');
   const [reactor, setReactor] = useState<ReactorPhysicsState>(INITIAL_REACTOR_STATE);
   const [serverCrashTimerSec, setServerCrashTimerSec] = useState<number>(60);
   const [serverCooldownSec, setServerCooldownSec] = useState<number>(0);
   const [isSkillCheckOpen, setIsSkillCheckOpen] = useState<boolean>(false);
   const [isWireModalOpen, setIsWireModalOpen] = useState<boolean>(false);
+
+  // Lifted 7-Wire Generator Repair Minigame State (persists across modal close/reopen!)
+  const [shuffledRightTerminals, setShuffledRightTerminals] = useState<WireTerminalSpec[]>(() =>
+    createShuffledRightTerminals()
+  );
+  const [connectedWires, setConnectedWires] = useState<number[]>([]);
+
   const [eventLog, setEventLog] = useState<string>(
     'Reaktor dalam kondisi OFFLINE. Klik "Nyalakan Reaktor" untuk memulai pembangkitan daya.'
   );
@@ -53,10 +77,28 @@ export const NuclearPowerPlantTab: React.FC<NuclearPowerPlantTabProps> = ({
   const tickCountRef = useRef<number>(0);
   const secondsSinceLastEventRef = useRef<number>(0);
   const nextEventTargetSecRef = useRef<number>(22);
+  const generatorFinishTimeoutRef = useRef<number | null>(null);
+
+  const resetGeneratorWireState = () => {
+    if (generatorFinishTimeoutRef.current !== null) {
+      window.clearTimeout(generatorFinishTimeoutRef.current);
+      generatorFinishTimeoutRef.current = null;
+    }
+    setConnectedWires([]);
+    setShuffledRightTerminals(createShuffledRightTerminals());
+  };
 
   useEffect(() => {
     onNestedModalOpenChange?.(isSkillCheckOpen || isWireModalOpen);
   }, [isSkillCheckOpen, isWireModalOpen, onNestedModalOpenChange]);
+
+  useEffect(() => {
+    return () => {
+      if (generatorFinishTimeoutRef.current !== null) {
+        window.clearTimeout(generatorFinishTimeoutRef.current);
+      }
+    };
+  }, []);
 
   // Main PLTN Physics & Random Failure Tick (200ms smooth loop)
   useEffect(() => {
@@ -73,6 +115,12 @@ export const NuclearPowerPlantTab: React.FC<NuclearPowerPlantTabProps> = ({
           setIsSkillCheckOpen(false);
           setIsWireModalOpen(false);
           setEventLog('MELTDOWN! Suhu teras melampaui batas kritis 1200 °C!');
+        } else if (next.isBoiling && !prev.isBoiling) {
+          setEventLog(
+            `AIR PENDINGIN MENDIDIH (${Math.round(
+              next.coolantTempC
+            )}°C)! Level air mulai menguap — tambah Coolant Flow atau turunkan Control Rods!`
+          );
         }
         return next;
       });
@@ -116,8 +164,10 @@ export const NuclearPowerPlantTab: React.FC<NuclearPowerPlantTabProps> = ({
                 );
                 return { ...current, serverCrashed: true, status: 'WARNING' };
               } else {
+                // Brand-new generator failure -> generate fresh 7-wire puzzle
+                resetGeneratorWireState();
                 setEventLog(
-                  'GANGGUAN DAYA: Generator Offline! Output daya anjlok & kapasitas pendinginan melemah — sambungkan ulang 15 kabel!'
+                  'GANGGUAN DAYA: Generator Offline! Output daya anjlok & kapasitas pendinginan melemah — sambungkan ulang 7 pasang kabel!'
                 );
                 return { ...current, generatorOffline: true, status: 'WARNING' };
               }
@@ -134,10 +184,10 @@ export const NuclearPowerPlantTab: React.FC<NuclearPowerPlantTabProps> = ({
   const handleToggleReactor = () => {
     if (reactor.status === 'MELTDOWN') return;
     if (reactor.isRunning) {
-      // SCRAM Emergency Shutdown
       soundManager.play('payment');
       setIsSkillCheckOpen(false);
       setIsWireModalOpen(false);
+      resetGeneratorWireState();
       setReactor((prev) => ({
         ...prev,
         isRunning: false,
@@ -151,19 +201,20 @@ export const NuclearPowerPlantTab: React.FC<NuclearPowerPlantTabProps> = ({
       setServerCooldownSec(0);
       setEventLog('SCRAM DARURAT DIAKTIFKAN! Semua batang kendali diturunkan penuh (100%) untuk menghentikan fisi.');
     } else {
-      // Start Reactor
       soundManager.play('purchase');
       secondsSinceLastEventRef.current = 0;
       nextEventTargetSecRef.current = 20;
       setReactor((prev) => ({
         ...prev,
         isRunning: true,
-        coreTempC: Math.max(prev.coreTempC, 310),
-        controlRodDepth: 52,
-        coolantFlow: 68,
+        coreTempC: Math.max(prev.coreTempC, 270),
+        coolantTempC: Math.max(prev.coolantTempC, 128),
+        coolantLevel: Math.max(prev.coolantLevel, 100),
+        controlRodDepth: 58,
+        coolantFlow: 74,
         status: 'STABLE',
       }));
-      setEventLog('Reaktor PLTN AKTIF. Pantau suhu teras, output MW, aliran pendingin, dan posisi batang kendali.');
+      setEventLog('Reaktor PLTN AKTIF. Pantau suhu teras, air pendingin, level air, dan batang kendali.');
     }
   };
 
@@ -173,13 +224,17 @@ export const NuclearPowerPlantTab: React.FC<NuclearPowerPlantTabProps> = ({
     setIsWireModalOpen(false);
     setServerCrashTimerSec(60);
     setServerCooldownSec(0);
+    resetGeneratorWireState();
     secondsSinceLastEventRef.current = 0;
     setReactor({
       ...INITIAL_REACTOR_STATE,
       isRunning: true,
-      coreTempC: 310,
-      controlRodDepth: 55,
-      coolantFlow: 70,
+      coreTempC: 270,
+      coolantTempC: 128,
+      coolantLevel: 100,
+      isBoiling: false,
+      controlRodDepth: 58,
+      coolantFlow: 74,
       status: 'STABLE',
     });
     setEventLog('Reaktor berhasil dibangun ulang dan kembali beroperasi dalam kondisi STABIL.');
@@ -215,6 +270,10 @@ export const NuclearPowerPlantTab: React.FC<NuclearPowerPlantTabProps> = ({
   const handleDemoTriggerGenerator = () => {
     if (reactor.status === 'MELTDOWN') return;
     soundManager.play('alert');
+    // Reset wire puzzle only when transitioning into a new generator failure
+    if (!reactor.generatorOffline) {
+      resetGeneratorWireState();
+    }
     setReactor((prev) => ({
       ...prev,
       isRunning: true,
@@ -223,7 +282,7 @@ export const NuclearPowerPlantTab: React.FC<NuclearPowerPlantTabProps> = ({
       status: 'WARNING',
     }));
     setEventLog(
-      'DEMO GANGGUAN: Generator Offline aktif! Klik "Fix Generator" untuk membuka panel 15 kabel.'
+      'DEMO GANGGUAN: Generator Offline aktif! Klik "Fix Generator" untuk menyambung 7 pasang kabel.'
     );
   };
 
@@ -249,17 +308,34 @@ export const NuclearPowerPlantTab: React.FC<NuclearPowerPlantTabProps> = ({
     );
   };
 
-  const handleGeneratorRepaired = () => {
-    setIsWireModalOpen(false);
-    setReactor((prev) => ({
-      ...prev,
-      generatorOffline: false,
-      status: prev.serverCrashed ? 'WARNING' : 'STABLE',
-    }));
-    setEventLog('GENERATOR ONLINE! Semua 15 jalur daya tersambung, daya MW & pompa pendingin kembali 100%.');
+  const handleConnectWire = (wireId: number) => {
+    setConnectedWires((prev) => {
+      if (prev.includes(wireId)) return prev;
+      const next = [...prev, wireId];
+      if (next.length >= TOTAL_GEN_WIRES) {
+        if (generatorFinishTimeoutRef.current !== null) {
+          window.clearTimeout(generatorFinishTimeoutRef.current);
+        }
+        generatorFinishTimeoutRef.current = window.setTimeout(() => {
+          setIsWireModalOpen(false);
+          resetGeneratorWireState();
+          setReactor((r) => ({
+            ...r,
+            generatorOffline: false,
+            status: r.serverCrashed ? 'WARNING' : 'STABLE',
+          }));
+          setEventLog(
+            'GENERATOR ONLINE! Semua 7 pasang kabel daya tersambung, daya MW & pompa pendingin kembali 100%.'
+          );
+          generatorFinishTimeoutRef.current = null;
+        }, 450);
+      }
+      return next;
+    });
   };
 
   const tempRatio = Math.max(0, Math.min(1, (reactor.coreTempC - 32) / 1168));
+  const waterLevelPct = Math.max(0, Math.min(100, Math.round(reactor.coolantLevel)));
   const coreGlowHex =
     reactor.coreTempC >= 950
       ? '#EF4444'
@@ -278,17 +354,20 @@ export const NuclearPowerPlantTab: React.FC<NuclearPowerPlantTabProps> = ({
           ? 'bg-emerald-500/20 text-emerald-300 border-emerald-400/50'
           : 'bg-slate-700/40 text-slate-300 border-white/15';
 
+  // Dynamic 2D vessel water top Y (100% -> y=82, 0% -> y=218)
+  const vesselWaterTopY = 218 - (waterLevelPct / 100) * 136;
+
   return (
     <div className="relative flex-1 min-h-0 flex flex-col gap-3 overflow-y-auto p-3.5">
-      {/* TOP TELEMETRY GAUGE STRIP */}
-      <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5">
+      {/* TOP TELEMETRY GAUGE STRIP (Core Temp, Coolant Temp & Level, Power, Flow, Rods, Status) */}
+      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2">
         <div className="rounded-xl bg-[#0B0E17] border border-white/10 p-2.5">
           <div className="flex items-center justify-between text-[10px] font-bold uppercase tracking-wider text-[#94A3B8]">
             <span>Core Temp</span>
             <Thermometer className="w-3.5 h-3.5 text-[#FF8733]" />
           </div>
           <div
-            className={`mt-1 font-mono text-lg font-extrabold tabular-nums ${
+            className={`mt-1 font-mono text-base font-extrabold tabular-nums ${
               reactor.coreTempC >= 900
                 ? 'text-red-400'
                 : reactor.coreTempC >= 700
@@ -306,12 +385,60 @@ export const NuclearPowerPlantTab: React.FC<NuclearPowerPlantTabProps> = ({
           </div>
         </div>
 
+        {/* Coolant Temp & Boiling Water Level Gauge */}
+        <div
+          className={`rounded-xl border p-2.5 ${
+            reactor.isBoiling || waterLevelPct < 60
+              ? 'bg-amber-950/35 border-amber-500/45'
+              : 'bg-[#0B0E17] border-white/10'
+          }`}
+        >
+          <div className="flex items-center justify-between text-[10px] font-bold uppercase tracking-wider text-[#94A3B8]">
+            <span>Air Pendingin</span>
+            {reactor.isBoiling ? (
+              <Flame className="w-3.5 h-3.5 text-amber-400" />
+            ) : (
+              <Waves className="w-3.5 h-3.5 text-[#38BDF8]" />
+            )}
+          </div>
+          <div className="mt-1 flex items-baseline justify-between font-mono tabular-nums">
+            <span
+              className={`text-base font-extrabold ${
+                reactor.isBoiling ? 'text-amber-300' : 'text-[#7DD3FC]'
+              }`}
+            >
+              {Math.round(reactor.coolantTempC)}°C
+            </span>
+            <span
+              className={`text-[11px] font-bold ${
+                waterLevelPct < 45
+                  ? 'text-red-400'
+                  : waterLevelPct < 75
+                    ? 'text-amber-300'
+                    : 'text-emerald-300'
+              }`}
+            >
+              Lvl {waterLevelPct}%
+            </span>
+          </div>
+          <div className="mt-1 h-1.5 rounded-full bg-[#181D2D] overflow-hidden">
+            <div
+              className="h-full transition-all duration-200"
+              style={{
+                width: `${waterLevelPct}%`,
+                backgroundColor:
+                  waterLevelPct < 40 ? '#EF4444' : reactor.isBoiling ? '#F59E0B' : '#38BDF8',
+              }}
+            />
+          </div>
+        </div>
+
         <div className="rounded-xl bg-[#0B0E17] border border-white/10 p-2.5">
           <div className="flex items-center justify-between text-[10px] font-bold uppercase tracking-wider text-[#94A3B8]">
             <span>Power Output</span>
             <Zap className="w-3.5 h-3.5 text-[#FACC15]" />
           </div>
-          <div className="mt-1 font-mono text-lg font-extrabold text-[#FEF08A] tabular-nums">
+          <div className="mt-1 font-mono text-base font-extrabold text-[#FEF08A] tabular-nums">
             {reactor.powerOutputMW} MW
           </div>
           <div className="text-[10px] text-[#64748B] truncate">
@@ -324,11 +451,11 @@ export const NuclearPowerPlantTab: React.FC<NuclearPowerPlantTabProps> = ({
             <span>Coolant Flow</span>
             <Droplets className="w-3.5 h-3.5 text-[#38BDF8]" />
           </div>
-          <div className="mt-1 font-mono text-lg font-extrabold text-[#7DD3FC] tabular-nums">
+          <div className="mt-1 font-mono text-base font-extrabold text-[#7DD3FC] tabular-nums">
             {Math.round(reactor.coolantFlow)}%
           </div>
           <div className="text-[10px] text-[#64748B] truncate">
-            {reactor.generatorOffline ? 'Efektif 35% (Daya turun)' : 'Sirkulasi Primer'}
+            {reactor.generatorOffline ? 'Efektif 35% (Daya turun)' : 'Pompa Sirkulasi'}
           </div>
         </div>
 
@@ -337,7 +464,7 @@ export const NuclearPowerPlantTab: React.FC<NuclearPowerPlantTabProps> = ({
             <span>Control Rods</span>
             <Sliders className="w-3.5 h-3.5 text-[#A78BFA]" />
           </div>
-          <div className="mt-1 font-mono text-lg font-extrabold text-[#C4B5FD] tabular-nums">
+          <div className="mt-1 font-mono text-base font-extrabold text-[#C4B5FD] tabular-nums">
             {Math.round(reactor.controlRodDepth)}%
           </div>
           <div className="text-[10px] text-[#64748B] truncate">
@@ -345,12 +472,12 @@ export const NuclearPowerPlantTab: React.FC<NuclearPowerPlantTabProps> = ({
           </div>
         </div>
 
-        <div className="col-span-2 sm:col-span-1 rounded-xl bg-[#0B0E17] border border-white/10 p-2.5 flex flex-col justify-between">
+        <div className="rounded-xl bg-[#0B0E17] border border-white/10 p-2.5 flex flex-col justify-between">
           <div className="flex items-center justify-between text-[10px] font-bold uppercase tracking-wider text-[#94A3B8]">
             <span>Status</span>
             <Gauge className="w-3.5 h-3.5 text-[#CBD5E1]" />
           </div>
-          <div className="mt-1.5">
+          <div className="mt-1">
             <span
               className={`inline-flex items-center justify-center w-full py-1 rounded-md border font-mono text-xs font-extrabold tracking-wider ${statusBadgeClass}`}
             >
@@ -410,103 +537,214 @@ export const NuclearPowerPlantTab: React.FC<NuclearPowerPlantTabProps> = ({
               <button
                 type="button"
                 onClick={() => setIsWireModalOpen(true)}
-                className="px-3 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-400 text-[#09090D] text-xs font-extrabold cursor-pointer transition-colors shrink-0"
+                className="px-3 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-400 text-[#09090D] text-xs font-extrabold cursor-pointer transition-colors shrink-0 font-mono tabular-nums"
               >
-                Fix Generator
+                Fix Generator ({connectedWires.length}/{TOTAL_GEN_WIRES} Kabel)
               </button>
             </div>
           )}
         </div>
       )}
 
-      {/* MAIN CONTROL ROOM GRID: Reactor Cutaway + Operator Controls */}
+      {/* MAIN CONTROL ROOM GRID: Reactor Cutaway / 3D PLTN + Operator Controls */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-3.5 flex-1">
-        {/* LEFT: Live Animated Pressurized Water Reactor Cutaway SVG */}
-        <div className="lg:col-span-6 rounded-xl bg-[#07080F] border border-white/10 p-3 flex flex-col justify-between min-h-[260px]">
-          <div className="flex items-center justify-between text-[11px]">
-            <span className="font-bold text-[#E2E8F0]">Teras Reaktor PWR (Live Cutaway)</span>
-            <span className="font-mono text-[10px] text-[#94A3B8]">
-              ²³⁵U + ¹n → Fisi + Panas
-            </span>
+        {/* LEFT: Toggleable Cutaway 2D vs. Model 3D PLTN */}
+        <div className="lg:col-span-6 rounded-xl bg-[#07080F] border border-white/10 p-3 flex flex-col justify-between min-h-[300px] gap-2">
+          <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+            <div className="inline-flex rounded-lg bg-[#0D101B] border border-white/10 p-0.5 font-bold">
+              <button
+                type="button"
+                onClick={() => setPlantViewMode('2d')}
+                className={`px-2.5 py-1 rounded-md flex items-center gap-1.5 cursor-pointer transition-colors ${
+                  plantViewMode === '2d'
+                    ? 'bg-[#286BFF] text-white'
+                    : 'text-[#94A3B8] hover:text-white'
+                }`}
+              >
+                <Layers className="w-3.5 h-3.5" />
+                <span>Cutaway 2D</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setPlantViewMode('3d')}
+                className={`px-2.5 py-1 rounded-md flex items-center gap-1.5 cursor-pointer transition-colors ${
+                  plantViewMode === '3d'
+                    ? 'bg-[#286BFF] text-white'
+                    : 'text-[#94A3B8] hover:text-white'
+                }`}
+              >
+                <Box className="w-3.5 h-3.5" />
+                <span>Model 3D PLTN</span>
+              </button>
+            </div>
+
+            <div className="flex items-center gap-2 font-mono text-[10px] tabular-nums">
+              {reactor.isBoiling ? (
+                <span className="px-1.5 py-0.5 rounded bg-amber-500/20 border border-amber-400/40 text-amber-300 font-bold">
+                  MENDIDIH · UAP AKTIF
+                </span>
+              ) : (
+                <span className="text-[#94A3B8]">
+                  Didih ≥ {COOLANT_BOILING_POINT_C}°C
+                </span>
+              )}
+            </div>
           </div>
 
-          <svg viewBox="0 0 420 240" className="w-full h-56 my-1 select-none">
-            <defs>
-              <radialGradient id="coreHeatGlow" cx="50%" cy="60%" r="55%">
-                <stop offset="0%" stopColor={coreGlowHex} stopOpacity={0.35 + tempRatio * 0.55} />
-                <stop offset="100%" stopColor="#07080F" stopOpacity="0" />
-              </radialGradient>
-            </defs>
+          {/* Interactive Viewport: Cutaway 2D or Model 3D PLTN */}
+          <div className="relative w-full h-[250px] sm:h-[275px] rounded-lg overflow-hidden bg-[#07080F]">
+            {plantViewMode === '2d' ? (
+              <svg viewBox="0 0 420 245" className="w-full h-full select-none">
+                <defs>
+                  <radialGradient id="coreHeatGlow" cx="50%" cy="62%" r="55%">
+                    <stop offset="0%" stopColor={coreGlowHex} stopOpacity={0.35 + tempRatio * 0.55} />
+                    <stop offset="100%" stopColor="#07080F" stopOpacity="0" />
+                  </radialGradient>
+                  <clipPath id="pwrVesselWaterClip">
+                    <path d="M 124 80 L 296 80 L 296 184 C 296 208, 262 220, 210 220 C 158 220, 124 208, 124 184 Z" />
+                  </clipPath>
+                </defs>
 
-            <rect x="0" y="0" width="420" height="240" fill="#07080F" />
-            <circle cx="210" cy="142" r="105" fill="url(#coreHeatGlow)" />
+                <rect x="0" y="0" width="420" height="245" fill="#07080F" />
+                <circle cx="210" cy="144" r="108" fill="url(#coreHeatGlow)" />
 
-            {/* Containment Pressure Vessel */}
-            <path
-              d="M 118 42 L 302 42 L 302 186 C 302 214, 266 226, 210 226 C 154 226, 118 214, 118 186 Z"
-              fill="#0E1424"
-              stroke={reactor.coreTempC >= 850 ? '#EF4444' : '#475569'}
-              strokeWidth="4"
-            />
+                {/* Containment Pressure Vessel */}
+                <path
+                  d="M 118 42 L 302 42 L 302 186 C 302 214, 266 226, 210 226 C 154 226, 118 214, 118 186 Z"
+                  fill="#0E1424"
+                  stroke={reactor.coreTempC >= 850 ? '#EF4444' : '#475569'}
+                  strokeWidth="4"
+                />
 
-            {/* Primary Coolant Water Fill */}
-            <path
-              d="M 124 80 L 296 80 L 296 184 C 296 208, 262 220, 210 220 C 158 220, 124 208, 124 184 Z"
-              fill={reactor.coreTempC >= 850 ? '#991B1B' : '#0284C7'}
-              fillOpacity={0.22 + (reactor.coolantFlow / 100) * 0.32}
-            />
-
-            {/* Left Inlet & Right Outlet Coolant Pipes */}
-            <rect x="26" y="154" width="94" height="22" rx="4" fill="#1E293B" stroke="#38BDF8" strokeWidth="1.5" />
-            <text x="72" y="169" textAnchor="middle" fill="#7DD3FC" fontSize="9.5" fontWeight="700">
-              Air Dingin
-            </text>
-            <rect x="300" y="88" width="94" height="22" rx="4" fill="#1E293B" stroke="#F97316" strokeWidth="1.5" />
-            <text x="348" y="103" textAnchor="middle" fill="#FDBA74" fontSize="9.5" fontWeight="700">
-              Uap Turbin
-            </text>
-
-            {/* 5 Uranium-235 Fuel Rod Bundles (Fixed at bottom) */}
-            {[150, 180, 210, 240, 270].map((fx, i) => (
-              <rect
-                key={`fuel-${i}`}
-                x={fx - 6}
-                y="124"
-                width="12"
-                height="82"
-                rx="3"
-                fill={reactor.isRunning ? coreGlowHex : '#334155'}
-                fillOpacity={reactor.isRunning ? 0.82 : 0.45}
-                stroke="rgba(255,255,255,0.22)"
-                strokeWidth="1"
-              />
-            ))}
-
-            {/* 4 Movable Boron Control Rods (Depth 0% = top raised, 100% = fully inserted between fuel rods) */}
-            {[165, 195, 225, 255].map((rx, i) => {
-              const insertOffset = (reactor.controlRodDepth / 100) * 78;
-              return (
-                <g key={`rod-${i}`}>
+                {/* Dynamic Primary Coolant Water Level (drops as boiling evaporates!) */}
+                <g clipPath="url(#pwrVesselWaterClip)">
                   <rect
-                    x={rx - 4}
-                    y={30 + insertOffset}
-                    width="8"
-                    height="92"
-                    rx="2"
-                    fill="#94A3B8"
-                    stroke="#E2E8F0"
-                    strokeWidth="1.2"
+                    x="122"
+                    y={vesselWaterTopY}
+                    width="176"
+                    height={Math.max(0, 224 - vesselWaterTopY)}
+                    fill={
+                      reactor.coreTempC >= 850
+                        ? '#DC2626'
+                        : reactor.isBoiling
+                          ? '#0EA5E9'
+                          : '#0284C7'
+                    }
+                    fillOpacity={0.28 + (reactor.coolantFlow / 100) * 0.28}
                   />
+                  {/* Water Surface Meniscus Line */}
+                  {waterLevelPct > 2 && (
+                    <line
+                      x1="124"
+                      y1={vesselWaterTopY}
+                      x2="296"
+                      y2={vesselWaterTopY}
+                      stroke={reactor.isBoiling ? '#FDE68A' : '#7DD3FC'}
+                      strokeWidth="2.5"
+                      strokeDasharray={reactor.isBoiling ? '6 4' : undefined}
+                    />
+                  )}
                 </g>
-              );
-            })}
 
-            {/* Control Rod Drive Cap */}
-            <rect x="148" y="20" width="124" height="20" rx="5" fill="#1E293B" stroke="#64748B" strokeWidth="2" />
-            <text x="210" y="33" textAnchor="middle" fill="#CBD5E1" fontSize="9" fontWeight="700">
-              BATANG KENDALI ({Math.round(reactor.controlRodDepth)}%)
-            </text>
-          </svg>
+                {/* Rising Steam Bubbles & Vapor Plumes when Boiling or Core > 300°C */}
+                {(reactor.isBoiling || reactor.coreTempC > 300) && (
+                  <g>
+                    {[148, 174, 198, 222, 246, 268].map((bx, i) => {
+                      const riseOffset = ((tickCountRef.current * 4 + i * 21) % 70);
+                      const by = Math.max(54, vesselWaterTopY - 8 - riseOffset * 0.55);
+                      const inWaterY = Math.min(208, vesselWaterTopY + 12 + ((i * 19) % 45));
+                      return (
+                        <g key={`steam-${i}`}>
+                          {/* Boiling Bubble Inside Water */}
+                          {waterLevelPct > 12 && (
+                            <circle
+                              cx={bx}
+                              cy={inWaterY}
+                              r={reactor.isBoiling ? 4 : 2.6}
+                              fill="none"
+                              stroke="#BAE6FD"
+                              strokeWidth="1.4"
+                              opacity="0.75"
+                            />
+                          )}
+                          {/* Rising Vapor Puff Above Surface */}
+                          <circle
+                            cx={bx + (i % 2 === 0 ? -4 : 4)}
+                            cy={by}
+                            r={reactor.isBoiling ? 6 : 3.5}
+                            fill="#E2E8F0"
+                            opacity={reactor.isBoiling ? 0.32 : 0.16}
+                          />
+                        </g>
+                      );
+                    })}
+                  </g>
+                )}
+
+                {/* Left Inlet & Right Outlet Coolant Pipes */}
+                <rect x="26" y="154" width="94" height="22" rx="4" fill="#1E293B" stroke="#38BDF8" strokeWidth="1.5" />
+                <text x="72" y="169" textAnchor="middle" fill="#7DD3FC" fontSize="9.5" fontWeight="700">
+                  Air Dingin
+                </text>
+                <rect x="300" y="88" width="94" height="22" rx="4" fill="#1E293B" stroke="#F97316" strokeWidth="1.5" />
+                <text x="348" y="103" textAnchor="middle" fill="#FDBA74" fontSize="9.5" fontWeight="700">
+                  Uap Turbin
+                </text>
+
+                {/* 5 Uranium-235 Fuel Rod Bundles (Fixed at bottom) */}
+                {[150, 180, 210, 240, 270].map((fx, i) => (
+                  <rect
+                    key={`fuel-${i}`}
+                    x={fx - 6}
+                    y="124"
+                    width="12"
+                    height="82"
+                    rx="3"
+                    fill={reactor.isRunning ? coreGlowHex : '#334155'}
+                    fillOpacity={reactor.isRunning ? 0.85 : 0.45}
+                    stroke="rgba(255,255,255,0.22)"
+                    strokeWidth="1"
+                  />
+                ))}
+
+                {/* 4 Movable Boron Control Rods */}
+                {[165, 195, 225, 255].map((rx, i) => {
+                  const insertOffset = (reactor.controlRodDepth / 100) * 78;
+                  return (
+                    <g key={`rod-${i}`}>
+                      <rect
+                        x={rx - 4}
+                        y={30 + insertOffset}
+                        width="8"
+                        height="92"
+                        rx="2"
+                        fill="#94A3B8"
+                        stroke="#E2E8F0"
+                        strokeWidth="1.2"
+                      />
+                    </g>
+                  );
+                })}
+
+                {/* Control Rod Drive Cap */}
+                <rect x="148" y="18" width="124" height="20" rx="5" fill="#1E293B" stroke="#64748B" strokeWidth="2" />
+                <text x="210" y="31" textAnchor="middle" fill="#CBD5E1" fontSize="9" fontWeight="700">
+                  BATANG KENDALI ({Math.round(reactor.controlRodDepth)}%)
+                </text>
+
+                {/* Live Water Level & Coolant Temp Tag */}
+                <rect x="26" y="188" width="84" height="36" rx="5" fill="#0B1120" stroke="rgba(56,189,248,0.35)" />
+                <text x="68" y="203" textAnchor="middle" fill="#7DD3FC" fontSize="9" fontWeight="800" fontFamily="monospace">
+                  AIR: {waterLevelPct}%
+                </text>
+                <text x="68" y="217" textAnchor="middle" fill={reactor.isBoiling ? '#FCD34D' : '#CBD5E1'} fontSize="9" fontWeight="700" fontFamily="monospace">
+                  {Math.round(reactor.coolantTempC)}°C
+                </text>
+              </svg>
+            ) : (
+              <PowerPlant3D reactor={reactor} />
+            )}
+          </div>
 
           <div className="text-[11px] text-[#CBD5E1] bg-[#0C0F1A] border border-white/10 rounded-lg px-2.5 py-1.5 flex items-center gap-2">
             <AlertTriangle className="w-3.5 h-3.5 text-[#FF8733] shrink-0" />
@@ -618,7 +856,7 @@ export const NuclearPowerPlantTab: React.FC<NuclearPowerPlantTabProps> = ({
             </div>
           </div>
 
-          {/* Demo Crisis Triggers (Per Phase 1 Confirmed Preference) */}
+          {/* Demo Crisis Triggers */}
           <div className="pt-2.5 border-t border-white/10 space-y-1.5">
             <div className="flex items-center justify-between text-[10px] font-bold uppercase tracking-wider text-[#94A3B8]">
               <span>Uji Gangguan (Demo / Otomatis Aktif)</span>
@@ -654,11 +892,14 @@ export const NuclearPowerPlantTab: React.FC<NuclearPowerPlantTabProps> = ({
         onCooldownTriggered={handleServerCooldown}
       />
 
-      {/* NESTED MINIGAME 2: 15-WIRE GENERATOR REPAIR PANEL */}
+      {/* NESTED MINIGAME 2: 7-WIRE GENERATOR REPAIR PANEL (PERSISTENT STATE IN PARENT) */}
       <GeneratorWireModal
         isOpen={isWireModalOpen}
+        rightTerminals={shuffledRightTerminals}
+        connectedWireIds={connectedWires}
+        onConnectWire={handleConnectWire}
+        onResetWires={resetGeneratorWireState}
         onClose={() => setIsWireModalOpen(false)}
-        onRepaired={handleGeneratorRepaired}
       />
 
       {/* DRAMATIC MELTDOWN / EXPLOSION OVERLAY */}
@@ -680,9 +921,9 @@ export const NuclearPowerPlantTab: React.FC<NuclearPowerPlantTabProps> = ({
                 REAKTOR MELTDOWN!
               </h3>
               <p className="mt-2 text-xs text-red-200/90 leading-relaxed">
-                Suhu teras melampaui batas kritis ({Math.round(reactor.coreTempC)}°C) akibat
-                ketidakstabilan kendali atau kegagalan pendinginan. Segera reset fasilitas untuk
-                memulai ulang simulasi PLTN.
+                Suhu teras melampaui batas kritis ({Math.round(reactor.coreTempC)}°C, air pendingin{' '}
+                {waterLevelPct}%) akibat ketidakstabilan kendali atau penguapan pendingin. Segera
+                reset fasilitas untuk memulai ulang simulasi PLTN.
               </p>
             </div>
             <button

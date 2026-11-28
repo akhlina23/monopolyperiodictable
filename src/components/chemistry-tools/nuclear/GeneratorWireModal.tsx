@@ -1,43 +1,42 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { CheckCircle2, PlugZap, RotateCcw, X, Zap } from 'lucide-react';
-import {
-  WIRE_TERMINALS_15,
-  WireTerminalSpec,
-  createShuffledRightTerminals,
-} from './nuclearPhysics';
+import { WIRE_TERMINALS_7, WireTerminalSpec } from './nuclearPhysics';
 import { soundManager } from '../../../utils/sound';
 
 interface GeneratorWireModalProps {
   isOpen: boolean;
+  rightTerminals: WireTerminalSpec[];
+  connectedWireIds: number[];
+  onConnectWire: (wireId: number) => void;
+  onResetWires: () => void;
   onClose: () => void;
-  onRepaired: () => void;
 }
 
-const ROW_HEIGHT = 34;
-const PANEL_TOP_PAD = 18;
-const LEFT_X = 96;
-const RIGHT_X = 524;
+const TOTAL_WIRES = WIRE_TERMINALS_7.length; // 7 pairs
+const ROW_HEIGHT = 58;
+const PANEL_TOP_PAD = 24;
+const LEFT_X = 112;
+const RIGHT_X = 508;
 const SVG_WIDTH = 620;
-const SVG_HEIGHT = PANEL_TOP_PAD * 2 + WIRE_TERMINALS_15.length * ROW_HEIGHT;
+const SVG_HEIGHT = PANEL_TOP_PAD * 2 + TOTAL_WIRES * ROW_HEIGHT;
 
 function getRowCenterY(rowIdx: number): number {
   return PANEL_TOP_PAD + rowIdx * ROW_HEIGHT + ROW_HEIGHT / 2;
 }
 
 function buildCurvedWirePath(x1: number, y1: number, x2: number, y2: number): string {
-  const dx = Math.max(80, Math.abs(x2 - x1) * 0.45);
+  const dx = Math.max(85, Math.abs(x2 - x1) * 0.46);
   return `M ${x1} ${y1} C ${x1 + dx} ${y1}, ${x2 - dx} ${y2}, ${x2} ${y2}`;
 }
 
 export const GeneratorWireModal: React.FC<GeneratorWireModalProps> = ({
   isOpen,
+  rightTerminals,
+  connectedWireIds,
+  onConnectWire,
+  onResetWires,
   onClose,
-  onRepaired,
 }) => {
-  const [rightTerminals, setRightTerminals] = useState<WireTerminalSpec[]>(() =>
-    createShuffledRightTerminals()
-  );
-  const [connectedIds, setConnectedIds] = useState<Set<number>>(() => new Set());
   const [selectedLeftId, setSelectedLeftId] = useState<number | null>(null);
   const [dragState, setDragState] = useState<{
     leftId: number;
@@ -51,9 +50,11 @@ export const GeneratorWireModal: React.FC<GeneratorWireModalProps> = ({
 
   const svgRef = useRef<SVGSVGElement | null>(null);
 
+  const connectedSet = useMemo(() => new Set(connectedWireIds), [connectedWireIds]);
+
   const leftIndexById = useMemo(() => {
     const map = new Map<number, number>();
-    WIRE_TERMINALS_15.forEach((t, idx) => map.set(t.id, idx));
+    WIRE_TERMINALS_7.forEach((t, idx) => map.set(t.id, idx));
     return map;
   }, []);
 
@@ -63,20 +64,20 @@ export const GeneratorWireModal: React.FC<GeneratorWireModalProps> = ({
     return map;
   }, [rightTerminals]);
 
-  // Reset puzzle when opened
+  // Preserve connected wires when reopening; only clear transient drag/selection state
   useEffect(() => {
     if (!isOpen) return;
-    setRightTerminals(createShuffledRightTerminals());
-    setConnectedIds(new Set());
     setSelectedLeftId(null);
     setDragState(null);
     setIsErrorFlash(false);
     setStatusMessage(
-      'Hubungkan semua 15 kabel (01–15) berdasarkan warna & nomor untuk menyalakan ulang generator.'
+      connectedWireIds.length > 0 && connectedWireIds.length < TOTAL_WIRES
+        ? `Progres tersimpan (${connectedWireIds.length}/${TOTAL_WIRES} kabel). Lanjutkan menyambung kabel yang tersisa!`
+        : 'Hubungkan semua 7 pasang kabel (01–07) sesuai warna & nomor untuk menyalakan ulang generator.'
     );
-  }, [isOpen]);
+  }, [isOpen, connectedWireIds.length]);
 
-  // Escape closes nested modal only
+  // Escape closes nested modal only (progress persists in parent!)
   useEffect(() => {
     if (!isOpen) return undefined;
     const handleKey = (e: KeyboardEvent) => {
@@ -101,20 +102,18 @@ export const GeneratorWireModal: React.FC<GeneratorWireModalProps> = ({
   };
 
   const attemptConnect = (leftId: number, rightId: number) => {
-    if (connectedIds.has(leftId)) return;
+    if (connectedSet.has(leftId)) return;
     if (leftId === rightId) {
-      const next = new Set(connectedIds);
-      next.add(leftId);
-      setConnectedIds(next);
+      const nextCount = connectedWireIds.length + 1;
+      onConnectWire(leftId);
       setSelectedLeftId(null);
       setIsErrorFlash(false);
-      soundManager.play(next.size === 15 ? 'quizSuccess' : 'hop');
-      if (next.size === 15) {
-        setStatusMessage('15/15 KABEL TERHUBUNG! Generator PLTN kembali online!');
-        window.setTimeout(() => onRepaired(), 500);
+      soundManager.play(nextCount >= TOTAL_WIRES ? 'quizSuccess' : 'hop');
+      if (nextCount >= TOTAL_WIRES) {
+        setStatusMessage(`7/${TOTAL_WIRES} KABEL TERHUBUNG! Generator PLTN kembali online!`);
       } else {
         setStatusMessage(
-          `Kabel ${String(leftId).padStart(2, '0')} tersambung! (${next.size}/15 selesai)`
+          `Kabel ${String(leftId).padStart(2, '0')} tersambung! (${nextCount}/${TOTAL_WIRES} selesai)`
         );
       }
     } else {
@@ -130,7 +129,7 @@ export const GeneratorWireModal: React.FC<GeneratorWireModalProps> = ({
   };
 
   const handleLeftPointerDown = (e: React.PointerEvent, leftId: number) => {
-    if (connectedIds.has(leftId)) return;
+    if (connectedSet.has(leftId)) return;
     e.preventDefault();
     const pt = getSvgCoords(e.clientX, e.clientY);
     setSelectedLeftId(leftId);
@@ -147,10 +146,9 @@ export const GeneratorWireModal: React.FC<GeneratorWireModalProps> = ({
   const handleSvgPointerUp = (e: React.PointerEvent) => {
     if (!dragState) return;
     const pt = getSvgCoords(e.clientX, e.clientY);
-    // Check if dropped near any right terminal
-    if (pt.x >= RIGHT_X - 46) {
+    if (pt.x >= RIGHT_X - 54) {
       let nearestRight: WireTerminalSpec | null = null;
-      let minDist = 24;
+      let minDist = 34;
       rightTerminals.forEach((rt, idx) => {
         const cy = getRowCenterY(idx);
         const d = Math.abs(pt.y - cy);
@@ -171,12 +169,12 @@ export const GeneratorWireModal: React.FC<GeneratorWireModalProps> = ({
     attemptConnect(selectedLeftId, rightId);
   };
 
-  const handleResetWires = () => {
-    setRightTerminals(createShuffledRightTerminals());
-    setConnectedIds(new Set());
+  const handleManualReset = () => {
+    onResetWires();
     setSelectedLeftId(null);
     setDragState(null);
     setIsErrorFlash(false);
+    setStatusMessage('Panel kabel diacak ulang. Hubungkan kembali 7 pasang kabel (01–07).');
   };
 
   return (
@@ -184,7 +182,7 @@ export const GeneratorWireModal: React.FC<GeneratorWireModalProps> = ({
       className="fixed inset-0 z-[60] bg-black/80 flex items-center justify-center p-2 sm:p-4"
       role="dialog"
       aria-modal="true"
-      aria-label="Fix Generator 15-Wire Matching Panel"
+      aria-label="Fix Generator 7-Wire Matching Panel"
       onClick={onClose}
     >
       <div
@@ -197,21 +195,21 @@ export const GeneratorWireModal: React.FC<GeneratorWireModalProps> = ({
             <PlugZap className="w-4 h-4 text-amber-400 shrink-0" />
             <div className="min-w-0">
               <h3 className="text-sm font-display font-bold text-[#F4F1EA] truncate">
-                Fix Generator · Panel 15 Kabel Listrik (01–15)
+                Fix Generator · Panel 7 Kabel Listrik (01–07)
               </h3>
               <p className="text-[10px] text-amber-200/80 truncate">
-                Seret kabel atau klik terminal kiri → kanan sesuai nomor &amp; warna
+                Progres otomatis tersimpan saat modal ditutup untuk mengatur reaktor
               </p>
             </div>
           </div>
 
           <div className="flex items-center gap-2 shrink-0">
             <span className="font-mono text-xs font-extrabold px-2.5 py-1 rounded-md bg-[#0A0D16] border border-white/10 text-[#32C48D] tabular-nums">
-              {connectedIds.size} / 15
+              {connectedWireIds.length} / {TOTAL_WIRES}
             </span>
             <button
               type="button"
-              onClick={handleResetWires}
+              onClick={handleManualReset}
               title="Acak ulang kabel"
               className="p-1.5 rounded-lg bg-white/5 hover:bg-white/15 text-[#CBD5E1] cursor-pointer"
             >
@@ -228,9 +226,9 @@ export const GeneratorWireModal: React.FC<GeneratorWireModalProps> = ({
           </div>
         </div>
 
-        {/* Interactive 15-Wire SVG Electrical Junction Box */}
-        <div className="flex-1 overflow-y-auto p-3 bg-[#090B12] flex flex-col items-center">
-          <div className="w-full max-w-[650px] rounded-xl bg-[#0D101B] border border-white/12 p-2 shadow-inner">
+        {/* Interactive 7-Wire SVG Electrical Junction Box */}
+        <div className="flex-1 overflow-y-auto p-3.5 bg-[#090B12] flex flex-col items-center justify-center">
+          <div className="w-full max-w-[650px] rounded-xl bg-[#0D101B] border border-white/12 p-3 shadow-inner">
             <svg
               ref={svgRef}
               viewBox={`0 0 ${SVG_WIDTH} ${SVG_HEIGHT}`}
@@ -240,22 +238,39 @@ export const GeneratorWireModal: React.FC<GeneratorWireModalProps> = ({
               onPointerLeave={() => setDragState(null)}
             >
               {/* Dark metallic backplate rails */}
-              <rect x="6" y="6" width="96" height={SVG_HEIGHT - 12} rx="8" fill="#141928" stroke="rgba(255,255,255,0.08)" />
-              <rect x={SVG_WIDTH - 102} y="6" width="96" height={SVG_HEIGHT - 12} rx="8" fill="#141928" stroke="rgba(255,255,255,0.08)" />
+              <rect
+                x="6"
+                y="8"
+                width="112"
+                height={SVG_HEIGHT - 16}
+                rx="10"
+                fill="#141928"
+                stroke="rgba(255,255,255,0.08)"
+              />
+              <rect
+                x={SVG_WIDTH - 118}
+                y="8"
+                width="112"
+                height={SVG_HEIGHT - 16}
+                rx="10"
+                fill="#141928"
+                stroke="rgba(255,255,255,0.08)"
+              />
 
               {/* Already Connected Curved Wires */}
-              {Array.from(connectedIds).map((id) => {
+              {connectedWireIds.map((id) => {
                 const lIdx = leftIndexById.get(id) ?? 0;
                 const rIdx = rightIndexById.get(id) ?? 0;
-                const spec = WIRE_TERMINALS_15[lIdx];
+                const spec = WIRE_TERMINALS_7[lIdx];
+                if (!spec) return null;
                 const y1 = getRowCenterY(lIdx);
                 const y2 = getRowCenterY(rIdx);
                 const path = buildCurvedWirePath(LEFT_X, y1, RIGHT_X, y2);
                 return (
                   <g key={`wire-conn-${id}`}>
-                    <path d={path} fill="none" stroke="rgba(0,0,0,0.55)" strokeWidth="9" strokeLinecap="round" />
-                    <path d={path} fill="none" stroke={spec.colorHex} strokeWidth="5.5" strokeLinecap="round" />
-                    <path d={path} fill="none" stroke="rgba(255,255,255,0.3)" strokeWidth="1.5" strokeLinecap="round" />
+                    <path d={path} fill="none" stroke="rgba(0,0,0,0.6)" strokeWidth="12" strokeLinecap="round" />
+                    <path d={path} fill="none" stroke={spec.colorHex} strokeWidth="7.5" strokeLinecap="round" />
+                    <path d={path} fill="none" stroke="rgba(255,255,255,0.35)" strokeWidth="2" strokeLinecap="round" />
                   </g>
                 );
               })}
@@ -263,7 +278,8 @@ export const GeneratorWireModal: React.FC<GeneratorWireModalProps> = ({
               {/* Active Dragging Preview Wire */}
               {dragState && (() => {
                 const lIdx = leftIndexById.get(dragState.leftId) ?? 0;
-                const spec = WIRE_TERMINALS_15[lIdx];
+                const spec = WIRE_TERMINALS_7[lIdx];
+                if (!spec) return null;
                 const y1 = getRowCenterY(lIdx);
                 const path = buildCurvedWirePath(LEFT_X, y1, dragState.pointerX, dragState.pointerY);
                 return (
@@ -272,19 +288,26 @@ export const GeneratorWireModal: React.FC<GeneratorWireModalProps> = ({
                       d={path}
                       fill="none"
                       stroke={spec.colorHex}
-                      strokeWidth="6"
+                      strokeWidth="7.5"
                       strokeLinecap="round"
-                      strokeDasharray="8 4"
+                      strokeDasharray="10 5"
                     />
-                    <circle cx={dragState.pointerX} cy={dragState.pointerY} r="6.5" fill={spec.colorHex} stroke="#FFFFFF" strokeWidth="2" />
+                    <circle
+                      cx={dragState.pointerX}
+                      cy={dragState.pointerY}
+                      r="8"
+                      fill={spec.colorHex}
+                      stroke="#FFFFFF"
+                      strokeWidth="2.5"
+                    />
                   </g>
                 );
               })()}
 
-              {/* Left 15 Terminals (Ordered 01..15) */}
-              {WIRE_TERMINALS_15.map((term, idx) => {
+              {/* Left 7 Terminals (Ordered 01..07) */}
+              {WIRE_TERMINALS_7.map((term, idx) => {
                 const cy = getRowCenterY(idx);
-                const isDone = connectedIds.has(term.id);
+                const isDone = connectedSet.has(term.id);
                 const isSelected = selectedLeftId === term.id;
                 return (
                   <g
@@ -292,48 +315,44 @@ export const GeneratorWireModal: React.FC<GeneratorWireModalProps> = ({
                     className={isDone ? 'cursor-default' : 'cursor-grab active:cursor-grabbing'}
                     onPointerDown={(e) => handleLeftPointerDown(e, term.id)}
                   >
-                    {/* Terminal Housing */}
                     <rect
                       x="14"
-                      y={cy - 12}
-                      width="78"
-                      height="24"
-                      rx="6"
+                      y={cy - 18}
+                      width="92"
+                      height="36"
+                      rx="8"
                       fill={isSelected ? '#1E293B' : '#0B0F1A'}
                       stroke={isSelected ? '#FFFFFF' : isDone ? '#32C48D' : term.colorHex}
-                      strokeWidth={isSelected ? '2.2' : '1.4'}
+                      strokeWidth={isSelected ? '2.5' : '1.6'}
                     />
-                    {/* Color Swatch Bar */}
-                    <rect x="20" y={cy - 7} width="22" height="14" rx="3" fill={term.colorHex} />
-                    {/* Number Badge 01..15 */}
+                    <rect x="22" y={cy - 10} width="32" height="20" rx="4" fill={term.colorHex} />
                     <text
-                      x="64"
-                      y={cy + 4}
+                      x="78"
+                      y={cy + 5}
                       textAnchor="middle"
                       fill="#F4F1EA"
-                      fontSize="11.5"
+                      fontSize="14"
                       fontWeight="800"
                       fontFamily="monospace"
                     >
                       {term.badge}
                     </text>
-                    {/* Copper Connector Pin */}
                     <circle
                       cx={LEFT_X}
                       cy={cy}
-                      r="6.5"
+                      r="8.5"
                       fill={isDone ? term.colorHex : '#334155'}
                       stroke={term.colorHex}
-                      strokeWidth="2.5"
+                      strokeWidth="3"
                     />
                   </g>
                 );
               })}
 
-              {/* Right 15 Terminals (Shuffled) */}
+              {/* Right 7 Terminals (Shuffled) */}
               {rightTerminals.map((term, idx) => {
                 const cy = getRowCenterY(idx);
-                const isDone = connectedIds.has(term.id);
+                const isDone = connectedSet.has(term.id);
                 const isTargetHighlight = selectedLeftId !== null && !isDone;
                 return (
                   <g
@@ -341,40 +360,36 @@ export const GeneratorWireModal: React.FC<GeneratorWireModalProps> = ({
                     className={isDone ? 'cursor-default' : 'cursor-pointer'}
                     onClick={() => handleRightClick(term.id)}
                   >
-                    {/* Copper Receiver Pin */}
                     <circle
                       cx={RIGHT_X}
                       cy={cy}
-                      r="6.5"
+                      r="8.5"
                       fill={isDone ? term.colorHex : '#334155'}
                       stroke={term.colorHex}
-                      strokeWidth="2.5"
+                      strokeWidth="3"
                     />
-                    {/* Terminal Housing */}
                     <rect
-                      x={RIGHT_X + 4}
-                      y={cy - 12}
-                      width="78"
-                      height="24"
-                      rx="6"
+                      x={RIGHT_X + 6}
+                      y={cy - 18}
+                      width="92"
+                      height="36"
+                      rx="8"
                       fill={isTargetHighlight ? '#172034' : '#0B0F1A'}
                       stroke={isDone ? '#32C48D' : term.colorHex}
-                      strokeWidth="1.4"
+                      strokeWidth="1.6"
                     />
-                    {/* Number Badge 01..15 */}
                     <text
-                      x={RIGHT_X + 28}
-                      y={cy + 4}
+                      x={RIGHT_X + 32}
+                      y={cy + 5}
                       textAnchor="middle"
                       fill="#F4F1EA"
-                      fontSize="11.5"
+                      fontSize="14"
                       fontWeight="800"
                       fontFamily="monospace"
                     >
                       {term.badge}
                     </text>
-                    {/* Color Swatch Bar */}
-                    <rect x={RIGHT_X + 52} y={cy - 7} width="22" height="14" rx="3" fill={term.colorHex} />
+                    <rect x={RIGHT_X + 58} y={cy - 10} width="32" height="20" rx="4" fill={term.colorHex} />
                   </g>
                 );
               })}
@@ -385,7 +400,7 @@ export const GeneratorWireModal: React.FC<GeneratorWireModalProps> = ({
         {/* Footer Status */}
         <div
           className={`px-4 py-2.5 border-t text-xs font-semibold flex items-center justify-between gap-2 shrink-0 ${
-            connectedIds.size === 15
+            connectedWireIds.length >= TOTAL_WIRES
               ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-200'
               : isErrorFlash
                 ? 'bg-red-500/15 border-red-500/40 text-red-200'
@@ -393,7 +408,7 @@ export const GeneratorWireModal: React.FC<GeneratorWireModalProps> = ({
           }`}
         >
           <div className="flex items-center gap-2 min-w-0">
-            {connectedIds.size === 15 ? (
+            {connectedWireIds.length >= TOTAL_WIRES ? (
               <CheckCircle2 className="w-4 h-4 shrink-0 text-emerald-400" />
             ) : (
               <Zap className="w-4 h-4 shrink-0 text-amber-400" />

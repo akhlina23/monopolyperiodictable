@@ -52,15 +52,19 @@ import {
 } from '../components/chemistry-tools/everydayReactionsData';
 import { getReaction3DAssemblyAudit } from '../components/chemistry-tools/EverydayReactionScene3D';
 import {
-  WIRE_TERMINALS_15,
+  COOLANT_BOILING_POINT_C,
+  INITIAL_FUSION_PLASMA_STATE,
+  WIRE_TERMINALS_7,
   applySkillCheckResult,
   createRandomSkillCheckLayout,
   createShuffledRightTerminals,
   evaluateCircularSkillCheckAngle,
   evaluateFusionIgnition,
+  stepFusionPlasma,
   stepReactorPhysics,
 } from '../components/chemistry-tools/nuclear/nuclearPhysics';
 import { getTokamak3DAssemblyAudit } from '../components/chemistry-tools/nuclear/FusionTokamak3D';
+import { getPowerPlant3DAssemblyAudit } from '../components/chemistry-tools/nuclear/PowerPlant3D';
 import {
   ATOMIC_THEORIES,
   computeNuclideStats,
@@ -1249,8 +1253,8 @@ describe('Everyday Reactions Lab (20 Curated Reactions & Zero-Gap 3D Audit)', ()
   });
 });
 
-describe('Nuclear Lab (Fusion 2D/3D Physics, PLTN Control Room & Repair Minigames)', () => {
-  it('evaluates D-T fusion ignition threshold, Coulomb repulsion, and 17.6 MeV yield accurately', () => {
+describe('Nuclear Lab (Fusion Escalation & Instability, PLTN Boiling & 3D, 7-Wire Minigame)', () => {
+  it('evaluates D-T fusion ignition threshold, escalating chain, instability climb, stabilization, and plasma quench', () => {
     const cold = evaluateFusionIgnition(40, 8.0);
     expect(cold.canFuse).toBe(false);
     expect(cold.energyYieldMeV).toBe(0);
@@ -1262,12 +1266,42 @@ describe('Nuclear Lab (Fusion 2D/3D Physics, PLTN Control Room & Repair Minigame
     expect(hotConfined.canFuse).toBe(true);
     expect(hotConfined.energyYieldMeV).toBeCloseTo(17.6, 2);
     expect(hotConfined.massDefectU).toBeCloseTo(0.01888, 5);
+
+    // Escalating chain increases plasma density, fusionCount, and MW output over time
+    let plasma = { ...INITIAL_FUSION_PLASMA_STATE, isIgnited: true };
+    for (let i = 0; i < 30; i++) {
+      plasma = stepFusionPlasma(plasma, 150, 11.5, 0.2).next;
+    }
+    expect(plasma.isIgnited).toBe(true);
+    expect(plasma.fusionCount).toBeGreaterThan(5);
+    expect(plasma.plasmaDensity).toBeGreaterThan(0.5);
+    expect(plasma.fusionPowerMW).toBeGreaterThan(250);
+    expect(plasma.instabilityPct).toBeLessThan(60);
+
+    // Insufficient magnetic field (low Tesla at high heat) destabilizes and triggers Plasma Quench
+    let unstable = { ...plasma };
+    let quenchedTriggered = false;
+    for (let i = 0; i < 60; i++) {
+      const res = stepFusionPlasma(unstable, 210, 4.5, 0.2);
+      unstable = res.next;
+      if (res.justQuenched) {
+        quenchedTriggered = true;
+        break;
+      }
+    }
+    expect(quenchedTriggered).toBe(true);
+    expect(unstable.quenched).toBe(true);
+    expect(unstable.isIgnited).toBe(false);
+    expect(unstable.fusionPowerMW).toBe(0);
   });
 
-  it('simulates PLTN core heating, erratic server crash drift, generator cooling drop, and meltdown trigger', () => {
+  it('simulates PLTN core heating, coolant boiling/evaporation, refill recovery, crisis drift, and meltdown trigger', () => {
     const base = {
       isRunning: true,
-      coreTempC: 450,
+      coreTempC: 460,
+      coolantTempC: 185,
+      coolantLevel: 100,
+      isBoiling: false,
       powerOutputMW: 600,
       coolantFlow: 70,
       controlRodDepth: 55,
@@ -1280,6 +1314,34 @@ describe('Nuclear Lab (Fusion 2D/3D Physics, PLTN Control Room & Repair Minigame
     const genDown = stepReactorPhysics({ ...base, generatorOffline: true }, 0.5);
     expect(genDown.status).toBe('WARNING');
     expect(genDown.powerOutputMW).toBeLessThan(200);
+
+    // Hot core + low coolant flow boils coolant >= 220°C and evaporates water level downward
+    let boilingState: ReturnType<typeof stepReactorPhysics> = {
+      ...base,
+      coreTempC: 520,
+      coolantFlow: 15,
+      controlRodDepth: 35,
+    };
+    for (let i = 0; i < 15; i++) {
+      boilingState = stepReactorPhysics(boilingState, 0.3);
+    }
+    expect(boilingState.status).not.toBe('MELTDOWN');
+    expect(boilingState.coolantTempC).toBeGreaterThanOrEqual(COOLANT_BOILING_POINT_C);
+    expect(boilingState.isBoiling).toBe(true);
+    expect(boilingState.coolantLevel).toBeLessThan(92);
+
+    // Lowering control rods & boosting coolant flow cools water below boiling and refills water level
+    let recoveryState: ReturnType<typeof stepReactorPhysics> = {
+      ...boilingState,
+      controlRodDepth: 95,
+      coolantFlow: 100,
+    };
+    const lowLevel = recoveryState.coolantLevel;
+    for (let i = 0; i < 40; i++) {
+      recoveryState = stepReactorPhysics(recoveryState, 0.3);
+    }
+    expect(recoveryState.coolantTempC).toBeLessThan(COOLANT_BOILING_POINT_C);
+    expect(recoveryState.coolantLevel).toBeGreaterThan(lowLevel);
 
     // Server crash causes erratic drift & pushes temp upward toward meltdown
     let crashed: ReturnType<typeof stepReactorPhysics> = { ...base, serverCrashed: true };
@@ -1306,10 +1368,8 @@ describe('Nuclear Lab (Fusion 2D/3D Physics, PLTN Control Room & Repair Minigame
     expect(evaluateCircularSkillCheckAngle(grayOpposite, layout)).toBe('gray');
 
     const init = { hits: 0, fails: 0, maxHits: 3, maxFails: 3, status: 'active' as const };
-    // Yellow immediately wins on 1st hit
     expect(applySkillCheckResult(init, 'yellow').status).toBe('won');
 
-    // Green requires 3 hits to win
     const g1 = applySkillCheckResult(init, 'green');
     expect(g1.status).toBe('active');
     const g2 = applySkillCheckResult(g1, 'green');
@@ -1317,26 +1377,25 @@ describe('Nuclear Lab (Fusion 2D/3D Physics, PLTN Control Room & Repair Minigame
     const g3 = applySkillCheckResult(g2, 'green');
     expect(g3.status).toBe('won');
 
-    // Gray fails 3 times -> triggers 30s cooldown state
     const f1 = applySkillCheckResult(init, 'gray');
     const f2 = applySkillCheckResult(f1, 'gray');
     const f3 = applySkillCheckResult(f2, 'gray');
     expect(f3.status).toBe('failed_cooldown');
   });
 
-  it('provides 15 uniquely colored & badged wire pairs with valid right-hand shuffling and a grounded zero-gap 3D Tokamak', () => {
-    expect(WIRE_TERMINALS_15).toHaveLength(15);
-    const uniqueColors = new Set(WIRE_TERMINALS_15.map((w) => w.colorHex));
-    const uniqueBadges = new Set(WIRE_TERMINALS_15.map((w) => w.badge));
-    expect(uniqueColors.size).toBe(15);
-    expect(uniqueBadges.size).toBe(15);
-    expect(WIRE_TERMINALS_15[0].badge).toBe('01');
-    expect(WIRE_TERMINALS_15[14].badge).toBe('15');
+  it('provides 7 uniquely colored & badged wire pairs (01-07) with valid shuffling and zero-gap 3D Tokamak & 3D PLTN assemblies', () => {
+    expect(WIRE_TERMINALS_7).toHaveLength(7);
+    const uniqueColors = new Set(WIRE_TERMINALS_7.map((w) => w.colorHex));
+    const uniqueBadges = new Set(WIRE_TERMINALS_7.map((w) => w.badge));
+    expect(uniqueColors.size).toBe(7);
+    expect(uniqueBadges.size).toBe(7);
+    expect(WIRE_TERMINALS_7[0].badge).toBe('01');
+    expect(WIRE_TERMINALS_7[6].badge).toBe('07');
 
     const shuffled = createShuffledRightTerminals(99);
-    expect(shuffled).toHaveLength(15);
+    expect(shuffled).toHaveLength(7);
     expect(shuffled.map((w) => w.id).sort((a, b) => a - b)).toEqual(
-      WIRE_TERMINALS_15.map((w) => w.id)
+      WIRE_TERMINALS_7.map((w) => w.id)
     );
     expect(shuffled.every((w, i) => w.id === i + 1)).toBe(false);
 
@@ -1344,6 +1403,11 @@ describe('Nuclear Lab (Fusion 2D/3D Physics, PLTN Control Room & Repair Minigame
     expect(tokamakAudit.partsCount).toBeGreaterThanOrEqual(5);
     expect(tokamakAudit.isGrounded).toBe(true);
     expect(tokamakAudit.maxGap).toBeLessThanOrEqual(0);
+
+    const pltnAudit = getPowerPlant3DAssemblyAudit();
+    expect(pltnAudit.partsCount).toBeGreaterThanOrEqual(10);
+    expect(pltnAudit.isGrounded).toBe(true);
+    expect(pltnAudit.maxGap).toBeLessThanOrEqual(0);
   });
 });
 

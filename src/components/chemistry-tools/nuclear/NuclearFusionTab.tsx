@@ -1,6 +1,21 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Atom, Box, Flame, Magnet, Sparkles, Zap } from 'lucide-react';
-import { evaluateFusionIgnition } from './nuclearPhysics';
+import {
+  Activity,
+  AlertTriangle,
+  Atom,
+  Box,
+  Flame,
+  Magnet,
+  RotateCcw,
+  Sparkles,
+  Zap,
+} from 'lucide-react';
+import {
+  FusionPlasmaState,
+  INITIAL_FUSION_PLASMA_STATE,
+  evaluateFusionIgnition,
+  stepFusionPlasma,
+} from './nuclearPhysics';
 import { FusionTokamak3D } from './FusionTokamak3D';
 import { playCompoundReactionSound, soundManager } from '../../../utils/sound';
 
@@ -8,46 +23,130 @@ type FusionViewMode = '2d' | '3d';
 
 interface CanvasFusionAnim {
   phase: 'idle' | 'approach' | 'repel' | 'fuse';
-  t: number; // elapsed sec in current phase
+  t: number;
+}
+
+interface ActiveChainBurst {
+  x: number;
+  y: number;
+  age: number;
+  maxAge: number;
+  angle: number;
 }
 
 export const NuclearFusionTab: React.FC = () => {
   const [viewMode, setViewMode] = useState<FusionViewMode>('2d');
-  const [plasmaTempMK, setPlasmaTempMK] = useState<number>(115);
+  const [plasmaTempMK, setPlasmaTempMK] = useState<number>(125);
   const [magneticFieldT, setMagneticFieldT] = useState<number>(8.5);
   const [triggerId, setTriggerId] = useState<number>(0);
-  const [fusionCount, setFusionCount] = useState<number>(0);
+  const [plasmaState, setPlasmaState] = useState<FusionPlasmaState>(INITIAL_FUSION_PLASMA_STATE);
   const [lastEventNote, setLastEventNote] = useState<string>(
-    'Atur Suhu Plasma & Medan Magnet lalu klik "Picu Fusi" untuk menguji tumbukan Deuterium + Tritium.'
+    'Atur Suhu Plasma (≥ 100 Juta K) & Medan Magnet (≥ 4,0 T) lalu klik "Picu Fusi" untuk menyalakan reaksi berantai.'
   );
 
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const animRef = useRef<CanvasFusionAnim>({ phase: 'idle', t: 0 });
+  const plasmaRef = useRef<FusionPlasmaState>(INITIAL_FUSION_PLASMA_STATE);
+  const burstsRef = useRef<ActiveChainBurst[]>([]);
+  const quenchFlashRef = useRef<number>(0);
 
   const ignition = useMemo(
     () => evaluateFusionIgnition(plasmaTempMK, magneticFieldT),
     [plasmaTempMK, magneticFieldT]
   );
 
+  // Escalating & Unstable Fusion Plasma Simulation Tick (100ms cadence)
+  useEffect(() => {
+    const interval = window.setInterval(() => {
+      const prev = plasmaRef.current;
+      if (!prev.isIgnited && prev.instabilityPct <= 0 && prev.fusionPowerMW <= 0 && !prev.quenched) {
+        return;
+      }
+
+      const { next, newFusions, justQuenched } = stepFusionPlasma(
+        prev,
+        plasmaTempMK,
+        magneticFieldT,
+        0.1
+      );
+      plasmaRef.current = next;
+      setPlasmaState(next);
+
+      if (newFusions > 0 && burstsRef.current.length < 16) {
+        for (let k = 0; k < Math.min(3, newFusions); k++) {
+          burstsRef.current.push({
+            x: (Math.random() - 0.5) * 1.15,
+            y: (Math.random() - 0.5) * 0.72,
+            age: 0,
+            maxAge: 1.35 + Math.random() * 0.45,
+            angle: Math.random() * Math.PI * 2,
+          });
+        }
+      }
+
+      if (justQuenched) {
+        quenchFlashRef.current = 1.0;
+        soundManager.play('alert');
+        setLastEventNote(
+          `PLASMA DISRUPTION / QUENCH! Medan magnet (${magneticFieldT.toFixed(
+            1
+          )} T) terlalu lemah untuk menahan tekanan plasma ${plasmaTempMK} Juta K (butuh ≥ ${next.requiredFieldT.toFixed(
+            1
+          )} T). Naikkan Tesla lalu picu ulang!`
+        );
+      } else if (next.isIgnited && next.instabilityPct >= 70 && prev.instabilityPct < 70) {
+        soundManager.play('alert');
+        setLastEventNote(
+          `PERINGATAN INSTABILITAS (${Math.round(
+            next.instabilityPct
+          )}%)! Percikan plasma menyentuh dinding tokamak — segera naikkan Medan Magnet ≥ ${next.requiredFieldT.toFixed(
+            1
+          )} T!`
+        );
+      }
+    }, 100);
+
+    return () => window.clearInterval(interval);
+  }, [plasmaTempMK, magneticFieldT]);
+
   const handleTriggerFusion = () => {
     setTriggerId((v) => v + 1);
     animRef.current = { phase: 'approach', t: 0 };
+
     if (ignition.canFuse) {
-      setFusionCount((c) => c + 1);
+      const nextState: FusionPlasmaState = {
+        ...plasmaRef.current,
+        isIgnited: true,
+        quenched: false,
+        fusionCount: plasmaRef.current.fusionCount + 1,
+        plasmaDensity: Math.max(plasmaRef.current.plasmaDensity, 0.34),
+        instabilityPct: plasmaRef.current.quenched ? 18 : plasmaRef.current.instabilityPct,
+      };
+      plasmaRef.current = nextState;
+      setPlasmaState(nextState);
       setLastEventNote(
-        `FUSI BERHASIL! ²₁H + ³₁H → ⁴₂He + ¹₀n melepaskan +17,6 MeV (defek massa 0,01888 sma).`
+        `FUSI MENYALA! Reaksi berantai D–T terus meningkat — pantau meter Instabilitas & jaga Medan Magnet ≥ ${nextState.requiredFieldT.toFixed(
+          1
+        )} T agar tidak terjadi Plasma Quench!`
       );
       playCompoundReactionSound('combustion_flame');
       soundManager.play('income');
     } else {
-      setLastEventNote(
-        `TOLAKAN COULOMB! ${ignition.reasonId}`
-      );
+      setLastEventNote(`TOLAKAN COULOMB! ${ignition.reasonId}`);
       soundManager.play('alert');
     }
   };
 
-  // High-FPS Interactive 2D Glowing Plasma Canvas
+  const handleResetPlasma = () => {
+    plasmaRef.current = INITIAL_FUSION_PLASMA_STATE;
+    setPlasmaState(INITIAL_FUSION_PLASMA_STATE);
+    burstsRef.current = [];
+    quenchFlashRef.current = 0;
+    animRef.current = { phase: 'idle', t: 0 };
+    setLastEventNote('Ruang tokamak dikosongkan. Siap memicu reaksi fusi baru.');
+  };
+
+  // High-FPS Interactive 2D Escalating & Unstable Plasma Canvas
   useEffect(() => {
     if (viewMode !== '2d') return undefined;
     const canvas = canvasRef.current;
@@ -59,12 +158,12 @@ export const NuclearFusionTab: React.FC = () => {
     let last = performance.now();
     let clock = 0;
 
-    // Seed ambient swirling plasma motes
-    const motes = Array.from({ length: 42 }, (_, i) => ({
-      angle: (i / 42) * Math.PI * 2,
-      radiusNorm: 0.45 + ((i * 37) % 100) / 180,
-      speed: 0.7 + (i % 5) * 0.25,
-      size: 1.5 + (i % 3) * 1.1,
+    const motes = Array.from({ length: 68 }, (_, i) => ({
+      angle: (i / 68) * Math.PI * 2,
+      radiusNorm: 0.34 + ((i * 37) % 100) / 145,
+      speed: (i % 2 === 0 ? 1 : -1) * (0.65 + (i % 5) * 0.28),
+      size: 1.5 + (i % 3) * 1.15,
+      isFuelPair: i < 24,
     }));
 
     const drawNucleon = (x: number, y: number, r: number, isProton: boolean) => {
@@ -87,34 +186,43 @@ export const NuclearFusionTab: React.FC = () => {
       ctx.stroke();
     };
 
-    const drawDeuterium = (x: number, y: number) => {
-      drawNucleon(x - 7, y, 8.5, true);
-      drawNucleon(x + 7, y, 8.5, false);
-      ctx.fillStyle = '#F8FAFC';
-      ctx.font = '700 10px monospace';
-      ctx.textAlign = 'center';
-      ctx.fillText('²₁H (D)', x, y - 16);
+    const drawDeuterium = (x: number, y: number, scale = 1) => {
+      const r = 8.2 * scale;
+      drawNucleon(x - 6.5 * scale, y, r, true);
+      drawNucleon(x + 6.5 * scale, y, r, false);
+      if (scale >= 0.85) {
+        ctx.fillStyle = '#F8FAFC';
+        ctx.font = '700 10px monospace';
+        ctx.textAlign = 'center';
+        ctx.fillText('²₁H (D)', x, y - 16);
+      }
     };
 
-    const drawTritium = (x: number, y: number) => {
-      drawNucleon(x, y - 7, 8.5, true);
-      drawNucleon(x - 7.5, y + 6, 8.5, false);
-      drawNucleon(x + 7.5, y + 6, 8.5, false);
-      ctx.fillStyle = '#F8FAFC';
-      ctx.font = '700 10px monospace';
-      ctx.textAlign = 'center';
-      ctx.fillText('³₁H (T)', x, y - 20);
+    const drawTritium = (x: number, y: number, scale = 1) => {
+      const r = 8.2 * scale;
+      drawNucleon(x, y - 6.5 * scale, r, true);
+      drawNucleon(x - 7 * scale, y + 5.5 * scale, r, false);
+      drawNucleon(x + 7 * scale, y + 5.5 * scale, r, false);
+      if (scale >= 0.85) {
+        ctx.fillStyle = '#F8FAFC';
+        ctx.font = '700 10px monospace';
+        ctx.textAlign = 'center';
+        ctx.fillText('³₁H (T)', x, y - 20);
+      }
     };
 
-    const drawHelium4 = (x: number, y: number) => {
-      drawNucleon(x - 7, y - 6, 8.5, true);
-      drawNucleon(x + 7, y + 6, 8.5, true);
-      drawNucleon(x + 7, y - 6, 8.5, false);
-      drawNucleon(x - 7, y + 6, 8.5, false);
-      ctx.fillStyle = '#86EFAC';
-      ctx.font = '800 11px monospace';
-      ctx.textAlign = 'center';
-      ctx.fillText('⁴₂He (Helium-4)', x, y - 20);
+    const drawHelium4 = (x: number, y: number, scale = 1) => {
+      const r = 8 * scale;
+      drawNucleon(x - 6.5 * scale, y - 5.5 * scale, r, true);
+      drawNucleon(x + 6.5 * scale, y + 5.5 * scale, r, true);
+      drawNucleon(x + 6.5 * scale, y - 5.5 * scale, r, false);
+      drawNucleon(x - 6.5 * scale, y + 5.5 * scale, r, false);
+      if (scale >= 0.85) {
+        ctx.fillStyle = '#86EFAC';
+        ctx.font = '800 11px monospace';
+        ctx.textAlign = 'center';
+        ctx.fillText('⁴₂He', x, y - 19);
+      }
     };
 
     const render = (now: number) => {
@@ -130,11 +238,20 @@ export const NuclearFusionTab: React.FC = () => {
         canvas.height = Math.floor(h * dpr);
       }
 
+      const pState = plasmaRef.current;
+      const instab = pState.instabilityPct / 100;
+      const density = pState.plasmaDensity;
+      const isIgnited = pState.isIgnited;
+      quenchFlashRef.current = Math.max(0, quenchFlashRef.current - dt * 1.25);
+
       ctx.save();
       ctx.scale(dpr, dpr);
 
-      const cx = w / 2;
-      const cy = h / 2;
+      // Erratic plasma center wobble when MHD instability builds
+      const wobbleX = Math.sin(clock * 17.3) * instab * instab * 18;
+      const wobbleY = Math.cos(clock * 21.1) * instab * instab * 12;
+      const cx = w / 2 + wobbleX;
+      const cy = h / 2 + wobbleY;
       const tempRatio = (plasmaTempMK - 10) / 240;
       const fieldRatio = (magneticFieldT - 1) / 13;
 
@@ -142,85 +259,184 @@ export const NuclearFusionTab: React.FC = () => {
       ctx.fillStyle = '#07080F';
       ctx.fillRect(0, 0, w, h);
 
-      // Ambient Plasma Core Halo
-      const confRadius = Math.min(w, h) * (0.43 - fieldRatio * 0.12);
-      const halo = ctx.createRadialGradient(cx, cy, 10, cx, cy, confRadius * 1.45);
-      halo.addColorStop(
-        0,
-        ignition.canFuse
-          ? `rgba(56, 189, 248, ${0.22 + tempRatio * 0.25})`
-          : `rgba(139, 92, 246, ${0.14 + tempRatio * 0.18})`
-      );
+      // Tokamak Metallic Wall Boundary Ellipse
+      const wallRx = w * 0.46;
+      const wallRy = h * 0.44;
+      ctx.beginPath();
+      ctx.ellipse(w / 2, h / 2, wallRx, wallRy, 0, 0, Math.PI * 2);
+      ctx.strokeStyle =
+        pState.wallSparkIntensity > 0.2 || quenchFlashRef.current > 0.1
+          ? `rgba(249, 115, 22, ${0.45 + pState.wallSparkIntensity * 0.5})`
+          : 'rgba(148, 163, 184, 0.22)';
+      ctx.lineWidth = 3;
+      ctx.stroke();
+
+      // Ambient Plasma Core Halo (brightens & shifts hot white-cyan/amber with escalation & instability)
+      const confRadius = Math.min(w, h) * (0.42 - fieldRatio * 0.11 + (isIgnited ? density * 0.06 : 0));
+      const halo = ctx.createRadialGradient(cx, cy, 10, cx, cy, confRadius * 1.55);
+      const brightness = Math.min(0.82, 0.18 + tempRatio * 0.24 + (isIgnited ? density * 0.35 : 0));
+      if (instab > 0.62) {
+        halo.addColorStop(0, `rgba(251, 146, 60, ${brightness})`);
+        halo.addColorStop(0.55, `rgba(239, 68, 68, ${brightness * 0.45})`);
+      } else if (isIgnited || ignition.canFuse) {
+        halo.addColorStop(0, `rgba(125, 211, 252, ${brightness})`);
+        halo.addColorStop(0.55, `rgba(56, 189, 248, ${brightness * 0.45})`);
+      } else {
+        halo.addColorStop(0, `rgba(139, 92, 246, ${brightness})`);
+      }
       halo.addColorStop(1, 'rgba(7, 8, 15, 0)');
       ctx.fillStyle = halo;
       ctx.fillRect(0, 0, w, h);
 
-      // Magnetic Confinement Rings (tighter & brighter with higher Tesla!)
+      // Flickering Magnetic Confinement Rings (warp & flicker as instability climbs)
       for (let ring = 0; ring < 3; ring++) {
+        const flicker =
+          instab > 0.35 ? 0.35 + 0.65 * Math.abs(Math.sin(clock * (18 + ring * 9))) : 1;
+        const warp = Math.sin(clock * 14 + ring * 2) * instab * 14;
         ctx.beginPath();
         ctx.ellipse(
-          cx,
-          cy,
-          confRadius * (0.82 + ring * 0.22),
-          confRadius * (0.58 + ring * 0.16),
-          0,
+          cx + warp * 0.35,
+          cy - warp * 0.25,
+          Math.max(20, confRadius * (0.82 + ring * 0.22) + warp),
+          Math.max(20, confRadius * (0.58 + ring * 0.16) - warp * 0.5),
+          instab * Math.sin(clock * 9 + ring) * 0.22,
           0,
           Math.PI * 2
         );
-        ctx.strokeStyle = `rgba(56, 189, 248, ${0.14 + fieldRatio * 0.34 - ring * 0.05})`;
+        ctx.strokeStyle =
+          instab > 0.65
+            ? `rgba(251, 146, 60, ${(0.2 + fieldRatio * 0.45) * flicker})`
+            : `rgba(56, 189, 248, ${(0.16 + fieldRatio * 0.38 - ring * 0.04) * flicker})`;
         ctx.lineWidth = 1.4 + fieldRatio * 1.4;
-        ctx.setLineDash([8, 6]);
-        ctx.lineDashOffset = -clock * (30 + magneticFieldT * 6);
+        ctx.setLineDash(instab > 0.5 ? [5, 8] : [9, 6]);
+        ctx.lineDashOffset = -clock * (32 + magneticFieldT * 7 + instab * 65);
         ctx.stroke();
       }
       ctx.setLineDash([]);
 
-      // Swirling Plasma Particles
-      for (const m of motes) {
-        const a = m.angle + clock * m.speed * (0.6 + tempRatio * 2.4);
-        const rx = confRadius * m.radiusNorm * 1.25;
-        const ry = confRadius * m.radiusNorm * 0.85;
+      // Escalating Swirling Plasma Motes & Continuously Spawning D/T Nuclei
+      const activeMotes = isIgnited
+        ? Math.min(motes.length, Math.round(28 + density * (motes.length - 28)))
+        : 34;
+      for (let i = 0; i < activeMotes; i++) {
+        const m = motes[i];
+        const a = m.angle + clock * m.speed * (0.7 + tempRatio * 2.5 + (isIgnited ? density * 1.2 : 0));
+        const turb = Math.sin(clock * 16 + i) * instab * 18;
+        const rx = confRadius * m.radiusNorm * 1.25 + turb;
+        const ry = confRadius * m.radiusNorm * 0.85 - turb * 0.6;
         const px = cx + Math.cos(a) * rx;
         const py = cy + Math.sin(a) * ry;
+
+        if (isIgnited && m.isFuelPair && i < Math.round(6 + density * 16)) {
+          // Small escalating D & T fuel nuclei swarming the core
+          if (i % 2 === 0) drawDeuterium(px, py, 0.52);
+          else drawTritium(px, py, 0.52);
+        } else {
+          ctx.beginPath();
+          ctx.arc(px, py, m.size * (isIgnited ? 1 + density * 0.45 : 1), 0, Math.PI * 2);
+          ctx.fillStyle =
+            instab > 0.65
+              ? 'rgba(253, 186, 116, 0.72)'
+              : isIgnited
+                ? 'rgba(186, 230, 253, 0.78)'
+                : 'rgba(196, 181, 253, 0.48)';
+          ctx.fill();
+        }
+      }
+
+      // Continuous Escalating Chain Fusion Bursts (He-4 + Fast Neutron + Expanding Shockwave)
+      const bursts = burstsRef.current;
+      for (let i = bursts.length - 1; i >= 0; i--) {
+        const b = bursts[i];
+        b.age += dt;
+        if (b.age >= b.maxAge) {
+          bursts.splice(i, 1);
+          continue;
+        }
+        const k = b.age / b.maxAge;
+        const bx = cx + b.x * confRadius * 0.85;
+        const by = cy + b.y * confRadius * 0.65;
+
+        // Luminous flash
+        if (k < 0.25) {
+          const fa = 1 - k / 0.25;
+          const g = ctx.createRadialGradient(bx, by, 2, bx, by, 42 * (0.4 + k * 2.5));
+          g.addColorStop(0, `rgba(255, 255, 255, ${fa})`);
+          g.addColorStop(0.5, `rgba(56, 189, 248, ${fa * 0.7})`);
+          g.addColorStop(1, 'rgba(56, 189, 248, 0)');
+          ctx.fillStyle = g;
+          ctx.beginPath();
+          ctx.arc(bx, by, 54, 0, Math.PI * 2);
+          ctx.fill();
+        }
+
+        // Shockwave ring
         ctx.beginPath();
-        ctx.arc(px, py, m.size, 0, Math.PI * 2);
-        ctx.fillStyle = ignition.canFuse
-          ? 'rgba(125, 211, 252, 0.55)'
-          : 'rgba(196, 181, 253, 0.45)';
+        ctx.arc(bx, by, 8 + k * 66, 0, Math.PI * 2);
+        ctx.strokeStyle = `rgba(125, 211, 252, ${Math.max(0, 0.75 * (1 - k))})`;
+        ctx.lineWidth = 2.2 * (1 - k * 0.6);
+        ctx.stroke();
+
+        // Recoiling He-4 & fast yellow neutron streak
+        const hx = bx - Math.cos(b.angle) * k * 34;
+        const hy = by - Math.sin(b.angle) * k * 34;
+        drawHelium4(hx, hy, 0.55);
+
+        const nx = bx + Math.cos(b.angle) * k * 120;
+        const ny = by + Math.sin(b.angle) * k * 120;
+        ctx.strokeStyle = `rgba(250, 204, 21, ${Math.max(0, 0.85 * (1 - k))})`;
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.moveTo(bx + Math.cos(b.angle) * Math.max(0, k - 0.16) * 120, by + Math.sin(b.angle) * Math.max(0, k - 0.16) * 120);
+        ctx.lineTo(nx, ny);
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.arc(nx, ny, 4, 0, Math.PI * 2);
+        ctx.fillStyle = '#FEF08A';
         ctx.fill();
       }
 
-      // Advance Fusion Trigger Choreography
+      // Warning Sparks Flashing Against Tokamak Wall When Instability > 52%
+      if (pState.wallSparkIntensity > 0.05) {
+        const sparkCount = Math.round(4 + pState.wallSparkIntensity * 12);
+        for (let s = 0; s < sparkCount; s++) {
+          const ang = ((s * 2.39996 + Math.floor(clock * 14) * 0.7) % (Math.PI * 2));
+          const sx = w / 2 + Math.cos(ang) * wallRx;
+          const sy = h / 2 + Math.sin(ang) * wallRy;
+          ctx.strokeStyle = `rgba(253, 186, 116, ${0.45 + pState.wallSparkIntensity * 0.55})`;
+          ctx.lineWidth = 2;
+          ctx.beginPath();
+          ctx.moveTo(sx, sy);
+          ctx.lineTo(
+            sx - Math.cos(ang) * (12 + Math.random() * 18) + (Math.random() - 0.5) * 14,
+            sy - Math.sin(ang) * (12 + Math.random() * 18) + (Math.random() - 0.5) * 14
+          );
+          ctx.stroke();
+          ctx.beginPath();
+          ctx.arc(sx, sy, 3.2, 0, Math.PI * 2);
+          ctx.fillStyle = '#FFF7ED';
+          ctx.fill();
+        }
+      }
+
+      // Hero Single-Trigger Choreography (Approach / Repel / Initial Ignition Flash)
       const anim = animRef.current;
       if (anim.phase === 'approach') {
         anim.t += dt;
-        const k = Math.min(1, anim.t / 0.65);
+        const k = Math.min(1, anim.t / 0.58);
         const ease = k * k;
-        const dist = (1 - ease) * (w * 0.30) + 18;
+        const dist = (1 - ease) * (w * 0.28) + 18;
         drawDeuterium(cx - dist, cy);
         drawTritium(cx + dist, cy);
-
-        // Motion trails
-        ctx.strokeStyle = 'rgba(255, 135, 51, 0.45)';
-        ctx.lineWidth = 2;
-        ctx.beginPath();
-        ctx.moveTo(cx - dist - 42, cy);
-        ctx.lineTo(cx - dist - 14, cy);
-        ctx.moveTo(cx + dist + 42, cy);
-        ctx.lineTo(cx + dist + 14, cy);
-        ctx.stroke();
-
         if (k >= 1) {
           anim.phase = ignition.canFuse ? 'fuse' : 'repel';
           anim.t = 0;
         }
       } else if (anim.phase === 'repel') {
         anim.t += dt;
-        const k = Math.min(1, anim.t / 1.35);
-        const dist = 24 + Math.pow(k, 0.65) * (w * 0.30);
+        const k = Math.min(1, anim.t / 1.3);
+        const dist = 24 + Math.pow(k, 0.65) * (w * 0.28);
         const deflectionY = Math.sin(k * Math.PI * 0.6) * 34;
-
-        // Electrostatic Coulomb repulsion spark arcs at impact
         if (k < 0.45) {
           const alpha = 1 - k / 0.45;
           ctx.strokeStyle = `rgba(250, 204, 21, ${alpha})`;
@@ -236,19 +452,15 @@ export const NuclearFusionTab: React.FC = () => {
           ctx.textAlign = 'center';
           ctx.fillText('TOLAKAN COULOMB (+ ↔ +)', cx, cy - 36);
         }
-
         drawDeuterium(cx - dist, cy - deflectionY);
         drawTritium(cx + dist, cy + deflectionY);
-
         if (k >= 1) {
           anim.phase = 'idle';
           anim.t = 0;
         }
       } else if (anim.phase === 'fuse') {
         anim.t += dt;
-        const k = Math.min(1, anim.t / 2.2);
-
-        // Brilliant Fusion Flash
+        const k = Math.min(1, anim.t / 1.8);
         if (k < 0.35) {
           const flashAlpha = 1 - k / 0.35;
           const fg = ctx.createRadialGradient(cx, cy, 4, cx, cy, 130 * (0.4 + k * 2));
@@ -258,62 +470,45 @@ export const NuclearFusionTab: React.FC = () => {
           ctx.fillStyle = fg;
           ctx.fillRect(0, 0, w, h);
         }
-
-        // Expanding 17.6 MeV Energy Shockwave Ring
-        const waveR = 16 + k * Math.max(w, h) * 0.55;
+        const waveR = 16 + k * Math.max(w, h) * 0.52;
         ctx.beginPath();
         ctx.arc(cx, cy, waveR, 0, Math.PI * 2);
         ctx.strokeStyle = `rgba(56, 189, 248, ${Math.max(0, 1 - k)})`;
-        ctx.lineWidth = 5 * (1 - k * 0.7);
+        ctx.lineWidth = 4.5 * (1 - k * 0.7);
         ctx.stroke();
-
-        // Second golden shockwave echo
+        drawHelium4(cx - k * 74, cy + k * 18);
+        const nx = cx + k * (w * 0.4);
+        const ny = cy - k * 44;
         ctx.beginPath();
-        ctx.arc(cx, cy, waveR * 0.72, 0, Math.PI * 2);
-        ctx.strokeStyle = `rgba(250, 204, 21, ${Math.max(0, 0.85 - k)})`;
-        ctx.lineWidth = 2.5;
-        ctx.stroke();
-
-        // Recoiling Helium-4 Nucleus (slower, heavier: 3.5 MeV)
-        drawHelium4(cx - k * 78, cy + k * 18);
-
-        // Ejected High-Speed Neutron (14.1 MeV — 4× faster!)
-        const nx = cx + k * (w * 0.42);
-        const ny = cy - k * 48;
-        ctx.strokeStyle = 'rgba(250, 204, 21, 0.65)';
-        ctx.lineWidth = 3;
-        ctx.beginPath();
-        ctx.moveTo(cx + Math.max(0, k - 0.14) * (w * 0.42), cy - Math.max(0, k - 0.14) * 48);
-        ctx.lineTo(nx, ny);
-        ctx.stroke();
-
-        ctx.beginPath();
-        ctx.arc(nx, ny, 7.5, 0, Math.PI * 2);
+        ctx.arc(nx, ny, 7, 0, Math.PI * 2);
         ctx.fillStyle = '#FDE047';
         ctx.fill();
-        ctx.fillStyle = '#FEF08A';
-        ctx.font = '800 10.5px monospace';
-        ctx.textAlign = 'center';
-        ctx.fillText('¹₀n (14,1 MeV)', nx, ny - 13);
-
-        // Energy Yield Banner
         ctx.fillStyle = `rgba(254, 240, 138, ${Math.max(0, 1.15 - k)})`;
-        ctx.font = '800 14px monospace';
+        ctx.font = '800 13px monospace';
         ctx.textAlign = 'center';
-        ctx.fillText('⚡ +17,6 MeV · E = Δmc²', cx, cy + 72);
-
+        ctx.fillText('⚡ +17,6 MeV · RANTAI FUSI AKTIF', cx, cy + 72);
         if (k >= 1) {
           anim.phase = 'idle';
           anim.t = 0;
         }
-      } else {
-        // Idle thermal oscillation of D & T nuclei inside magnetic trap
+      } else if (!isIgnited) {
+        // Idle thermal oscillation of D & T nuclei
         const jitterAmp = 4 + tempRatio * 10;
-        const sep = confRadius * 0.65;
+        const sep = confRadius * 0.62;
         const dx = Math.sin(clock * (3 + tempRatio * 7)) * jitterAmp;
         const dy = Math.cos(clock * (2.6 + tempRatio * 6)) * jitterAmp;
         drawDeuterium(cx - sep + dx, cy + dy);
         drawTritium(cx + sep - dx, cy - dy);
+      }
+
+      // Plasma Disruption / Quench Full-Chamber Flash Overlay
+      if (quenchFlashRef.current > 0.02) {
+        ctx.fillStyle = `rgba(239, 68, 68, ${quenchFlashRef.current * 0.42})`;
+        ctx.fillRect(0, 0, w, h);
+        ctx.fillStyle = `rgba(254, 226, 226, ${Math.min(1, quenchFlashRef.current * 1.4)})`;
+        ctx.font = '900 16px monospace';
+        ctx.textAlign = 'center';
+        ctx.fillText('⚠ PLASMA DISRUPTION / QUENCH!', w / 2, h / 2);
       }
 
       ctx.restore();
@@ -324,11 +519,24 @@ export const NuclearFusionTab: React.FC = () => {
     return () => cancelAnimationFrame(rafId);
   }, [viewMode, plasmaTempMK, magneticFieldT, ignition.canFuse]);
 
+  const instabColor =
+    plasmaState.instabilityPct >= 70
+      ? 'text-red-400'
+      : plasmaState.instabilityPct >= 42
+        ? 'text-amber-300'
+        : 'text-emerald-300';
+  const instabBarHex =
+    plasmaState.instabilityPct >= 70
+      ? '#EF4444'
+      : plasmaState.instabilityPct >= 42
+        ? '#F59E0B'
+        : '#32C48D';
+
   return (
     <div className="flex-1 min-h-0 flex flex-col lg:flex-row gap-3.5 overflow-y-auto p-3.5">
       {/* LEFT / MAIN: Dual 2D Canvas + 3D Tokamak Simulator */}
       <div className="flex-1 min-w-0 flex flex-col gap-3">
-        {/* Top Mode Toggle + Telemetry Bar */}
+        {/* Top Mode Toggle + Live Fusion Telemetry Bar */}
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="inline-flex rounded-lg bg-[#090B12] border border-white/10 p-0.5 text-xs font-bold">
             <button
@@ -357,13 +565,30 @@ export const NuclearFusionTab: React.FC = () => {
             </button>
           </div>
 
-          <div className="flex items-center gap-3 text-xs font-mono tabular-nums">
-            <span className={ignition.canFuse ? 'text-[#32C48D] font-bold' : 'text-[#F59E0B] font-bold'}>
-              {ignition.statusLabelId}
+          <div className="flex flex-wrap items-center gap-2.5 text-xs font-mono tabular-nums">
+            <span
+              className={`px-2 py-0.5 rounded border text-[11px] font-extrabold ${
+                plasmaState.quenched
+                  ? 'bg-red-500/20 border-red-400/50 text-red-300'
+                  : plasmaState.isIgnited
+                    ? plasmaState.instabilityPct >= 70
+                      ? 'bg-amber-500/20 border-amber-400/50 text-amber-200'
+                      : 'bg-emerald-500/20 border-emerald-400/50 text-emerald-300'
+                    : 'bg-slate-800/70 border-white/10 text-slate-300'
+              }`}
+            >
+              {plasmaState.quenched
+                ? 'PLASMA QUENCH'
+                : plasmaState.isIgnited
+                  ? plasmaState.instabilityPct >= 70
+                    ? 'PLASMA TIDAK STABIL'
+                    : 'RANTAI FUSI AKTIF'
+                  : ignition.statusLabelId}
             </span>
+            <span className="text-[#FDE047] font-bold">{plasmaState.fusionPowerMW} MW</span>
             <span className="text-white/20">·</span>
             <span className="text-[#7DD3FC]">
-              Reaksi Fusi: <strong>{fusionCount}</strong> ({(fusionCount * 17.6).toFixed(1)} MeV)
+              Fusi: <strong>{plasmaState.fusionCount}</strong>
             </span>
           </div>
         </div>
@@ -377,12 +602,41 @@ export const NuclearFusionTab: React.FC = () => {
               plasmaTempMK={plasmaTempMK}
               magneticFieldT={magneticFieldT}
               triggerId={triggerId}
+              plasmaState={plasmaState}
             />
           )}
 
-          {/* Top-Left Threshold Indicator */}
-          <div className="pointer-events-none absolute top-2.5 left-3 bg-[#09090D]/80 border border-white/10 rounded-lg px-2.5 py-1 text-[10px] font-mono text-[#CBD5E1] tabular-nums">
-            Ambang Fusi: ≥ {ignition.effectiveThresholdMK} Juta K · ≥ 4,0 T
+          {/* Top-Left Threshold & Density Badge */}
+          <div className="pointer-events-none absolute top-2.5 left-3 bg-[#09090D]/85 border border-white/10 rounded-lg px-2.5 py-1 text-[10px] font-mono text-[#CBD5E1] tabular-nums">
+            Ambang: ≥ 100 Juta K · ≥ 4,0 T · Densitas: {Math.round(plasmaState.plasmaDensity * 100)}%
+          </div>
+
+          {/* Top-Right Instability % Live Meter */}
+          <div className="pointer-events-none absolute top-2.5 right-3 bg-[#09090D]/88 border border-white/12 rounded-lg px-2.5 py-1.5 w-44">
+            <div className="flex items-center justify-between text-[10px] font-mono font-bold">
+              <span className="inline-flex items-center gap-1 text-[#CBD5E1]">
+                <Activity className="w-3 h-3 text-[#FF8733]" />
+                Instability
+              </span>
+              <span className={`tabular-nums ${instabColor}`}>
+                {Math.round(plasmaState.instabilityPct)}%
+              </span>
+            </div>
+            <div className="mt-1 h-1.5 rounded-full bg-[#181D2D] overflow-hidden">
+              <div
+                className="h-full transition-all duration-150"
+                style={{
+                  width: `${Math.min(100, Math.round(plasmaState.instabilityPct))}%`,
+                  backgroundColor: instabBarHex,
+                }}
+              />
+            </div>
+            <div className="mt-1 text-[9px] font-mono text-[#94A3B8] flex justify-between tabular-nums">
+              <span>Stabil di: ≥ {plasmaState.requiredFieldT.toFixed(1)} T</span>
+              {magneticFieldT < plasmaState.requiredFieldT && plasmaState.isIgnited && (
+                <span className="text-red-400 font-bold">Kurang T!</span>
+              )}
+            </div>
           </div>
         </div>
 
@@ -411,8 +665,8 @@ export const NuclearFusionTab: React.FC = () => {
                 className="w-full h-1.5 rounded-lg cursor-pointer accent-[#FF8733]"
               />
               <div className="flex justify-between text-[10px] font-mono text-[#64748B]">
-                <span>10 Juta K (Dingin)</span>
-                <span>150 Juta K (Inti Tokamak)</span>
+                <span>10 Juta K</span>
+                <span>100 Juta K (Ambang)</span>
                 <span>250 Juta K</span>
               </div>
             </div>
@@ -439,23 +693,40 @@ export const NuclearFusionTab: React.FC = () => {
                 className="w-full h-1.5 rounded-lg cursor-pointer accent-[#38BDF8]"
               />
               <div className="flex justify-between text-[10px] font-mono text-[#64748B]">
-                <span>1,0 T (Lepas)</span>
+                <span>1,0 T (Quench)</span>
                 <span>8,0 T</span>
-                <span>14,0 T (ITER)</span>
+                <span>14,0 T (Stabil Maks)</span>
               </div>
             </div>
           </div>
 
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 pt-2 border-t border-white/10">
-            <p className="text-xs text-[#CBD5E1] leading-relaxed">{lastEventNote}</p>
-            <button
-              type="button"
-              onClick={handleTriggerFusion}
-              className="shrink-0 px-4 py-2 rounded-lg bg-[#FF8733] hover:bg-[#FF9955] text-[#09090D] font-display font-extrabold text-xs flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
-            >
-              <Zap className="w-3.5 h-3.5" />
-              <span>Picu Fusi</span>
-            </button>
+            <p className="text-xs text-[#CBD5E1] leading-relaxed flex items-start gap-1.5">
+              {plasmaState.quenched || plasmaState.instabilityPct >= 70 ? (
+                <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
+              ) : null}
+              <span>{lastEventNote}</span>
+            </p>
+            <div className="flex items-center gap-2 shrink-0">
+              {(plasmaState.isIgnited || plasmaState.quenched || plasmaState.fusionCount > 0) && (
+                <button
+                  type="button"
+                  onClick={handleResetPlasma}
+                  className="px-3 py-2 rounded-lg bg-[#161B2B] hover:bg-[#222A42] border border-white/12 text-[#CBD5E1] font-bold text-xs flex items-center gap-1.5 cursor-pointer transition-colors"
+                >
+                  <RotateCcw className="w-3.5 h-3.5" />
+                  <span>Reset</span>
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={handleTriggerFusion}
+                className="px-4 py-2 rounded-lg bg-[#FF8733] hover:bg-[#FF9955] text-[#09090D] font-display font-extrabold text-xs flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
+              >
+                <Zap className="w-3.5 h-3.5" />
+                <span>{plasmaState.isIgnited ? 'Suntik Bahan Bakar D–T' : 'Picu Fusi'}</span>
+              </button>
+            </div>
           </div>
         </div>
       </div>
@@ -485,32 +756,32 @@ export const NuclearFusionTab: React.FC = () => {
             </h4>
             <p className="mt-0.5">
               Total massa produk (⁴₂He + ¹₀n) lebih kecil sekitar{' '}
-              <span className="font-mono text-[#7DD3FC]">Δm = 0,01888 sma</span> dibandingkan massa
-              awal Deuterium dan Tritium. Menurut Einstein (<span className="font-mono text-[#FDE047]">E = Δmc²</span>),
-              selisih massa tersebut berubah langsung menjadi energi kinetik sebesar{' '}
+              <span className="font-mono text-[#7DD3FC]">Δm = 0,01888 sma</span>. Selisih massa
+              tersebut berubah langsung menjadi energi kinetik{' '}
               <span className="font-mono text-[#32C48D] font-bold">17,6 MeV</span> per reaksi.
             </p>
           </div>
 
           <div>
             <h4 className="font-bold text-[#F4F1EA] text-[11px] uppercase tracking-wider">
-              2. Mengatasi Tolakan Coulomb
+              2. Eskalasi Rantai &amp; Instabilitas Plasma
             </h4>
             <p className="mt-0.5">
-              Kedua inti bermuatan positif sehingga saling tolak-menolak kuat. Diperlukan suhu
-              plasma ekstrem (<span className="font-mono text-[#FF8733]">&gt;100 Juta K</span>) agar
-              inti melaju sangat cepat dan cukup dekat hingga gaya nuklir kuat mengambil alih.
+              Setelah menyala di atas <span className="font-mono text-[#FF8733]">100 Juta K</span>,
+              kepadatan plasma dan daya <span className="font-mono text-[#FDE047]">MW</span> terus
+              meningkat. Semakin panas plasma, semakin kuat tekanan magnetohidrodinamika (MHD) yang
+              memicu goyangan cincin plasma.
             </p>
           </div>
 
           <div>
             <h4 className="font-bold text-[#F4F1EA] text-[11px] uppercase tracking-wider">
-              3. Kurungan Magnetik (Tokamak)
+              3. Kurungan Magnetik &amp; Plasma Quench
             </h4>
             <p className="mt-0.5">
-              Karena tidak ada material padat yang tahan 150 juta Kelvin, plasma terionisasi
-              dikurung melayang di dalam medan magnet berbentuk donat (torus) berkekuatan beberapa{' '}
-              <span className="font-mono text-[#7DD3FC]">Tesla</span>.
+              Jika medan magnet (<span className="font-mono text-[#7DD3FC]">Tesla</span>) tidak
+              cukup kuat menahan plasma panas, plasma menyentuh dinding ruang vakum, memercikkan
+              bunga api, dan padam seketika (<span className="font-mono text-red-300">Plasma Quench</span>).
             </p>
           </div>
         </div>
