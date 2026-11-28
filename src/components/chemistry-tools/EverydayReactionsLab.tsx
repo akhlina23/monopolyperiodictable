@@ -143,6 +143,11 @@ export const EverydayReactionsLab: React.FC<EverydayReactionsLabProps> = ({
     };
   }, [isOpen, isPlaying, selectedReaction.durationSec]);
 
+  const bunsenMetrics = useMemo(
+    () => computeBunsenCombustionMetrics(progressPercent, lpgAirVentPercent),
+    [progressPercent, lpgAirVentPercent]
+  );
+
   if (!isOpen) return null;
 
   const handleSelectReaction = (reaction: EverydayReaction) => {
@@ -182,10 +187,6 @@ export const EverydayReactionsLab: React.FC<EverydayReactionsLabProps> = ({
 
   const phaseInfo = getReactionPhase(progressPercent);
   const isLpgBunsen = selectedReaction.id === 'lpg_combustion';
-  const bunsenMetrics = useMemo(
-    () => computeBunsenCombustionMetrics(progressPercent, lpgAirVentPercent),
-    [progressPercent, lpgAirVentPercent]
-  );
   const activePhaseNarration = selectedReaction.phases[phaseInfo.key];
   const displayedEquation = isLpgBunsen ? bunsenMetrics.equation : selectedReaction.equation;
   const thermometerFillPercent = Math.max(
