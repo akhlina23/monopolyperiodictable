@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { computeStomachPhGaugeMetrics } from './everydayReactionsData';
 
 interface EverydayReactionCanvas2DProps {
   reactionId: string;
@@ -394,9 +395,10 @@ const CellularRespirationDiagram: React.FC<{ p: number; t: number }> = ({ p, t }
 /* 3. OBAT MAAG (ANTASIDA) + ASAM LAMBUNG                                     */
 /* -------------------------------------------------------------------------- */
 const AntacidStomachDiagram: React.FC<{ p: number; t: number }> = ({ p, t }) => {
-  const phValue = lerp(2.0, 7.0, p);
+  const gauge = computeStomachPhGaugeMetrics(p);
+  const phValue = gauge.ph;
   const acidFill = lerpColorHex('#EF4444', '#22C55E', p);
-  const needleAngleDeg = lerp(-75, 0, p); // -75deg = pH 2, 0deg = pH 7
+  const needleAngleDeg = gauge.needleAngleDeg; // -82° (pH 2.0) -> 0° (pH 4.5) -> +82° (pH 7.0)
   const tabletScale = lerp(1, 0.12, p);
 
   return (
@@ -461,19 +463,19 @@ const AntacidStomachDiagram: React.FC<{ p: number; t: number }> = ({ p, t }) => 
           Indikator pH Lambung
         </text>
 
-        {/* pH Arc */}
-        <path d="M -88 18 A 88 88 0 0 1 -36 -53" fill="none" stroke="#EF4444" strokeWidth="14" strokeLinecap="round" />
-        <path d="M -30 -56 A 88 88 0 0 1 30 -56" fill="none" stroke="#F59E0B" strokeWidth="14" />
-        <path d="M 36 -53 A 88 88 0 0 1 88 18" fill="none" stroke="#22C55E" strokeWidth="14" strokeLinecap="round" />
+        {/* pH Semicircular Arc centered at (0, 18), R = 88: -82° (red) -> 0° (yellow) -> +82° (green) */}
+        <path d="M -87.1 5.7 A 88 88 0 0 1 -46.6 -56.6" fill="none" stroke="#EF4444" strokeWidth="14" strokeLinecap="round" />
+        <path d="M -46.6 -56.6 A 88 88 0 0 1 46.6 -56.6" fill="none" stroke="#F59E0B" strokeWidth="14" />
+        <path d="M 46.6 -56.6 A 88 88 0 0 1 87.1 5.7" fill="none" stroke="#22C55E" strokeWidth="14" strokeLinecap="round" />
 
         {/* Scale labels */}
-        <text x="-94" y="38" textAnchor="middle" fill="#FCA5A5" fontSize="10" fontWeight="700">
+        <text x="-94" y="32" textAnchor="middle" fill="#FCA5A5" fontSize="10" fontWeight="700">
           pH 2 (Asam)
         </text>
-        <text x="0" y="-70" textAnchor="middle" fill="#FDE047" fontSize="10" fontWeight="700">
-          pH 5
+        <text x="0" y="-76" textAnchor="middle" fill="#FDE047" fontSize="10" fontWeight="700">
+          pH 4,5
         </text>
-        <text x="90" y="38" textAnchor="middle" fill="#86EFAC" fontSize="10" fontWeight="700">
+        <text x="90" y="32" textAnchor="middle" fill="#86EFAC" fontSize="10" fontWeight="700">
           pH 7 (Netral)
         </text>
 
@@ -495,7 +497,7 @@ const AntacidStomachDiagram: React.FC<{ p: number; t: number }> = ({ p, t }) => 
           pH {phValue.toFixed(1)}
         </text>
         <text x="0" y="96" textAnchor="middle" fill="#94A3B8" fontSize="11">
-          {p < 0.3 ? 'Asam Lambung Berlebih' : p < 0.8 ? 'Netralisasi Berlangsung' : 'Lambung Nyaman & Netral'}
+          {gauge.statusId}
         </text>
       </g>
     </g>

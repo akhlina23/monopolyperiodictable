@@ -8,6 +8,7 @@ interface EverydayReactionScene3DProps {
   reactionId: string;
   progress: number; // 0..1
   isPlaying: boolean;
+  airVentPercent?: number; // 0..100 for Bunsen Burner LPG scene
 }
 
 export interface Reaction3DPartSpec {
@@ -42,10 +43,13 @@ const SCENE_SPECS: Record<string, Reaction3DPartSpec[]> = {
     { name: 'powder_bed', minY: 0.08 - 0.01, maxY: 0.30, parentMaxY: 0.08 },
   ],
   lpg_combustion: [
-    { name: 'stove_base', minY: 0, maxY: 0.22, parentMaxY: 0 },
-    { name: 'burner_stem', minY: 0.22 - EMBED, maxY: 0.54, parentMaxY: 0.22 },
-    { name: 'burner_crown', minY: 0.54 - EMBED, maxY: 0.72, parentMaxY: 0.54 },
-    { name: 'flame_core', minY: 0.72 - EMBED, maxY: 1.85, parentMaxY: 0.72 },
+    { name: 'bunsen_base', minY: 0, maxY: 0.14, parentMaxY: 0 },
+    { name: 'base_socket', minY: 0.14 - EMBED, maxY: 0.34, parentMaxY: 0.14 },
+    { name: 'gas_inlet_tube', minY: 0.18, maxY: 0.30, parentMaxY: 0.34 },
+    { name: 'air_collar', minY: 0.34 - EMBED, maxY: 0.60, parentMaxY: 0.34 },
+    { name: 'burner_barrel', minY: 0.28, maxY: 1.40, parentMaxY: 0.34 },
+    { name: 'barrel_nozzle_rim', minY: 1.40 - EMBED, maxY: 1.44, parentMaxY: 1.40 },
+    { name: 'flame_plume', minY: 1.40 - EMBED, maxY: 2.55, parentMaxY: 1.40 },
   ],
   apple_browning: [
     { name: 'ceramic_plate', minY: 0, maxY: 0.10, parentMaxY: 0 },
@@ -352,114 +356,286 @@ const BakingSodaVinegarScene: React.FC<{ progress: number }> = ({ progress }) =>
 };
 
 /* -------------------------------------------------------------------------- */
-/* 3. LPG PROPANE COMBUSTION (C3H8 + 5O2 -> 3CO2 + 4H2O)                      */
+/* 3. LPG PROPANE COMBUSTION — PROCEDURAL 3D BUNSEN BURNER + AIR VENT         */
 /* -------------------------------------------------------------------------- */
-const LpgCombustionScene: React.FC<{ progress: number }> = ({ progress }) => {
+const LpgCombustionScene: React.FC<{ progress: number; airVentPercent: number }> = ({
+  progress,
+  airVentPercent,
+}) => {
+  const collarGroupRef = useRef<THREE.Group>(null);
+  const flameAnchorRef = useRef<THREE.Group>(null);
   const outerFlameRef = useRef<THREE.Mesh>(null);
+  const outerFlameMatRef = useRef<THREE.MeshStandardMaterial>(null);
   const innerFlameRef = useRef<THREE.Mesh>(null);
-  const embersRef = useRef<THREE.Group>(null);
+  const innerFlameMatRef = useRef<THREE.MeshStandardMaterial>(null);
+  const tipFlameRef = useRef<THREE.Mesh>(null);
+  const sootGroupRef = useRef<THREE.Group>(null);
   const lightRef = useRef<THREE.PointLight>(null);
 
-  const emberSeeds = useMemo(
+  const sootSeeds = useMemo(
     () =>
-      Array.from({ length: 16 }, (_, i) => ({
-        angle: (i / 16) * Math.PI * 2,
-        rad: 0.14 + (i % 3) * 0.12,
-        phase: (i * 0.17) % 1,
+      Array.from({ length: 18 }, (_, i) => ({
+        angle: (i * 2.39996) % (Math.PI * 2),
+        drift: 0.06 + (i % 5) * 0.045,
+        phase: (i * 0.13) % 1,
+        size: 0.042 + (i % 3) * 0.018,
       })),
     []
   );
 
   useFrame(({ clock }) => {
     const p = clamp01(progress);
+    const vent = clamp01(airVentPercent / 100);
     const t = clock.getElapsedTime();
-    const ignite = clamp01((p - 0.04) / 0.35);
-    const flicker = 1 + Math.sin(t * 22) * 0.06 + Math.cos(t * 31) * 0.04;
+    const ignite = clamp01((p - 0.02) / 0.36);
 
-    if (outerFlameRef.current) {
-      outerFlameRef.current.visible = ignite > 0.02;
-      outerFlameRef.current.scale.set(
-        0.55 + ignite * 0.55,
-        (0.2 + ignite * 1.15) * flicker,
-        0.55 + ignite * 0.55
+    // Smoothly rotate the brass air-hole collar (0% closed -> pi/2; 100% open -> 0 aligned with port)
+    if (collarGroupRef.current) {
+      const targetRot = (1 - vent) * (Math.PI * 0.5);
+      collarGroupRef.current.rotation.y = THREE.MathUtils.lerp(
+        collarGroupRef.current.rotation.y,
+        targetRot,
+        0.16
       );
-      outerFlameRef.current.position.y = 0.68 + (0.2 + ignite * 1.15) * 0.42;
     }
-    if (innerFlameRef.current) {
-      innerFlameRef.current.visible = ignite > 0.05;
-      innerFlameRef.current.scale.set(
-        0.45 + ignite * 0.55,
-        (0.18 + ignite * 0.95) * (2 - flicker * 0.95),
-        0.45 + ignite * 0.55
+
+    // Wavy sway when vent is closed (yellow luminous flame) vs steady roaring blue when open
+    const waveAmp = (1 - vent) * 0.16;
+    const swayX = Math.sin(t * 7.2) * waveAmp * 0.45 + Math.cos(t * 11.4) * waveAmp * 0.22;
+    const swayZ = Math.cos(t * 6.4) * waveAmp * 0.35;
+    const tiltZ = -Math.sin(t * 7.2) * waveAmp * 1.15;
+    const flicker =
+      1 +
+      Math.sin(t * (14 + vent * 18)) * (0.075 - vent * 0.045) +
+      Math.cos(t * (23 + vent * 15)) * 0.025;
+
+    if (flameAnchorRef.current) {
+      flameAnchorRef.current.visible = ignite > 0.01;
+      flameAnchorRef.current.position.set(swayX * ignite, 1.38, swayZ * ignite);
+      flameAnchorRef.current.rotation.set(swayZ * 0.8 * ignite, 0, tiltZ * ignite);
+    }
+
+    // Outer flame mantle: taller & wider orange-yellow when closed -> tighter roaring cobalt blue when open
+    if (outerFlameRef.current && outerFlameMatRef.current) {
+      const heightMult = THREE.MathUtils.lerp(1.38, 1.02, vent);
+      const widthMult = THREE.MathUtils.lerp(1.18, 0.84, vent);
+      const sy = (0.18 + ignite * heightMult) * flicker;
+      const sxz = 0.35 + ignite * widthMult * 0.65;
+      outerFlameRef.current.scale.set(sxz, sy, sxz);
+      outerFlameRef.current.position.y = sy * 0.42;
+
+      SCRATCH_COLOR_A.set('#F97316'); // Incomplete yellow-orange
+      SCRATCH_COLOR_B.set('#2563EB'); // Complete cobalt blue
+      outerFlameMatRef.current.color.copy(SCRATCH_COLOR_A).lerp(SCRATCH_COLOR_B, vent);
+      SCRATCH_COLOR_A.set('#F59E0B');
+      SCRATCH_COLOR_B.set('#3B82F6');
+      outerFlameMatRef.current.emissive.copy(SCRATCH_COLOR_A).lerp(SCRATCH_COLOR_B, vent);
+      outerFlameMatRef.current.emissiveIntensity = THREE.MathUtils.lerp(1.75, 2.35, vent);
+      outerFlameMatRef.current.opacity = THREE.MathUtils.lerp(0.76, 0.56, vent);
+    }
+
+    // Inner core cone: warm luminous yellow when closed -> crisp bright cyan-blue reduction cone when open
+    if (innerFlameRef.current && innerFlameMatRef.current) {
+      const sy = (0.14 + ignite * THREE.MathUtils.lerp(0.86, 0.64, vent)) * (2 - flicker * 0.96);
+      const sxz = 0.28 + ignite * THREE.MathUtils.lerp(0.74, 0.58, vent);
+      innerFlameRef.current.scale.set(sxz, sy, sxz);
+      innerFlameRef.current.position.y = sy * 0.32;
+
+      SCRATCH_COLOR_A.set('#FEF08A');
+      SCRATCH_COLOR_B.set('#38BDF8');
+      innerFlameMatRef.current.color.copy(SCRATCH_COLOR_A).lerp(SCRATCH_COLOR_B, vent);
+      SCRATCH_COLOR_A.set('#FDE047');
+      SCRATCH_COLOR_B.set('#0EA5E9');
+      innerFlameMatRef.current.emissive.copy(SCRATCH_COLOR_A).lerp(SCRATCH_COLOR_B, vent);
+      innerFlameMatRef.current.emissiveIntensity = THREE.MathUtils.lerp(1.9, 2.85, vent);
+    }
+
+    // Upper flickering yellow luminous tip (prominent at 0% closed, disappears cleanly at 100% open)
+    if (tipFlameRef.current) {
+      const tipStrength = clamp01((0.78 - vent) / 0.78) * ignite;
+      tipFlameRef.current.visible = tipStrength > 0.03;
+      const tipSy = (0.35 + tipStrength * 0.9) * flicker;
+      tipFlameRef.current.scale.set(0.55 * tipStrength, tipSy, 0.55 * tipStrength);
+      tipFlameRef.current.position.set(
+        Math.sin(t * 9.5) * 0.08 * tipStrength,
+        0.72 + tipSy * 0.42,
+        Math.cos(t * 8.1) * 0.05 * tipStrength
       );
-      innerFlameRef.current.position.y = 0.68 + (0.18 + ignite * 0.95) * 0.30;
     }
+
+    // Dynamic Flame Illumination
     if (lightRef.current) {
-      lightRef.current.intensity = ignite * 2.6 * flicker;
+      SCRATCH_COLOR_A.set('#F59E0B');
+      SCRATCH_COLOR_B.set('#60A5FA');
+      lightRef.current.color.copy(SCRATCH_COLOR_A).lerp(SCRATCH_COLOR_B, vent);
+      lightRef.current.intensity = ignite * THREE.MathUtils.lerp(1.85, 3.1, vent) * flicker;
     }
-    if (embersRef.current) {
-      embersRef.current.children.forEach((child, idx) => {
-        const s = emberSeeds[idx];
-        const cycle = (t * 1.2 + s.phase) % 1;
+
+    // Rising Charcoal Soot (C) Particles when air vent is restricted (zero soot at 100% open!)
+    if (sootGroupRef.current) {
+      const sootStrength = clamp01((0.68 - vent) / 0.68) * ignite;
+      sootGroupRef.current.children.forEach((child, idx) => {
+        if (sootStrength <= 0.02) {
+          child.scale.setScalar(0.0001);
+          return;
+        }
+        const s = sootSeeds[idx];
+        const cycle = (t * 0.72 + s.phase) % 1;
+        const spread = s.drift * (0.4 + cycle * 2.1);
         child.position.set(
-          Math.cos(s.angle + t * 0.8) * s.rad * (1 - cycle * 0.35),
-          0.74 + cycle * 1.6,
-          Math.sin(s.angle + t * 0.8) * s.rad * (1 - cycle * 0.35)
+          Math.cos(s.angle + t * 0.9) * spread + swayX * 0.8,
+          2.22 + cycle * 1.18,
+          Math.sin(s.angle + t * 0.9) * spread
         );
-        child.scale.setScalar(ignite > 0.1 ? (1 - cycle) * ignite : 0.001);
+        const puffScale = sootStrength * (0.5 + cycle * 0.95) * (1 - cycle * 0.65);
+        child.scale.setScalar(Math.max(0.001, puffScale));
       });
     }
   });
 
   return (
     <group>
-      {/* Stove Base Plate */}
-      <mesh position={[0, 0.11, 0]} castShadow receiveShadow>
-        <cylinderGeometry args={[1.05, 1.18, 0.22, 36]} />
-        <meshStandardMaterial color="#1E293B" roughness={0.48} metalness={0.62} />
+      {/* 1. Heavy Weighted Cast-Iron Bunsen Base (Grounded at y = 0) */}
+      <mesh position={[0, 0.07, 0]} castShadow receiveShadow>
+        <cylinderGeometry args={[0.70, 0.84, 0.14, 36]} />
+        <meshStandardMaterial color="#1E2433" roughness={0.52} metalness={0.62} />
       </mesh>
-      {/* Burner Stem (Embedded) */}
-      <mesh position={[0, 0.36, 0]} castShadow>
-        <cylinderGeometry args={[0.42, 0.50, 0.36, 32]} />
-        <meshStandardMaterial color="#334155" roughness={0.38} metalness={0.74} />
+      {/* Decorative Stepped Base Rim */}
+      <mesh position={[0, 0.13, 0]} receiveShadow>
+        <cylinderGeometry args={[0.42, 0.56, 0.08, 32]} />
+        <meshStandardMaterial color="#273145" roughness={0.46} metalness={0.68} />
       </mesh>
-      {/* Brass Gas Crown Ring (Embedded) */}
-      <mesh position={[0, 0.61, 0]} castShadow>
-        <cylinderGeometry args={[0.56, 0.48, 0.22, 32]} />
-        <meshStandardMaterial color="#B45309" roughness={0.32} metalness={0.82} />
+
+      {/* 2. Central Base Socket Hub (Embedded into base) */}
+      <mesh position={[0, 0.22, 0]} castShadow>
+        <cylinderGeometry args={[0.25, 0.34, 0.24, 28]} />
+        <meshStandardMaterial color="#334155" roughness={0.38} metalness={0.76} />
       </mesh>
-      {/* Inner Blue LPG Core Flame */}
-      <mesh ref={innerFlameRef} position={[0, 0.96, 0]} visible={false}>
-        <coneGeometry args={[0.38, 0.92, 24]} />
-        <meshStandardMaterial
-          color="#38BDF8"
-          emissive="#2563EB"
-          emissiveIntensity={2.2}
-          transparent
-          opacity={0.88}
-          roughness={0.1}
-        />
+
+      {/* 3. Side Horizontal Brass Gas Inlet Tube + Ribbed Hose Barb (Embedded into socket) */}
+      <group position={[0, 0.24, 0]}>
+        <mesh position={[0.42, 0, 0]} rotation={[0, 0, Math.PI / 2]} castShadow>
+          <cylinderGeometry args={[0.056, 0.056, 0.68, 20]} />
+          <meshStandardMaterial color="#B45309" roughness={0.3} metalness={0.85} />
+        </mesh>
+        {[0.52, 0.62, 0.72].map((x, idx) => (
+          <mesh key={`barb-${idx}`} position={[x, 0, 0]} rotation={[0, Math.PI / 2, 0]}>
+            <torusGeometry args={[0.062, 0.016, 10, 20]} />
+            <meshStandardMaterial color="#D97706" roughness={0.28} metalness={0.86} />
+          </mesh>
+        ))}
+        {/* Dark Flexible Gas Supply Hose Stub */}
+        <mesh position={[0.92, 0, 0]} rotation={[0, 0, Math.PI / 2]}>
+          <cylinderGeometry args={[0.072, 0.072, 0.34, 20]} />
+          <meshStandardMaterial color="#0F172A" roughness={0.85} metalness={0.08} />
+        </mesh>
+      </group>
+
+      {/* 4. Vertical Metallic Burner Barrel (Embedded deeply into base socket) */}
+      <mesh position={[0, 0.84, 0]} castShadow>
+        <cylinderGeometry args={[0.165, 0.165, 1.12, 32]} />
+        <meshStandardMaterial color="#94A3B8" roughness={0.28} metalness={0.86} />
       </mesh>
-      {/* Outer Orange-Amber Flame Halo */}
-      <mesh ref={outerFlameRef} position={[0, 1.16, 0]} visible={false}>
-        <coneGeometry args={[0.52, 1.25, 24]} />
-        <meshStandardMaterial
-          color="#FF8733"
-          emissive="#F97316"
-          emissiveIntensity={1.6}
-          transparent
-          opacity={0.46}
-          roughness={0.15}
-          depthWrite={false}
-        />
+
+      {/* Dark Recessed Air-Intake Ports on Barrel Sides (y = 0.47) */}
+      {[1, -1].map((dir, i) => (
+        <mesh key={`port-${i}`} position={[0, 0.47, dir * 0.162]} rotation={[Math.PI / 2, 0, 0]}>
+          <cylinderGeometry args={[0.068, 0.068, 0.025, 20]} />
+          <meshStandardMaterial color="#05070D" roughness={0.95} metalness={0.05} />
+        </mesh>
+      ))}
+
+      {/* 5. Rotatable Brass Air-Hole Collar (Rotates open/closed with Air Vent slider!) */}
+      <group ref={collarGroupRef} position={[0, 0.47, 0]}>
+        {/* Two curved brass shutter plates leaving front/back intake windows */}
+        <mesh>
+          <cylinderGeometry args={[0.194, 0.194, 0.24, 24, 1, false, Math.PI * 0.2, Math.PI * 0.6]} />
+          <meshStandardMaterial color="#D97706" roughness={0.3} metalness={0.84} side={THREE.DoubleSide} />
+        </mesh>
+        <mesh>
+          <cylinderGeometry args={[0.194, 0.194, 0.24, 24, 1, false, Math.PI * 1.2, Math.PI * 0.6]} />
+          <meshStandardMaterial color="#D97706" roughness={0.3} metalness={0.84} side={THREE.DoubleSide} />
+        </mesh>
+        {/* Solid Top & Bottom Collar Retaining Rings */}
+        <mesh position={[0, 0.12, 0]} rotation={[Math.PI / 2, 0, 0]}>
+          <torusGeometry args={[0.188, 0.022, 12, 32]} />
+          <meshStandardMaterial color="#B45309" roughness={0.32} metalness={0.86} />
+        </mesh>
+        <mesh position={[0, -0.12, 0]} rotation={[Math.PI / 2, 0, 0]}>
+          <torusGeometry args={[0.188, 0.022, 12, 32]} />
+          <meshStandardMaterial color="#B45309" roughness={0.32} metalness={0.86} />
+        </mesh>
+        {/* Brass Thumb Grip Fin on Collar */}
+        <mesh position={[0.215, 0, 0]}>
+          <boxGeometry args={[0.06, 0.14, 0.036]} />
+          <meshStandardMaterial color="#F59E0B" roughness={0.34} metalness={0.82} />
+        </mesh>
+      </group>
+
+      {/* 6. Precision Top Barrel Nozzle Rim (Embedded at y = 1.40) */}
+      <mesh position={[0, 1.40, 0]} rotation={[Math.PI / 2, 0, 0]}>
+        <torusGeometry args={[0.165, 0.024, 14, 32]} />
+        <meshStandardMaterial color="#CBD5E1" roughness={0.22} metalness={0.9} />
       </mesh>
-      <pointLight ref={lightRef} position={[0, 1.4, 0]} color="#60A5FA" intensity={0} distance={6} />
-      {/* Rising Heat Embers */}
-      <group ref={embersRef}>
-        {emberSeeds.map((_, i) => (
-          <mesh key={`ember-${i}`}>
-            <sphereGeometry args={[0.032, 8, 8]} />
-            <meshBasicMaterial color={i % 2 === 0 ? '#60A5FA' : '#FDBA74'} />
+
+      {/* 7. Dynamic Bunsen Flame Assembly (Anchored inside top nozzle) */}
+      <group ref={flameAnchorRef} position={[0, 1.38, 0]} visible={false}>
+        {/* Inner Cone */}
+        <mesh ref={innerFlameRef} position={[0, 0.28, 0]}>
+          <coneGeometry args={[0.155, 0.72, 24]} />
+          <meshStandardMaterial
+            ref={innerFlameMatRef}
+            color="#38BDF8"
+            emissive="#0EA5E9"
+            emissiveIntensity={2.4}
+            transparent
+            opacity={0.92}
+            roughness={0.1}
+          />
+        </mesh>
+        {/* Outer Flame Mantle */}
+        <mesh ref={outerFlameRef} position={[0, 0.44, 0]}>
+          <coneGeometry args={[0.22, 1.08, 24]} />
+          <meshStandardMaterial
+            ref={outerFlameMatRef}
+            color="#2563EB"
+            emissive="#3B82F6"
+            emissiveIntensity={2.0}
+            transparent
+            opacity={0.62}
+            roughness={0.15}
+            depthWrite={false}
+          />
+        </mesh>
+        {/* Luminous Wavy Yellow Upper Tip (Visible during incomplete/transition combustion) */}
+        <mesh ref={tipFlameRef} position={[0, 0.96, 0]} visible={false}>
+          <coneGeometry args={[0.19, 0.78, 20]} />
+          <meshStandardMaterial
+            color="#FDE047"
+            emissive="#F59E0B"
+            emissiveIntensity={1.9}
+            transparent
+            opacity={0.78}
+            depthWrite={false}
+          />
+        </mesh>
+      </group>
+
+      <pointLight ref={lightRef} position={[0, 2.0, 0.25]} color="#60A5FA" intensity={0} distance={6.5} />
+
+      {/* Rising Black Soot (C) Particles for Incomplete Combustion */}
+      <group ref={sootGroupRef}>
+        {sootSeeds.map((s, i) => (
+          <mesh key={`soot-${i}`} position={[0, 2.25, 0]}>
+            <dodecahedronGeometry args={[s.size, 0]} />
+            <meshStandardMaterial
+              color="#0F172A"
+              roughness={0.98}
+              metalness={0.02}
+              transparent
+              opacity={0.72}
+              depthWrite={false}
+            />
           </mesh>
         ))}
       </group>
@@ -1095,6 +1271,7 @@ export const EverydayReactionScene3D: React.FC<EverydayReactionScene3DProps> = (
   reactionId,
   progress,
   isPlaying,
+  airVentPercent = 50,
 }) => {
   const [contextLost, setContextLost] = useState(false);
   const [isSoftwareGl, setIsSoftwareGl] = useState(false);
@@ -1119,7 +1296,7 @@ export const EverydayReactionScene3D: React.FC<EverydayReactionScene3DProps> = (
       <Canvas
         shadows={!isSoftwareGl}
         dpr={isSoftwareGl ? 1 : [1, 2]}
-        camera={{ position: [2.85, 2.25, 3.35], fov: 38 }}
+        camera={{ position: [2.95, 2.35, 3.55], fov: 38 }}
         gl={{ antialias: true, powerPreference: 'high-performance' }}
         onCreated={({ gl }) => {
           setIsSoftwareGl(detectSoftwareWebGL(gl));
@@ -1148,7 +1325,9 @@ export const EverydayReactionScene3D: React.FC<EverydayReactionScene3DProps> = (
         <group position={[0, 0, 0]}>
           {reactionId === 'iron_rusting' && <IronRustingScene progress={progress} />}
           {reactionId === 'baking_soda_vinegar' && <BakingSodaVinegarScene progress={progress} />}
-          {reactionId === 'lpg_combustion' && <LpgCombustionScene progress={progress} />}
+          {reactionId === 'lpg_combustion' && (
+            <LpgCombustionScene progress={progress} airVentPercent={airVentPercent} />
+          )}
           {reactionId === 'apple_browning' && <AppleBrowningScene progress={progress} />}
           {reactionId === 'elephant_toothpaste' && <ElephantToothpasteScene progress={progress} />}
           {reactionId === 'limescale_vinegar' && <LimescaleVinegarScene progress={progress} />}

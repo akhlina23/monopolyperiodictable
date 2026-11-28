@@ -94,6 +94,79 @@ export function getReactionPhase(progressPercent: number): ReactionPhaseInfo {
   };
 }
 
+export interface BunsenCombustionMetrics {
+  temperatureC: number;
+  regime: 'incomplete' | 'transition' | 'complete';
+  labelId: string;
+  equation: string;
+  noteId: string;
+  flameAccentHex: string;
+}
+
+export function computeBunsenCombustionMetrics(
+  progressPercent: number,
+  airVentPercent: number
+): BunsenCombustionMetrics {
+  const p = Math.max(0, Math.min(1, progressPercent / 100));
+  const vent = Math.max(0, Math.min(1, airVentPercent / 100));
+  const ignite = Math.max(0, Math.min(1, (p - 0.02) / 0.36));
+  const targetPeakC = 550 + vent * 950; // 550°C (closed yellow) -> 1500°C (open roaring blue)
+  const temperatureC = Math.round(25 + ignite * (targetPeakC - 25));
+
+  if (airVentPercent < 35) {
+    return {
+      temperatureC,
+      regime: 'incomplete',
+      labelId: 'Pembakaran Tidak Sempurna',
+      equation: '2C₃H₈ + 7O₂ → 6CO + 8H₂O (dan jelaga C)',
+      noteId:
+        'Suplai O₂ terbatas saat ventilasi tertutup: api kuning-jingga bergelombang lebih dingin (~550 °C) serta menghasilkan gas CO beracun dan jelaga karbon (C).',
+      flameAccentHex: '#F59E0B',
+    };
+  }
+  if (airVentPercent < 70) {
+    return {
+      temperatureC,
+      regime: 'transition',
+      labelId: 'Pembakaran Transisi (O₂ Parsial)',
+      equation: 'C₃H₈ + O₂ (Parsial) → CO₂ + CO + H₂O + sedikit jelaga C',
+      noteId:
+        'Ventilasi terbuka sebagian: pangkal api mulai membiru sementara ujungnya masih jingga bergoyang. Buka ventilasi hingga 100% untuk pembakaran sempurna.',
+      flameAccentHex: '#FB923C',
+    };
+  }
+  return {
+    temperatureC,
+    regime: 'complete',
+    labelId: 'Pembakaran Sempurna',
+    equation: 'C₃H₈ + 5O₂ → 3CO₂ + 4H₂O',
+    noteId:
+      'Ventilasi terbuka penuh memasok oksigen melimpah: api biru stabil berkerucut ganda mencapai ~1500 °C tanpa jelaga, hanya menghasilkan CO₂ dan uap H₂O.',
+    flameAccentHex: '#38BDF8',
+  };
+}
+
+export interface StomachPhGaugeMetrics {
+  ph: number;
+  needleAngleDeg: number;
+  zone: 'acidic' | 'transition' | 'neutral';
+  statusId: string;
+}
+
+export function computeStomachPhGaugeMetrics(progress: number): StomachPhGaugeMetrics {
+  const p = Math.max(0, Math.min(1, progress));
+  const ph = 2.0 + p * 5.0; // pH 2.0 (far left) -> pH 4.5 (straight up) -> pH 7.0 (far right)
+  const needleAngleDeg = -82 + p * 164; // -82° (red) -> 0° (yellow) -> +82° (green)
+
+  if (ph < 3.6) {
+    return { ph, needleAngleDeg, zone: 'acidic', statusId: 'Asam Lambung Berlebih' };
+  }
+  if (ph < 5.6) {
+    return { ph, needleAngleDeg, zone: 'transition', statusId: 'Netralisasi Berlangsung' };
+  }
+  return { ph, needleAngleDeg, zone: 'neutral', statusId: 'Lambung Nyaman & Netral' };
+}
+
 export const EVERYDAY_REACTIONS: EverydayReaction[] = [
   {
     id: 'iron_rusting',

@@ -46,6 +46,8 @@ import {
 import {
   EVERYDAY_REACTIONS,
   REACTION_CATEGORIES,
+  computeBunsenCombustionMetrics,
+  computeStomachPhGaugeMetrics,
   getReactionPhase,
 } from '../components/chemistry-tools/everydayReactionsData';
 import { getReaction3DAssemblyAudit } from '../components/chemistry-tools/EverydayReactionScene3D';
@@ -1188,6 +1190,52 @@ describe('Everyday Reactions Lab (20 Curated Reactions & Zero-Gap 3D Audit)', ()
       expect(item.isGrounded).toBe(true);
       expect(item.maxGap).toBeLessThanOrEqual(0);
     });
+
+    const bunsenAudit = audit.find((a) => a.reactionId === 'lpg_combustion');
+    expect(bunsenAudit).toBeDefined();
+    expect(bunsenAudit!.partsCount).toBeGreaterThanOrEqual(7);
+    expect(bunsenAudit!.isGrounded).toBe(true);
+    expect(bunsenAudit!.maxGap).toBeLessThanOrEqual(0);
+  });
+
+  it('computes Bunsen burner flame temperature and incomplete vs complete combustion regimes from air vent and progress', () => {
+    // Unlit burner stays at ambient lab temperature (25°C)
+    expect(computeBunsenCombustionMetrics(0, 50).temperatureC).toBe(25);
+
+    // Closed air vent (0%) -> incomplete yellow flame ~550°C producing CO and carbon soot
+    const closed = computeBunsenCombustionMetrics(100, 0);
+    expect(closed.regime).toBe('incomplete');
+    expect(closed.temperatureC).toBe(550);
+    expect(closed.equation).toContain('CO');
+    expect(closed.equation).toContain('jelaga C');
+
+    // Halfway air vent (50% default) -> transition regime ~1025°C
+    const mid = computeBunsenCombustionMetrics(100, 50);
+    expect(mid.regime).toBe('transition');
+    expect(mid.temperatureC).toBe(1025);
+
+    // Fully open air vent (100%) -> roaring blue complete combustion ~1500°C
+    const open = computeBunsenCombustionMetrics(100, 100);
+    expect(open.regime).toBe('complete');
+    expect(open.temperatureC).toBe(1500);
+    expect(open.equation).toBe('C₃H₈ + 5O₂ → 3CO₂ + 4H₂O');
+  });
+
+  it('rotates the Indikator pH Lambung needle accurately from far-left pH 2.0 through straight-up pH 4.5 to far-right pH 7.0', () => {
+    const start = computeStomachPhGaugeMetrics(0);
+    expect(start.ph).toBeCloseTo(2.0, 2);
+    expect(start.needleAngleDeg).toBeCloseTo(-82, 2);
+    expect(start.zone).toBe('acidic');
+
+    const mid = computeStomachPhGaugeMetrics(0.5);
+    expect(mid.ph).toBeCloseTo(4.5, 2);
+    expect(mid.needleAngleDeg).toBeCloseTo(0, 2);
+    expect(mid.zone).toBe('transition');
+
+    const end = computeStomachPhGaugeMetrics(1);
+    expect(end.ph).toBeCloseTo(7.0, 2);
+    expect(end.needleAngleDeg).toBeCloseTo(82, 2);
+    expect(end.zone).toBe('neutral');
   });
 });
 

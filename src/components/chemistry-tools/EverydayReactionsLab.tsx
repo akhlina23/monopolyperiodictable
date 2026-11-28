@@ -9,6 +9,7 @@ import {
   Search,
   Sparkles,
   Thermometer,
+  Wind,
   X,
 } from 'lucide-react';
 import {
@@ -17,6 +18,7 @@ import {
   REACTION_CATEGORIES,
   ReactionCategoryFilter,
   ReactionSoundCue,
+  computeBunsenCombustionMetrics,
   getReactionPhase,
 } from './everydayReactionsData';
 import { EverydayReactionScene3D } from './EverydayReactionScene3D';
@@ -67,6 +69,7 @@ export const EverydayReactionsLab: React.FC<EverydayReactionsLabProps> = ({
   const [selectedId, setSelectedId] = useState<string>(EVERYDAY_REACTIONS[0].id);
   const [progressPercent, setProgressPercent] = useState<number>(0);
   const [isPlaying, setIsPlaying] = useState<boolean>(false);
+  const [lpgAirVentPercent, setLpgAirVentPercent] = useState<number>(50);
 
   const rafRef = useRef<number | null>(null);
   const lastFrameRef = useRef<number>(0);
@@ -147,6 +150,9 @@ export const EverydayReactionsLab: React.FC<EverydayReactionsLabProps> = ({
     // Per user preference: start at 0% ready to play or scrub
     setIsPlaying(false);
     setProgressPercent(0);
+    if (reaction.id === 'lpg_combustion') {
+      setLpgAirVentPercent(50);
+    }
   };
 
   const handleTogglePlay = () => {
@@ -164,6 +170,9 @@ export const EverydayReactionsLab: React.FC<EverydayReactionsLabProps> = ({
   const handleReset = () => {
     setIsPlaying(false);
     setProgressPercent(0);
+    if (selectedReaction.id === 'lpg_combustion') {
+      setLpgAirVentPercent(50);
+    }
   };
 
   const handleSliderChange = (val: number) => {
@@ -172,7 +181,17 @@ export const EverydayReactionsLab: React.FC<EverydayReactionsLabProps> = ({
   };
 
   const phaseInfo = getReactionPhase(progressPercent);
+  const isLpgBunsen = selectedReaction.id === 'lpg_combustion';
+  const bunsenMetrics = useMemo(
+    () => computeBunsenCombustionMetrics(progressPercent, lpgAirVentPercent),
+    [progressPercent, lpgAirVentPercent]
+  );
   const activePhaseNarration = selectedReaction.phases[phaseInfo.key];
+  const displayedEquation = isLpgBunsen ? bunsenMetrics.equation : selectedReaction.equation;
+  const thermometerFillPercent = Math.max(
+    4,
+    Math.min(100, ((bunsenMetrics.temperatureC - 25) / (1500 - 25)) * 100)
+  );
   const categoryLabel =
     REACTION_CATEGORIES.find((c) => c.id === selectedReaction.category)?.labelId ?? 'Kimia';
 
@@ -326,7 +345,7 @@ export const EverydayReactionsLab: React.FC<EverydayReactionsLabProps> = ({
                   </span>
                 </div>
                 <div className="mt-1 font-mono text-xs sm:text-sm font-bold text-[#FDE68A] tracking-tight break-words">
-                  {selectedReaction.equation}
+                  {displayedEquation}
                 </div>
               </div>
 
@@ -368,6 +387,7 @@ export const EverydayReactionsLab: React.FC<EverydayReactionsLabProps> = ({
                   reactionId={selectedReaction.id}
                   progress={progressPercent / 100}
                   isPlaying={isPlaying}
+                  airVentPercent={lpgAirVentPercent}
                 />
               ) : (
                 <EverydayReactionCanvas2D
@@ -381,70 +401,204 @@ export const EverydayReactionsLab: React.FC<EverydayReactionsLabProps> = ({
               {/* Compact Top-Left Stage Status Readout */}
               <div className="pointer-events-none absolute top-2.5 left-3 flex items-center gap-2 bg-[#09090D]/80 px-2.5 py-1 rounded-lg border border-white/10">
                 <span className="text-[10px] font-bold uppercase tracking-wider text-[#94A3B8]">
-                  {selectedReaction.reactionTypeId}
+                  {isLpgBunsen ? bunsenMetrics.labelId : selectedReaction.reactionTypeId}
                 </span>
                 <span className="text-white/20">|</span>
                 <span className="text-[10px] font-mono text-[#CBD5E1]">
-                  {selectedReaction.deltaHHint}
+                  {isLpgBunsen
+                    ? `Ventilasi ${lpgAirVentPercent}% · ${bunsenMetrics.temperatureC}°C`
+                    : selectedReaction.deltaHHint}
                 </span>
               </div>
+
+              {/* Sleek Overlaid Vertical HUD Thermometer for 3D Bunsen Burner */}
+              {isLpgBunsen && (
+                <div
+                  aria-label="Termometer nyala api Bunsen"
+                  className="pointer-events-none absolute top-3 right-3 bottom-10 w-[72px] rounded-xl bg-[#090B14]/88 border border-white/12 px-2 py-2.5 flex flex-col items-center justify-between shadow-lg"
+                >
+                  <div className="text-center">
+                    <div className="text-[9px] font-bold uppercase tracking-wider text-[#94A3B8]">
+                      Suhu Api
+                    </div>
+                    <div
+                      className="font-mono text-xs font-extrabold tabular-nums mt-0.5"
+                      style={{
+                        color:
+                          bunsenMetrics.temperatureC <= 80
+                            ? '#94A3B8'
+                            : bunsenMetrics.flameAccentHex,
+                      }}
+                    >
+                      {bunsenMetrics.temperatureC}°C
+                    </div>
+                  </div>
+
+                  {/* Vertical Graduated Tube */}
+                  <div className="flex-1 w-full flex items-center justify-center gap-1.5 my-2 min-h-[115px]">
+                    <div className="h-full flex flex-col justify-between text-[8px] font-mono text-[#64748B] tabular-nums text-right">
+                      <span>1500°</span>
+                      <span>1000°</span>
+                      <span>550°</span>
+                      <span>25°</span>
+                    </div>
+                    <div className="relative w-3.5 h-full rounded-full bg-[#151929] border border-white/15 overflow-hidden flex items-end p-[2px]">
+                      <div
+                        className="w-full rounded-full transition-all duration-150"
+                        style={{
+                          height: `${thermometerFillPercent}%`,
+                          background:
+                            bunsenMetrics.regime === 'complete'
+                              ? 'linear-gradient(to top, #F97316 0%, #38BDF8 65%, #BAE6FD 100%)'
+                              : bunsenMetrics.regime === 'transition'
+                                ? 'linear-gradient(to top, #EF4444 0%, #F59E0B 60%, #38BDF8 100%)'
+                                : 'linear-gradient(to top, #DC2626 0%, #F59E0B 70%, #FDE047 100%)',
+                        }}
+                      />
+                    </div>
+                  </div>
+
+                  {/* Thermometer Bulb */}
+                  <div
+                    className="w-5 h-5 rounded-full border border-white/25 transition-colors duration-200"
+                    style={{
+                      backgroundColor:
+                        bunsenMetrics.temperatureC <= 80
+                          ? '#475569'
+                          : bunsenMetrics.flameAccentHex,
+                    }}
+                  />
+                </div>
+              )}
             </div>
 
             {/* Playback Controls + 0%-100% Reaction Progress Slider */}
-            <div className="rounded-xl bg-[#0B0D15] border border-white/10 p-3 flex flex-col sm:flex-row items-stretch sm:items-center gap-3">
-              <div className="flex items-center gap-2 shrink-0">
-                <button
-                  type="button"
-                  onClick={handleTogglePlay}
-                  className="px-3.5 py-2 rounded-lg bg-[#FF8733] hover:bg-[#FF9852] text-[#09090D] text-xs font-extrabold flex items-center gap-1.5 cursor-pointer transition-colors"
-                >
-                  {isPlaying ? (
-                    <>
-                      <Pause className="w-3.5 h-3.5" />
-                      <span>Jeda</span>
-                    </>
-                  ) : (
-                    <>
-                      <Play className="w-3.5 h-3.5" />
-                      <span>{progressPercent >= 99.5 ? 'Putar Ulang' : 'Mulai Reaksi'}</span>
-                    </>
-                  )}
-                </button>
+            <div className="rounded-xl bg-[#0B0D15] border border-white/10 p-3 flex flex-col gap-3">
+              <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3">
+                <div className="flex items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    onClick={handleTogglePlay}
+                    className="px-3.5 py-2 rounded-lg bg-[#FF8733] hover:bg-[#FF9852] text-[#09090D] text-xs font-extrabold flex items-center gap-1.5 cursor-pointer transition-colors"
+                  >
+                    {isPlaying ? (
+                      <>
+                        <Pause className="w-3.5 h-3.5" />
+                        <span>Jeda</span>
+                      </>
+                    ) : (
+                      <>
+                        <Play className="w-3.5 h-3.5" />
+                        <span>{progressPercent >= 99.5 ? 'Putar Ulang' : 'Mulai Reaksi'}</span>
+                      </>
+                    )}
+                  </button>
 
-                <button
-                  type="button"
-                  onClick={handleReset}
-                  className="px-2.5 py-2 rounded-lg bg-[#1A1D2B] hover:bg-[#252A3D] border border-white/10 text-[#E2E8F0] text-xs font-semibold flex items-center gap-1.5 cursor-pointer transition-colors"
-                >
-                  <RotateCcw className="w-3.5 h-3.5" />
-                  <span>Reset</span>
-                </button>
+                  <button
+                    type="button"
+                    onClick={handleReset}
+                    className="px-2.5 py-2 rounded-lg bg-[#1A1D2B] hover:bg-[#252A3D] border border-white/10 text-[#E2E8F0] text-xs font-semibold flex items-center gap-1.5 cursor-pointer transition-colors"
+                  >
+                    <RotateCcw className="w-3.5 h-3.5" />
+                    <span>Reset</span>
+                  </button>
+                </div>
+
+                <div className="flex-1 flex flex-col gap-1 min-w-0">
+                  <div className="flex items-center justify-between text-[11px]">
+                    <span className="font-semibold text-[#A6A9B7]">Progres Reaksi</span>
+                    <span className="font-mono font-bold text-[#F4F1EA] tabular-nums">
+                      {Math.round(progressPercent)}%
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    aria-label="Slider progres reaksi 0 sampai 100 persen"
+                    min={0}
+                    max={100}
+                    step={1}
+                    value={Math.round(progressPercent)}
+                    onChange={(e) => handleSliderChange(Number(e.target.value))}
+                    className="w-full h-1.5 rounded-lg cursor-pointer accent-[#FF8733]"
+                  />
+                  <div className="flex justify-between text-[10px] font-mono text-[#64748B] tabular-nums">
+                    <span>0% Awal</span>
+                    <span>25% Reaksi</span>
+                    <span>85% Produk</span>
+                    <span>100%</span>
+                  </div>
+                </div>
               </div>
 
-              <div className="flex-1 flex flex-col gap-1 min-w-0">
-                <div className="flex items-center justify-between text-[11px]">
-                  <span className="font-semibold text-[#A6A9B7]">Progres Reaksi</span>
-                  <span className="font-mono font-bold text-[#F4F1EA] tabular-nums">
-                    {Math.round(progressPercent)}%
-                  </span>
+              {/* Interactive Ventilasi Udara (Air Vent) Control Deck for 3D Bunsen Burner */}
+              {isLpgBunsen && (
+                <div className="pt-2.5 border-t border-white/10 flex flex-col gap-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-1.5 text-xs font-bold text-[#F4F1EA]">
+                      <Wind className="w-3.5 h-3.5 text-[#38BDF8]" />
+                      <span>Ventilasi Udara (Air Vent)</span>
+                      <span
+                        className="font-mono text-[11px] tabular-nums ml-1"
+                        style={{ color: bunsenMetrics.flameAccentHex }}
+                      >
+                        {lpgAirVentPercent}%
+                      </span>
+                    </div>
+
+                    <div className="flex items-center gap-1">
+                      {[
+                        { label: '0% Tertutup', val: 0 },
+                        { label: '50% Setengah', val: 50 },
+                        { label: '100% Terbuka', val: 100 },
+                      ].map((preset) => {
+                        const active = lpgAirVentPercent === preset.val;
+                        return (
+                          <button
+                            key={preset.val}
+                            type="button"
+                            onClick={() => setLpgAirVentPercent(preset.val)}
+                            className={`px-2 py-1 rounded-md text-[10px] font-bold transition-colors cursor-pointer ${
+                              active
+                                ? preset.val === 0
+                                  ? 'bg-[#F59E0B] text-[#09090D]'
+                                  : preset.val === 100
+                                    ? 'bg-[#286BFF] text-white'
+                                    : 'bg-[#FF8733] text-[#09090D]'
+                                : 'bg-[#171A26] text-[#A6A9B7] hover:text-white hover:bg-[#23283B]'
+                            }`}
+                          >
+                            {preset.label}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  <input
+                    type="range"
+                    aria-label="Slider ventilasi udara Bunsen 0 sampai 100 persen"
+                    min={0}
+                    max={100}
+                    step={1}
+                    value={lpgAirVentPercent}
+                    onChange={(e) => setLpgAirVentPercent(Number(e.target.value))}
+                    className="w-full h-1.5 rounded-lg cursor-pointer accent-[#38BDF8]"
+                  />
+
+                  <div
+                    className="text-[11px] leading-relaxed pl-2.5 border-l-2 text-[#CBD5E1]"
+                    style={{ borderColor: bunsenMetrics.flameAccentHex }}
+                  >
+                    <span
+                      className="font-bold mr-1.5"
+                      style={{ color: bunsenMetrics.flameAccentHex }}
+                    >
+                      {bunsenMetrics.labelId}:
+                    </span>
+                    {bunsenMetrics.noteId}
+                  </div>
                 </div>
-                <input
-                  type="range"
-                  aria-label="Slider progres reaksi 0 sampai 100 persen"
-                  min={0}
-                  max={100}
-                  step={1}
-                  value={Math.round(progressPercent)}
-                  onChange={(e) => handleSliderChange(Number(e.target.value))}
-                  className="w-full h-1.5 rounded-lg cursor-pointer accent-[#FF8733]"
-                />
-                <div className="flex justify-between text-[10px] font-mono text-[#64748B] tabular-nums">
-                  <span>0% Awal</span>
-                  <span>25% Reaksi</span>
-                  <span>85% Produk</span>
-                  <span>100%</span>
-                </div>
-              </div>
+              )}
             </div>
 
             {/* Live 3-Stage Phase Narration Deck Synced to Slider */}
