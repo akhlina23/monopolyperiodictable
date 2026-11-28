@@ -151,6 +151,42 @@ import {
   computeAirfoilTelemetry,
   evaluateAirfoilFlowField,
 } from '../components/physics-lab/aerodynamicsPhysics';
+import {
+  computeAirDensityKgM3,
+  computeMaxSurfaceTempC,
+  sampleCfdPressureRgb,
+  sampleCfdThermalRgb,
+  sampleCfdVelocityRgb,
+  sampleCfdVorticityRgb,
+} from '../components/physics-lab/cfdColorMap';
+import {
+  PRESET_2D_LIST,
+  WindTunnel2DSolver,
+} from '../components/physics-lab/windTunnel2DSolver';
+import {
+  PRESET_3D_LIST,
+  applySurfaceCfdMap,
+  buildExtruded2DModel,
+  buildPreset3DModel,
+  disposeObject3D,
+  getWindTunnel3DAssemblyAudit,
+} from '../components/physics-lab/windTunnel3DModels';
+import {
+  OPTICS_PRESETS,
+  buildOpticsPreset,
+  computeDispersiveIndex,
+  computeSnellLaw,
+  traceOpticalScene,
+  wavelengthToHex,
+} from '../components/physics-lab/opticsPhysics';
+import {
+  GRAVITY_PRESETS,
+  computeGravityTelemetry,
+  computeSpacetimeDepression,
+  createGravityPreset,
+  createLaunchedSatellite,
+  stepGravitySystem,
+} from '../components/physics-lab/gravityPhysics';
 
 describe('V2 Local Multiplayer Auction System', () => {
   function setupOwnedCleanElement() {
@@ -1668,7 +1704,311 @@ describe('Three Interactive 3D Chemistry Labs (Titration, Phase Chamber & Radiom
     expect(Number.isFinite(flow.vy)).toBe(true);
     expect(flow.speedRatio).toBeGreaterThan(0.2);
   });
+
+  it('samples CFD rainbow velocity colormap (Blue -> Green -> Red) and pressure/vorticity maps accurately', () => {
+    const slowWake = sampleCfdVelocityRgb(0.0);
+    const freestream = sampleCfdVelocityRgb(0.5);
+    const highSpeed = sampleCfdVelocityRgb(1.0);
+
+    // Blue wake has dominant B channel, green freestream has dominant G channel, red acceleration has dominant R channel
+    expect(slowWake.b).toBeGreaterThan(slowWake.r);
+    expect(freestream.g).toBeGreaterThan(freestream.r);
+    expect(freestream.g).toBeGreaterThan(freestream.b);
+    expect(highSpeed.r).toBeGreaterThan(highSpeed.b);
+
+    const highPressure = sampleCfdPressureRgb(0.85);
+    const lowPressure = sampleCfdPressureRgb(-0.85);
+    expect(highPressure.r).toBeGreaterThan(lowPressure.r);
+    expect(lowPressure.b).toBeGreaterThan(highPressure.b);
+
+    const cwCurl = sampleCfdVorticityRgb(0.8);
+    const ccwCurl = sampleCfdVorticityRgb(-0.8);
+    expect(cwCurl.r).toBeGreaterThan(ccwCurl.r);
+    expect(ccwCurl.b).toBeGreaterThan(cwCurl.b);
+  });
+
+  it('runs the real-time 2D Eulerian WindTunnel2DSolver across 6 presets, freehand drawing, image silhouettes, pitch, and 3D contour extraction', () => {
+    expect(PRESET_2D_LIST).toHaveLength(6);
+    const solver = new WindTunnel2DSolver();
+    const countSolid = () => {
+      let n = 0;
+      for (let i = 0; i < solver.solid.length; i++) {
+        if (solver.solid[i]) n++;
+      }
+      return n;
+    };
+
+    // Every preset populates solid obstacle cells and produces finite telemetry + extrudable 3D contour
+    for (const preset of PRESET_2D_LIST) {
+      solver.loadPreset(preset.id);
+      expect(countSolid()).toBeGreaterThan(20);
+      solver.step(35, 1 / 60);
+      const tel = solver.computeTelemetry(35);
+      expect(tel.windSpeedMs).toBe(35);
+      expect(tel.windSpeedKmh).toBeCloseTo(126, 0);
+      expect(tel.cd).toBeGreaterThan(0.04);
+      expect(tel.dragForceN).toBeGreaterThan(0);
+      expect(tel.reynolds).toBeGreaterThan(1e5);
+
+      const contour = solver.extractContourFor3D();
+      expect(contour.length).toBeGreaterThanOrEqual(8);
+    }
+
+    // F1 car generates negative lift (downforce) at neutral pitch
+    solver.loadPreset('f1');
+    solver.setPitchDeg(0);
+    solver.step(60, 1 / 60);
+    const f1Tel = solver.computeTelemetry(60);
+    expect(f1Tel.cl).toBeLessThan(0);
+    expect(f1Tel.liftForceN).toBeLessThan(0);
+
+    // Freehand painting, erasing, polygon fill, and image silhouette extraction
+    solver.clearObstacles();
+    expect(countSolid()).toBe(0);
+
+    solver.paintCircle(62, 45, 4, true);
+    const afterBrush = countSolid();
+    expect(afterBrush).toBeGreaterThan(15);
+
+    solver.paintCircle(62, 45, 4, false);
+    expect(countSolid()).toBeLessThan(afterBrush);
+
+    solver.fillPolygon([
+      { x: 45, y: 36 },
+      { x: 82, y: 36 },
+      { x: 88, y: 54 },
+      { x: 40, y: 54 },
+    ]);
+    expect(countSolid()).toBeGreaterThan(50);
+
+    // Pitch rotation preserves solid obstacle presence
+    solver.setPitchDeg(14);
+    expect(countSolid()).toBeGreaterThan(40);
+
+    // Image silhouette extraction from a synthetic RGBA buffer (centered opaque dark rectangle)
+    const imgW = 32;
+    const imgH = 16;
+    const rgba = new Uint8ClampedArray(imgW * imgH * 4);
+    for (let y = 4; y < 12; y++) {
+      for (let x = 6; x < 26; x++) {
+        const idx = (y * imgW + x) * 4;
+        rgba[idx] = 20;
+        rgba[idx + 1] = 25;
+        rgba[idx + 2] = 35;
+        rgba[idx + 3] = 255;
+      }
+    }
+    const extracted = solver.applyImageSilhouette(rgba, imgW, imgH);
+    expect(extracted).toBeGreaterThan(40);
+  });
+
+  it('builds grounded multi-part 3D Wind Tunnel presets and extrudes 2D shapes cleanly into 3D meshes', () => {
+    expect(PRESET_3D_LIST).toHaveLength(5);
+
+    for (const preset of PRESET_3D_LIST) {
+      const audit = getWindTunnel3DAssemblyAudit(preset.id);
+      expect(audit.partsCount).toBeGreaterThanOrEqual(4);
+      expect(audit.isGrounded).toBe(true);
+      expect(audit.maxGap).toBeLessThanOrEqual(0.025);
+    }
+
+    // Extrude a 2D sedan contour into a grounded 3D mesh
+    const solver = new WindTunnel2DSolver();
+    solver.loadPreset('sedan');
+    const contour = solver.extractContourFor3D();
+    const extruded = buildExtruded2DModel(contour, 1.25);
+    expect(extruded.children.length).toBeGreaterThanOrEqual(1);
+    disposeObject3D(extruded);
+  });
+
+  it('models ideal-gas air density rho(T), Venturi Ground Effect downforce boost, aerodynamic thermal heating, and 3D surface CFD modes', () => {
+    // Ideal gas law: colder air (-20°C) is denser than standard (+20°C) and hot (+60°C) air
+    const rhoCold = computeAirDensityKgM3(-20);
+    const rhoStd = computeAirDensityKgM3(20);
+    const rhoHot = computeAirDensityKgM3(60);
+    expect(rhoCold).toBeGreaterThan(1.38);
+    expect(rhoStd).toBeCloseTo(1.204, 2);
+    expect(rhoHot).toBeLessThan(1.07);
+    expect(rhoCold).toBeGreaterThan(rhoStd);
+    expect(rhoStd).toBeGreaterThan(rhoHot);
+
+    // Aerodynamic stagnation/friction surface heating rises quadratically with speed above ambient
+    const surfSlow = computeMaxSurfaceTempC(20, 15, 1.0);
+    const surfFast = computeMaxSurfaceTempC(20, 100, 1.0);
+    expect(surfSlow).toBeGreaterThan(20);
+    expect(surfFast).toBeGreaterThan(surfSlow + 25);
+
+    // Thermal & pressure colormaps progress from cool indigo/violet to hot yellow-white/red
+    const thermalCool = sampleCfdThermalRgb(0.0);
+    const thermalHot = sampleCfdThermalRgb(1.0);
+    expect(thermalCool.b).toBeGreaterThan(thermalCool.r);
+    expect(thermalHot.r).toBeGreaterThan(230);
+    expect(thermalHot.g).toBeGreaterThan(200);
+
+    const pSuction = sampleCfdPressureRgb(-1.0);
+    const pAmbient = sampleCfdPressureRgb(0.0);
+    const pStag = sampleCfdPressureRgb(1.0);
+    expect(pSuction.b).toBeGreaterThan(pSuction.g);
+    expect(pAmbient.g).toBeGreaterThan(pAmbient.r);
+    expect(pStag.r).toBeGreaterThan(pStag.b);
+
+    // Ground Effect ride height: lowering F1 to 15 mm strengthens negative downforce vs 120 mm
+    const solver = new WindTunnel2DSolver();
+    solver.loadPreset('f1');
+    solver.setAmbientTempC(20);
+
+    solver.setRideHeightMm(15);
+    for (let i = 0; i < 6; i++) solver.step(75, 1 / 60);
+    const lowRideTel = solver.computeTelemetry(75, 20);
+
+    solver.setRideHeightMm(120);
+    for (let i = 0; i < 6; i++) solver.step(75, 1 / 60);
+    const highRideTel = solver.computeTelemetry(75, 20);
+
+    expect(lowRideTel.groundEffectBoostPct).toBeGreaterThan(highRideTel.groundEffectBoostPct);
+    expect(lowRideTel.liftForceN).toBeLessThan(highRideTel.liftForceN); // stronger negative downforce
+    expect(lowRideTel.minUnderbodyCp).toBeLessThan(highRideTel.minUnderbodyCp);
+
+    // Temperature physics: colder denser air (-20°C) produces higher drag and stronger downforce than hot air (+60°C)
+    solver.setRideHeightMm(25);
+    solver.setAmbientTempC(-20);
+    const coldTel = solver.computeTelemetry(75, -20);
+    solver.setAmbientTempC(60);
+    const hotTel = solver.computeTelemetry(75, 60);
+    expect(coldTel.airDensityKgM3).toBeGreaterThan(hotTel.airDensityKgM3);
+    expect(coldTel.dragForceN).toBeGreaterThan(hotTel.dragForceN);
+    expect(coldTel.liftForceN).toBeLessThan(hotTel.liftForceN);
+
+    // Thermal field warms up around the body when stepping at high speed
+    solver.setAmbientTempC(20);
+    for (let i = 0; i < 10; i++) solver.step(95, 1 / 60);
+    let maxTempNorm = 0;
+    for (let i = 0; i < solver.temp.length; i++) {
+      if (solver.temp[i] > maxTempNorm) maxTempNorm = solver.temp[i];
+    }
+    expect(maxTempNorm).toBeGreaterThan(0.15);
+
+    // 3D Surface CFD Map cycles cleanly through pressure, thermal, and studio modes
+    const f1Model = buildPreset3DModel('f1');
+    expect(() =>
+      applySurfaceCfdMap(f1Model, 'pressure', {
+        windSpeedMs: 65,
+        groundEffectIntensity: 0.9,
+        ambientTempC: 20,
+        isGroundVehicle: true,
+      })
+    ).not.toThrow();
+    expect(() =>
+      applySurfaceCfdMap(f1Model, 'thermal', {
+        windSpeedMs: 95,
+        groundEffectIntensity: 0.9,
+        ambientTempC: 35,
+        isGroundVehicle: true,
+      })
+    ).not.toThrow();
+    expect(() =>
+      applySurfaceCfdMap(f1Model, 'studio', {
+        windSpeedMs: 45,
+        groundEffectIntensity: 0.5,
+        ambientTempC: 20,
+        isGroundVehicle: true,
+      })
+    ).not.toThrow();
+    disposeObject3D(f1Model);
+  });
+
+  it('traces Optics & Laser Bench dispersion, Snell refraction, focal length, mirrors, and TIR fiber waveguides accurately', () => {
+    expect(OPTICS_PRESETS).toHaveLength(4);
+
+    // Cauchy spectral dispersion: violet (415 nm) bends more than red (680 nm)
+    const nViolet = computeDispersiveIndex(1.66, 415);
+    const nRed = computeDispersiveIndex(1.66, 680);
+    expect(nViolet).toBeGreaterThan(nRed);
+    expect(wavelengthToHex(450)).toMatch(/^#[0-9a-f]{6}$/i);
+    expect(wavelengthToHex(650)).toMatch(/^#[0-9a-f]{6}$/i);
+
+    // Snell's Law refraction (air -> crown glass at 30°) and TIR (flint glass -> air at 45°)
+    const refract = computeSnellLaw(1.0003, 1.52, 30);
+    expect(refract.isTir).toBe(false);
+    expect(refract.refractedAngleDeg).toBeCloseTo(19.21, 1);
+
+    const tir = computeSnellLaw(1.66, 1.0003, 45);
+    expect(tir.isTir).toBe(true);
+    expect(tir.refractedAngleDeg).toBeNull();
+    expect(tir.criticalAngleDeg).toBeCloseTo(37.05, 1);
+
+    // Preset 1: Rainbow Prism Dispersion splits white light across 7 wavelengths
+    const prism = buildOpticsPreset('prism');
+    const prismTrace = traceOpticalScene(prism.laser, prism.elements, prism.n1Value, prism.n2Value);
+    expect(prismTrace.segments.length).toBeGreaterThanOrEqual(21);
+    expect(prismTrace.telemetry.dispersionSpreadDeg).toBeGreaterThan(1.5);
+
+    // Preset 2: Convex Lens computes positive focal length & traces 5 parallel rays
+    const lens = buildOpticsPreset('lens');
+    const lensTrace = traceOpticalScene(lens.laser, lens.elements, lens.n1Value, lens.n2Value);
+    expect(lensTrace.telemetry.focalLengthCm).not.toBeNull();
+    expect(lensTrace.telemetry.focalLengthCm!).toBeGreaterThan(10);
+    expect(lensTrace.segments.length).toBeGreaterThanOrEqual(15);
+
+    // Preset 3: Curved & Flat Mirrors reflect all rays cleanly
+    const mirror = buildOpticsPreset('mirror');
+    const mirrorTrace = traceOpticalScene(mirror.laser, mirror.elements, mirror.n1Value, mirror.n2Value);
+    expect(mirrorTrace.interactions.length).toBeGreaterThanOrEqual(3);
+    expect(mirrorTrace.interactions.some((h) => h.isReflection)).toBe(true);
+
+    // Preset 4: Optical Fiber TIR traps beam inside glass core via Total Internal Reflection
+    const fiber = buildOpticsPreset('tir');
+    const fiberTrace = traceOpticalScene(fiber.laser, fiber.elements, fiber.n1Value, fiber.n2Value);
+    expect(fiberTrace.telemetry.isTirOccurred).toBe(true);
+    expect(fiberTrace.telemetry.tirBounceCount).toBeGreaterThanOrEqual(1);
+  });
+
+  it('simulates Gravity & Spacetime N-body orbits, spacetime fabric wells, Black Hole accretion presets, and escape velocities accurately', () => {
+    expect(GRAVITY_PRESETS).toHaveLength(4);
+
+    // Solar System: Earth circular orbit at ~1 AU around 1 M☉ (~29.8 km/s, v_esc ~42.1 km/s)
+    const solar = createGravityPreset('solar_system');
+    const earthTel = computeGravityTelemetry(solar.bodies, 'earth');
+    expect(earthTel.orbitalSpeedKms).toBeGreaterThan(26);
+    expect(earthTel.orbitalSpeedKms).toBeLessThan(33);
+    expect(earthTel.escapeVelocityKms).toBeGreaterThan(earthTel.orbitalSpeedKms * 1.35);
+    expect(earthTel.eccentricity).toBeLessThan(0.08);
+    expect(earthTel.kineticEnergyMjKg).toBeGreaterThan(0);
+    expect(earthTel.potentialEnergyMjKg).toBeLessThan(0);
+    expect(earthTel.totalEnergyMjKg).toBeLessThan(0);
+
+    // Velocity-Verlet stepping preserves finite positions & accumulates trails for all 4 presets
+    for (const preset of GRAVITY_PRESETS) {
+      const state = createGravityPreset(preset.id);
+      let bodies = state.bodies;
+      for (let step = 0; step < 15; step++) {
+        bodies = stepGravitySystem(bodies, 0.02, 4);
+      }
+      expect(bodies.length).toBeGreaterThanOrEqual(2);
+      for (const b of bodies) {
+        expect(Number.isFinite(b.x)).toBe(true);
+        expect(Number.isFinite(b.z)).toBe(true);
+      }
+    }
+
+    // 3D Spacetime fabric depression is deepest directly under mass and deeper under Black Hole than 1 M☉ star
+    const bh = createGravityPreset('black_hole');
+    const dipSolarCenter = computeSpacetimeDepression(0, 0, solar.bodies);
+    const dipSolarFar = computeSpacetimeDepression(12, 12, solar.bodies);
+    const dipBhCenter = computeSpacetimeDepression(0, 0, bh.bodies);
+    expect(dipSolarCenter).toBeLessThan(dipSolarFar);
+    expect(dipBhCenter).toBeLessThan(dipSolarCenter);
+
+    // Launching a hyper-velocity satellite yields hyperbolic escape eccentricity (e > 1)
+    const fastSat = createLaunchedSatellite(4.0, 0, 0, 5.2, 0);
+    const withFastSat = [...solar.bodies, fastSat];
+    const escapeTel = computeGravityTelemetry(withFastSat, fastSat.id);
+    expect(escapeTel.eccentricity).toBeGreaterThan(1.0);
+    expect(escapeTel.orbitClass).toBe('Hiperbola (Lepas)');
+    expect(escapeTel.totalEnergyMjKg).toBeGreaterThan(0);
+  });
 });
+
 
 
 

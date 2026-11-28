@@ -1,0 +1,1323 @@
+import {
+  CfdTelemetry,
+  computeAirDensityKgM3,
+  computeKinematicViscosity,
+  computeMaxSurfaceTempC,
+} from './cfdColorMap';
+
+export type Preset2DId =
+  | 'sedan'
+  | 'f1'
+  | 'suv'
+  | 'naca2412'
+  | 'rocket'
+  | 'cylinder';
+
+export type VisualLayer2D = 'streamlines' | 'pressure' | 'thermal' | 'smoke' | 'vorticity';
+
+export interface Preset2DMeta {
+  id: Preset2DId;
+  label: string;
+  shortLabel: string;
+  characteristicLengthM: number;
+  referenceCd: number;
+  referenceCl: number;
+  isGroundVehicle: boolean;
+  description: string;
+}
+
+export const PRESET_2D_LIST: Preset2DMeta[] = [
+  {
+    id: 'sedan',
+    label: 'Sedan Sport',
+    shortLabel: 'Sedan',
+    characteristicLengthM: 4.5,
+    referenceCd: 0.28,
+    referenceCl: -0.14,
+    isGroundVehicle: true,
+    description:
+      'Profil fastback rendah dengan saluran Venturi bawah bodi (Ground Effect) dan aliran atap mulus.',
+  },
+  {
+    id: 'f1',
+    label: 'Mobil F1',
+    shortLabel: 'Mobil F1',
+    characteristicLengthM: 5.1,
+    referenceCd: 0.78,
+    referenceCl: -1.95,
+    isGroundVehicle: true,
+    description:
+      'Sayap depan/belakang + lantai Venturi Ground Effect menyedot mobil ke aspal dengan tekanan hisap biru kuat.',
+  },
+  {
+    id: 'suv',
+    label: 'SUV / Truk',
+    shortLabel: 'SUV/Truk',
+    characteristicLengthM: 5.4,
+    referenceCd: 0.62,
+    referenceCl: 0.05,
+    isGroundVehicle: true,
+    description:
+      'Bodi tegak berpenampang besar menimbulkan stagnasi merah kuat di depan dan pusaran wake lebar di buritan.',
+  },
+  {
+    id: 'naca2412',
+    label: 'Sayap NACA 2412',
+    shortLabel: 'NACA 2412',
+    characteristicLengthM: 2.0,
+    referenceCd: 0.045,
+    referenceCl: 0.58,
+    isGroundVehicle: false,
+    description:
+      'Airfoil camber 2% klasik dengan akselerasi punggung atas (tekanan rendah biru) menghasilkan gaya angkat.',
+  },
+  {
+    id: 'rocket',
+    label: 'Roket',
+    shortLabel: 'Roket',
+    characteristicLengthM: 6.0,
+    referenceCd: 0.22,
+    referenceCl: 0.0,
+    isGroundVehicle: false,
+    description:
+      'Hidung ogive lancip membelah aliran berkecepatan tinggi dengan pemanasan stagnasi terkonsentrasi di ujung.',
+  },
+  {
+    id: 'cylinder',
+    label: 'Silinder (Vortex Street)',
+    shortLabel: 'Silinder',
+    characteristicLengthM: 1.4,
+    referenceCd: 1.05,
+    referenceCl: 0.0,
+    isGroundVehicle: false,
+    description:
+      'Benda tumpul klasik yang memicu pelepasan pusaran bergantian Kármán Vortex Street di belakangnya.',
+  },
+];
+
+export interface Point2D {
+  x: number;
+  y: number;
+}
+
+export interface StreamParticle {
+  x: number;
+  y: number;
+  age: number;
+  maxAge: number;
+  trailX: Float32Array;
+  trailY: Float32Array;
+  trailSpd: Float32Array;
+  trailLen: number;
+  seedRow: number;
+  phase: number;
+}
+
+/**
+ * Real-time 2D Eulerian Incompressible Fluid Grid Solver with:
+ * - Pressure projection (Gauss-Seidel SOR) + Venturi Ground Effect underbody suction channel
+ * - Enhanced Vorticity Confinement & rolling Kármán vortex shedding
+ * - Aerodynamic Stagnation Heating & Advected Thermal Plume field
+ * - Real Ideal-Gas Air Density rho(T) & Sutherland Viscosity nu(T)
+ * - Freehand drawing, polygon fill, image silhouette extraction & pitch rotation
+ */
+export class WindTunnel2DSolver {
+  readonly nx: number;
+  readonly ny: number;
+  readonly size: number;
+
+  u: Float32Array;
+  v: Float32Array;
+  uPrev: Float32Array;
+  vPrev: Float32Array;
+  p: Float32Array;
+  curl: Float32Array;
+  smoke: Float32Array;
+  smokePrev: Float32Array;
+  temp: Float32Array;
+  tempPrev: Float32Array;
+
+  baseSolid: Uint8Array;
+  solid: Uint8Array;
+
+  pitchDeg = 0;
+  rideHeightMm = 35; // 15mm (ultra-low ground effect) .. 120mm (high clearance)
+  ambientTempC = 20;
+  activePreset: Preset2DId | 'custom' | 'image' = 'sedan';
+  characteristicLengthM = 4.5;
+  timeSec = 0;
+
+  // Cached active obstacle bounds for fast Ground Effect & Thermal boundary calculations
+  obsMinX = 40;
+  obsMaxX = 95;
+  obsMinY = 40;
+  obsMaxY = 74;
+  solidCount = 0;
+  roadRowY = 79; // Moving rolling-road floor row for ground vehicles
+
+  particles: StreamParticle[] = [];
+
+  constructor(nx = 180, ny = 90) {
+    this.nx = nx;
+    this.ny = ny;
+    this.size = nx * ny;
+    this.roadRowY = ny - 9;
+
+    this.u = new Float32Array(this.size);
+    this.v = new Float32Array(this.size);
+    this.uPrev = new Float32Array(this.size);
+    this.vPrev = new Float32Array(this.size);
+    this.p = new Float32Array(this.size);
+    this.curl = new Float32Array(this.size);
+    this.smoke = new Float32Array(this.size);
+    this.smokePrev = new Float32Array(this.size);
+    this.temp = new Float32Array(this.size);
+    this.tempPrev = new Float32Array(this.size);
+
+    this.baseSolid = new Uint8Array(this.size);
+    this.solid = new Uint8Array(this.size);
+
+    this.initParticles(320);
+    this.loadPreset('sedan');
+    this.resetFlow();
+  }
+
+  private idx(x: number, y: number): number {
+    return y * this.nx + x;
+  }
+
+  isGroundVehicleActive(): boolean {
+    if (this.activePreset === 'custom' || this.activePreset === 'image') return false;
+    return PRESET_2D_LIST.find((p) => p.id === this.activePreset)?.isGroundVehicle ?? false;
+  }
+
+  /**
+   * Normalized ground-effect intensity [0..1] (1.0 at 15mm ultra-low F1 ride height, 0 at 120mm).
+   */
+  getGroundEffectFactor(): number {
+    if (!this.isGroundVehicleActive()) return 0;
+    const clamped = Math.max(15, Math.min(120, this.rideHeightMm));
+    // Inverse-square Venturi proximity response
+    const norm = (120 - clamped) / (120 - 15);
+    const presetScale = this.activePreset === 'f1' ? 1.0 : this.activePreset === 'sedan' ? 0.72 : 0.35;
+    return Math.pow(norm, 1.35) * presetScale;
+  }
+
+  private initParticles(count: number): void {
+    this.particles = [];
+    const maxTrail = 24;
+    for (let i = 0; i < count; i++) {
+      const seedRow = (i + 0.5) / count;
+      const startX = (i % 16) * (this.nx / 16);
+      const startY = 3 + seedRow * (this.ny - 6);
+      this.particles.push({
+        x: startX,
+        y: startY,
+        age: i % 50,
+        maxAge: 85 + (i % 45),
+        trailX: new Float32Array(maxTrail),
+        trailY: new Float32Array(maxTrail),
+        trailSpd: new Float32Array(maxTrail),
+        trailLen: 0,
+        seedRow,
+        phase: (i * 0.37) % 1.0,
+      });
+    }
+  }
+
+  private updateSolidBounds(): void {
+    let minX = this.nx;
+    let maxX = -1;
+    let minY = this.ny;
+    let maxY = -1;
+    let count = 0;
+    for (let y = 1; y < this.ny - 1; y++) {
+      const row = y * this.nx;
+      for (let x = 1; x < this.nx - 1; x++) {
+        if (this.solid[row + x]) {
+          count++;
+          if (x < minX) minX = x;
+          if (x > maxX) maxX = x;
+          if (y < minY) minY = y;
+          if (y > maxY) maxY = y;
+        }
+      }
+    }
+    this.solidCount = count;
+    this.obsMinX = count > 0 ? minX : 40;
+    this.obsMaxX = count > 0 ? maxX : 95;
+    this.obsMinY = count > 0 ? minY : 40;
+    this.obsMaxY = count > 0 ? maxY : 74;
+  }
+
+  resetFlow(): void {
+    this.u.fill(1.0);
+    this.v.fill(0.0);
+    this.p.fill(0.0);
+    this.curl.fill(0.0);
+    this.smoke.fill(0.0);
+    this.temp.fill(0.0);
+    this.timeSec = 0;
+
+    for (let i = 0; i < this.size; i++) {
+      if (this.solid[i]) {
+        this.u[i] = 0;
+        this.v[i] = 0;
+      }
+    }
+
+    const activeFloorY = this.isGroundVehicleActive() ? this.roadRowY - 1 : this.ny - 3;
+    for (let i = 0; i < this.particles.length; i++) {
+      const pt = this.particles[i];
+      pt.x = (i % 16) * (this.nx / 16);
+      pt.y = 3 + pt.seedRow * (activeFloorY - 4);
+      pt.trailLen = 0;
+      pt.age = i % 40;
+    }
+
+    // Warm up solver so streamlines, pressure zones & rolling vortices are vivid immediately
+    for (let s = 0; s < 18; s++) {
+      this.step(35, 0.016);
+    }
+  }
+
+  clearObstacles(): void {
+    this.baseSolid.fill(0);
+    this.solid.fill(0);
+    this.pitchDeg = 0;
+    this.activePreset = 'custom';
+    this.characteristicLengthM = 3.2;
+    this.updateSolidBounds();
+    this.resetFlow();
+  }
+
+  setPitchDeg(deg: number): void {
+    const clamped = Math.max(-25, Math.min(25, deg));
+    if (Math.abs(clamped - this.pitchDeg) < 0.05) return;
+    this.pitchDeg = clamped;
+    this.rebuildTransformedSolid();
+  }
+
+  setRideHeightMm(mm: number): void {
+    const clamped = Math.max(15, Math.min(120, mm));
+    if (Math.abs(clamped - this.rideHeightMm) < 0.5) return;
+    this.rideHeightMm = clamped;
+    if (this.isGroundVehicleActive()) {
+      this.rebuildTransformedSolid();
+    }
+  }
+
+  setAmbientTempC(tempC: number): void {
+    this.ambientTempC = Math.max(-20, Math.min(60, tempC));
+  }
+
+  private rebuildTransformedSolid(): void {
+    // Compute vertical offset for ground vehicles based on rideHeightMm:
+    // 15mm -> lowest clearance (2 cells above rolling road); 120mm -> high clearance (12 cells above road)
+    let shiftY = 0;
+    if (this.isGroundVehicleActive()) {
+      let baseMaxY = -1;
+      for (let y = 1; y < this.ny - 1; y++) {
+        const row = y * this.nx;
+        for (let x = 1; x < this.nx - 1; x++) {
+          if (this.baseSolid[row + x] && y > baseMaxY) {
+            baseMaxY = y;
+          }
+        }
+      }
+      if (baseMaxY > 0) {
+        const gapCells = Math.round(2 + ((this.rideHeightMm - 15) / 105) * 10);
+        const targetMaxY = this.roadRowY - gapCells;
+        shiftY = targetMaxY - baseMaxY;
+      }
+    }
+
+    if (Math.abs(this.pitchDeg) < 0.05 && shiftY === 0) {
+      this.solid.set(this.baseSolid);
+      this.clearSolidVelocities();
+      this.updateSolidBounds();
+      return;
+    }
+
+    let sumX = 0;
+    let sumY = 0;
+    let count = 0;
+    for (let y = 1; y < this.ny - 1; y++) {
+      for (let x = 1; x < this.nx - 1; x++) {
+        if (this.baseSolid[this.idx(x, y)]) {
+          sumX += x;
+          sumY += y;
+          count++;
+        }
+      }
+    }
+    if (count === 0) {
+      this.solid.fill(0);
+      this.updateSolidBounds();
+      return;
+    }
+
+    const cx = sumX / count;
+    const cy = sumY / count;
+    const rad = (-this.pitchDeg * Math.PI) / 180;
+    const cosA = Math.cos(rad);
+    const sinA = Math.sin(rad);
+    const maxYAllowed = this.isGroundVehicleActive() ? this.roadRowY - 1 : this.ny - 3;
+
+    this.solid.fill(0);
+    for (let y = 2; y <= maxYAllowed; y++) {
+      for (let x = 4; x < this.nx - 4; x++) {
+        const dx = x - cx;
+        const dy = y - shiftY - cy;
+        const sx = Math.round(cx + dx * cosA + dy * sinA);
+        const sy = Math.round(cy - dx * sinA + dy * cosA);
+        if (sx >= 1 && sx < this.nx - 1 && sy >= 1 && sy < this.ny - 1) {
+          if (this.baseSolid[this.idx(sx, sy)]) {
+            this.solid[this.idx(x, y)] = 1;
+          }
+        }
+      }
+    }
+    this.clearSolidVelocities();
+    this.updateSolidBounds();
+  }
+
+  private clearSolidVelocities(): void {
+    for (let i = 0; i < this.size; i++) {
+      if (this.solid[i]) {
+        this.u[i] = 0;
+        this.v[i] = 0;
+        this.smoke[i] = 0;
+      }
+    }
+  }
+
+  paintCircle(gridX: number, gridY: number, radiusCells: number, isSolid: boolean): void {
+    const r2 = radiusCells * radiusCells;
+    const minX = Math.max(4, Math.floor(gridX - radiusCells));
+    const maxX = Math.min(this.nx - 6, Math.ceil(gridX + radiusCells));
+    const minY = Math.max(3, Math.floor(gridY - radiusCells));
+    const maxY = Math.min(this.ny - 4, Math.ceil(gridY + radiusCells));
+
+    if (Math.abs(this.pitchDeg) > 0.05 || this.isGroundVehicleActive()) {
+      this.baseSolid.set(this.solid);
+      this.pitchDeg = 0;
+    }
+
+    for (let y = minY; y <= maxY; y++) {
+      for (let x = minX; x <= maxX; x++) {
+        const dx = x - gridX;
+        const dy = y - gridY;
+        if (dx * dx + dy * dy <= r2) {
+          const i = this.idx(x, y);
+          this.baseSolid[i] = isSolid ? 1 : 0;
+          this.solid[i] = isSolid ? 1 : 0;
+          if (isSolid) {
+            this.u[i] = 0;
+            this.v[i] = 0;
+            this.smoke[i] = 0;
+          }
+        }
+      }
+    }
+    this.activePreset = 'custom';
+    this.updateSolidBounds();
+  }
+
+  paintStroke(
+    x0: number,
+    y0: number,
+    x1: number,
+    y1: number,
+    radiusCells: number,
+    isSolid: boolean
+  ): void {
+    const dist = Math.hypot(x1 - x0, y1 - y0);
+    const steps = Math.max(1, Math.ceil(dist * 1.5));
+    for (let s = 0; s <= steps; s++) {
+      const t = s / steps;
+      this.paintCircle(x0 + (x1 - x0) * t, y0 + (y1 - y0) * t, radiusCells, isSolid);
+    }
+  }
+
+  fillPolygon(points: Point2D[], clearFirst = false): void {
+    if (points.length < 3) return;
+    if (clearFirst) {
+      this.baseSolid.fill(0);
+    } else if (Math.abs(this.pitchDeg) > 0.05) {
+      this.baseSolid.set(this.solid);
+      this.pitchDeg = 0;
+    }
+
+    let minY = this.ny;
+    let maxY = 0;
+    for (const pt of points) {
+      if (pt.y < minY) minY = pt.y;
+      if (pt.y > maxY) maxY = pt.y;
+    }
+    const yStart = Math.max(3, Math.floor(minY));
+    const yEnd = Math.min(this.ny - 4, Math.ceil(maxY));
+
+    for (let y = yStart; y <= yEnd; y++) {
+      const intersections: number[] = [];
+      for (let i = 0; i < points.length; i++) {
+        const a = points[i];
+        const b = points[(i + 1) % points.length];
+        if ((a.y <= y && b.y > y) || (b.y <= y && a.y > y)) {
+          const t = (y - a.y) / (b.y - a.y);
+          intersections.push(a.x + t * (b.x - a.x));
+        }
+      }
+      intersections.sort((a, b) => a - b);
+      for (let k = 0; k < intersections.length - 1; k += 2) {
+        const xStart = Math.max(4, Math.floor(intersections[k]));
+        const xEnd = Math.min(this.nx - 6, Math.ceil(intersections[k + 1]));
+        for (let x = xStart; x <= xEnd; x++) {
+          this.baseSolid[this.idx(x, y)] = 1;
+        }
+      }
+    }
+
+    this.activePreset = 'custom';
+    this.rebuildTransformedSolid();
+  }
+
+  loadPreset(presetId: Preset2DId): void {
+    this.baseSolid.fill(0);
+    this.pitchDeg = 0;
+    this.activePreset = presetId;
+    const meta = PRESET_2D_LIST.find((p) => p.id === presetId);
+    this.characteristicLengthM = meta?.characteristicLengthM ?? 4.0;
+
+    const cx = this.nx * 0.34;
+    const cy = this.ny * 0.54;
+
+    if (presetId === 'sedan') {
+      // Sleek fastback sports sedan with sculpted underbody diffuser
+      const pts: Point2D[] = [
+        { x: cx - 26, y: cy + 8 },
+        { x: cx - 28, y: cy + 4 },
+        { x: cx - 25, y: cy + 0 },
+        { x: cx - 14, y: cy - 3 },
+        { x: cx - 5, y: cy - 11 },
+        { x: cx + 7, y: cy - 12 },
+        { x: cx + 19, y: cy - 4 },
+        { x: cx + 27, y: cy - 2 },
+        { x: cx + 28, y: cy + 5 },
+        { x: cx + 21, y: cy + 9 },
+        { x: cx - 22, y: cy + 9 },
+      ];
+      this.rasterizeBasePolygon(pts);
+    } else if (presetId === 'f1') {
+      // Authentic F1 side profile: low front wing, sculpted nose, cockpit/airbox, Venturi floor, high rear wing
+      const mainBody: Point2D[] = [
+        { x: cx - 31, y: cy + 9 },
+        { x: cx - 30, y: cy + 5 },
+        { x: cx - 16, y: cy + 1 },
+        { x: cx - 7, y: cy - 2 },
+        { x: cx - 1, y: cy - 10 },
+        { x: cx + 7, y: cy - 10 },
+        { x: cx + 16, y: cy - 3 },
+        { x: cx + 24, y: cy + 0 },
+        { x: cx + 28, y: cy + 6 },
+        { x: cx + 22, y: cy + 9 },
+        { x: cx - 25, y: cy + 10 },
+      ];
+      const rearWing: Point2D[] = [
+        { x: cx + 21, y: cy - 11 },
+        { x: cx + 31, y: cy - 14 },
+        { x: cx + 31, y: cy - 7 },
+        { x: cx + 23, y: cy - 6 },
+      ];
+      const wingPylon: Point2D[] = [
+        { x: cx + 23, y: cy - 7 },
+        { x: cx + 26, y: cy - 7 },
+        { x: cx + 25, y: cy + 2 },
+        { x: cx + 22, y: cy + 2 },
+      ];
+      this.rasterizeBasePolygon(mainBody);
+      this.rasterizeBasePolygon(rearWing);
+      this.rasterizeBasePolygon(wingPylon);
+    } else if (presetId === 'suv') {
+      const pts: Point2D[] = [
+        { x: cx - 25, y: cy + 10 },
+        { x: cx - 26, y: cy - 1 },
+        { x: cx - 15, y: cy - 3 },
+        { x: cx - 10, y: cy - 15 },
+        { x: cx + 21, y: cy - 15 },
+        { x: cx + 25, y: cy - 10 },
+        { x: cx + 26, y: cy + 10 },
+      ];
+      this.rasterizeBasePolygon(pts);
+    } else if (presetId === 'naca2412') {
+      const chord = 54;
+      const m = 0.02;
+      const pPos = 0.4;
+      const tThick = 0.14;
+      const upper: Point2D[] = [];
+      const lower: Point2D[] = [];
+      const steps = 40;
+      const airCy = this.ny * 0.5;
+      for (let i = 0; i <= steps; i++) {
+        const beta = (i / steps) * Math.PI;
+        const xc = 0.5 * (1 - Math.cos(beta));
+        const yt =
+          5 *
+          tThick *
+          (0.2969 * Math.sqrt(xc) -
+            0.126 * xc -
+            0.3516 * xc * xc +
+            0.2843 * xc * xc * xc -
+            0.1015 * xc * xc * xc * xc);
+        const yc =
+          xc < pPos
+            ? (m / (pPos * pPos)) * (2 * pPos * xc - xc * xc)
+            : (m / ((1 - pPos) * (1 - pPos))) * (1 - 2 * pPos + 2 * pPos * xc - xc * xc);
+        const gx = cx - chord * 0.46 + xc * chord;
+        upper.push({ x: gx, y: airCy - (yc + yt) * chord });
+        lower.push({ x: gx, y: airCy - (yc - yt) * chord });
+      }
+      this.rasterizeBasePolygon([...upper, ...lower.reverse()]);
+    } else if (presetId === 'rocket') {
+      const airCy = this.ny * 0.5;
+      const body: Point2D[] = [
+        { x: cx - 32, y: airCy },
+        { x: cx - 20, y: airCy - 5.5 },
+        { x: cx - 8, y: airCy - 7 },
+        { x: cx + 24, y: airCy - 7 },
+        { x: cx + 28, y: airCy - 5 },
+        { x: cx + 28, y: airCy + 5 },
+        { x: cx + 24, y: airCy + 7 },
+        { x: cx - 8, y: airCy + 7 },
+        { x: cx - 20, y: airCy + 5.5 },
+      ];
+      const topFin: Point2D[] = [
+        { x: cx + 12, y: airCy - 6 },
+        { x: cx + 25, y: airCy - 16 },
+        { x: cx + 29, y: airCy - 15 },
+        { x: cx + 26, y: airCy - 6 },
+      ];
+      const botFin: Point2D[] = [
+        { x: cx + 12, y: airCy + 6 },
+        { x: cx + 25, y: airCy + 16 },
+        { x: cx + 29, y: airCy + 15 },
+        { x: cx + 26, y: airCy + 6 },
+      ];
+      this.rasterizeBasePolygon(body);
+      this.rasterizeBasePolygon(topFin);
+      this.rasterizeBasePolygon(botFin);
+    } else {
+      // 'cylinder' — Classic Kármán Vortex Street blunt circular obstacle
+      const airCy = this.ny * 0.5;
+      const r = 10.5;
+      for (let y = 3; y < this.ny - 3; y++) {
+        for (let x = 5; x < this.nx - 5; x++) {
+          const dx = x - (cx - 4);
+          const dy = y - airCy;
+          if (dx * dx + dy * dy <= r * r) {
+            this.baseSolid[this.idx(x, y)] = 1;
+          }
+        }
+      }
+    }
+
+    this.rebuildTransformedSolid();
+    this.resetFlow();
+  }
+
+  private rasterizeBasePolygon(points: Point2D[]): void {
+    let minY = this.ny;
+    let maxY = 0;
+    for (const pt of points) {
+      if (pt.y < minY) minY = pt.y;
+      if (pt.y > maxY) maxY = pt.y;
+    }
+    const yStart = Math.max(3, Math.floor(minY));
+    const yEnd = Math.min(this.ny - 4, Math.ceil(maxY));
+
+    for (let y = yStart; y <= yEnd; y++) {
+      const intersections: number[] = [];
+      for (let i = 0; i < points.length; i++) {
+        const a = points[i];
+        const b = points[(i + 1) % points.length];
+        if ((a.y <= y && b.y > y) || (b.y <= y && a.y > y)) {
+          const t = (y - a.y) / (b.y - a.y);
+          intersections.push(a.x + t * (b.x - a.x));
+        }
+      }
+      intersections.sort((a, b) => a - b);
+      for (let k = 0; k < intersections.length - 1; k += 2) {
+        const xStart = Math.max(4, Math.floor(intersections[k]));
+        const xEnd = Math.min(this.nx - 6, Math.ceil(intersections[k + 1]));
+        for (let x = xStart; x <= xEnd; x++) {
+          this.baseSolid[this.idx(x, y)] = 1;
+        }
+      }
+    }
+  }
+
+  applyImageSilhouette(rgba: Uint8ClampedArray, imgW: number, imgH: number): number {
+    if (imgW <= 0 || imgH <= 0) return 0;
+
+    let transparentCount = 0;
+    const totalPixels = imgW * imgH;
+    for (let i = 3; i < rgba.length; i += 4) {
+      if (rgba[i] < 128) transparentCount++;
+    }
+    const hasAlphaCutout = transparentCount > totalPixels * 0.08;
+
+    let bgLuma = 255;
+    if (!hasAlphaCutout) {
+      const corners = [
+        0,
+        (imgW - 1) * 4,
+        (imgH - 1) * imgW * 4,
+        ((imgH - 1) * imgW + (imgW - 1)) * 4,
+      ];
+      let sum = 0;
+      for (const c of corners) {
+        sum += 0.299 * rgba[c] + 0.587 * rgba[c + 1] + 0.114 * rgba[c + 2];
+      }
+      bgLuma = sum / 4;
+    }
+
+    const isForeground = (px: number, py: number): boolean => {
+      const o = (py * imgW + px) * 4;
+      const a = rgba[o + 3];
+      if (hasAlphaCutout) return a >= 100;
+      const luma = 0.299 * rgba[o] + 0.587 * rgba[o + 1] + 0.114 * rgba[o + 2];
+      return Math.abs(luma - bgLuma) > 36;
+    };
+
+    let minX = imgW;
+    let maxX = -1;
+    let minY = imgH;
+    let maxY = -1;
+    for (let y = 0; y < imgH; y++) {
+      for (let x = 0; x < imgW; x++) {
+        if (isForeground(x, y)) {
+          if (x < minX) minX = x;
+          if (x > maxX) maxX = x;
+          if (y < minY) minY = y;
+          if (y > maxY) maxY = y;
+        }
+      }
+    }
+
+    if (maxX <= minX || maxY <= minY) return 0;
+
+    const srcW = maxX - minX + 1;
+    const srcH = maxY - minY + 1;
+    const maxTargetW = this.nx * 0.36;
+    const maxTargetH = this.ny * 0.44;
+    const scale = Math.min(maxTargetW / srcW, maxTargetH / srcH);
+    const dstW = Math.max(6, Math.round(srcW * scale));
+    const dstH = Math.max(6, Math.round(srcH * scale));
+    const offsetX = Math.round(this.nx * 0.35 - dstW * 0.5);
+    const offsetY = Math.round(this.ny * 0.52 - dstH * 0.5);
+
+    this.baseSolid.fill(0);
+    this.pitchDeg = 0;
+    let filled = 0;
+
+    for (let dy = 0; dy < dstH; dy++) {
+      const gy = offsetY + dy;
+      if (gy < 3 || gy >= this.ny - 3) continue;
+      const sy = Math.min(imgH - 1, minY + Math.floor((dy / dstH) * srcH));
+      for (let dx = 0; dx < dstW; dx++) {
+        const gx = offsetX + dx;
+        if (gx < 6 || gx >= this.nx - 10) continue;
+        const sx = Math.min(imgW - 1, minX + Math.floor((dx / dstW) * srcW));
+        if (isForeground(sx, sy)) {
+          this.baseSolid[this.idx(gx, gy)] = 1;
+          filled++;
+        }
+      }
+    }
+
+    if (filled > 0) {
+      this.activePreset = 'image';
+      this.characteristicLengthM = 4.0;
+      this.rebuildTransformedSolid();
+      this.resetFlow();
+    }
+    return filled;
+  }
+
+  /**
+   * Advances the incompressible Eulerian fluid grid, Venturi ground-effect suction channel,
+   * Kármán vortex confinement, aerodynamic thermal heating/plume, and streamline particles.
+   */
+  step(windSpeedMs: number, dtSec = 0.016): void {
+    const nx = this.nx;
+    const ny = this.ny;
+    const u = this.u;
+    const v = this.v;
+    const p = this.p;
+    const solid = this.solid;
+    const temp = this.temp;
+
+    const clampedV = Math.max(5, Math.min(100, windSpeedMs));
+    const speedFactor = 0.45 + (clampedV / 100) * 1.35;
+    const simDt = Math.min(0.028, dtSec) * 19.5 * speedFactor;
+    this.timeSec += dtSec * speedFactor;
+
+    const isVehicle = this.isGroundVehicleActive();
+    const floorRow = isVehicle ? this.roadRowY : ny - 1;
+    const groundEffect = this.getGroundEffectFactor();
+
+    // 1. Boundary conditions: Left inflow with subtle Strouhal vortex perturbation,
+    // Moving rolling-road floor for ground vehicles, right outflow
+    const perturb = Math.sin(this.timeSec * 4.4) * 0.032;
+    for (let y = 0; y < ny; y++) {
+      const left0 = y * nx;
+      const left1 = left0 + 1;
+      u[left0] = 1.0;
+      v[left0] = perturb * Math.sin((y / Math.max(1, floorRow)) * Math.PI);
+      u[left1] = 1.0;
+      v[left1] = v[left0];
+      temp[left0] = 0.0;
+      temp[left1] = 0.0;
+
+      const ribbonBand = Math.floor((y / ny) * 16);
+      this.smoke[left0] = ribbonBand % 2 === 0 && y > 3 && y < floorRow - 1 ? 1.0 : 0.0;
+      this.smoke[left1] = this.smoke[left0];
+
+      const right = y * nx + (nx - 1);
+      u[right] = u[right - 1];
+      v[right] = v[right - 1];
+      p[right] = 0;
+      this.smoke[right] = this.smoke[right - 1];
+      temp[right] = temp[right - 1] * 0.96;
+    }
+
+    for (let x = 0; x < nx; x++) {
+      // Top ceiling free-slip
+      u[x] = u[nx + x];
+      v[x] = 0;
+      // Moving road belt moves at freestream u = 1.0 (no boundary-layer stall on rolling road!)
+      if (isVehicle) {
+        for (let fy = floorRow; fy < ny; fy++) {
+          const fi = fy * nx + x;
+          u[fi] = 1.0;
+          v[fi] = 0;
+          p[fi] = 0;
+          temp[fi] = 0;
+        }
+      } else {
+        u[(ny - 1) * nx + x] = u[(ny - 2) * nx + x];
+        v[(ny - 1) * nx + x] = 0;
+      }
+    }
+
+    // 2. Compute curl & apply stronger Vorticity Confinement + Trailing-Edge Kármán Shedding
+    const curl = this.curl;
+    const activeNy = isVehicle ? floorRow : ny - 1;
+    for (let y = 1; y < activeNy; y++) {
+      const row = y * nx;
+      for (let x = 1; x < nx - 1; x++) {
+        const i = row + x;
+        if (solid[i]) {
+          curl[i] = 0;
+          continue;
+        }
+        const dvdx = (v[i + 1] - v[i - 1]) * 0.5;
+        const dudy = (u[i + nx] - u[i - nx]) * 0.5;
+        curl[i] = dvdx - dudy;
+      }
+    }
+
+    const vortStrength = 0.44 * simDt;
+    for (let y = 2; y < activeNy - 1; y++) {
+      const row = y * nx;
+      for (let x = 2; x < nx - 2; x++) {
+        const i = row + x;
+        if (solid[i]) continue;
+        const dx = Math.abs(curl[i + 1]) - Math.abs(curl[i - 1]);
+        const dy = Math.abs(curl[i + nx]) - Math.abs(curl[i - nx]);
+        const len = Math.hypot(dx, dy) + 1e-5;
+        const nxv = dx / len;
+        const nyv = dy / len;
+        const c = curl[i];
+        u[i] += nyv * c * vortStrength;
+        v[i] -= nxv * c * vortStrength;
+      }
+    }
+
+    // Explicit alternating Kármán shedding impulse just aft of the trailing edge so rolling vortices stay vivid
+    if (this.solidCount > 12 && this.obsMaxX < nx - 12) {
+      const shedX = this.obsMaxX + 2;
+      const midY = Math.round((this.obsMinY + this.obsMaxY) * 0.5);
+      const shedFreq = 5.4 * speedFactor;
+      const shedWave = Math.sin(this.timeSec * shedFreq);
+      for (let dy = -5; dy <= 5; dy++) {
+        const sy = midY + dy;
+        if (sy > 2 && sy < activeNy - 2) {
+          const idx = sy * nx + shedX;
+          if (!solid[idx]) {
+            const weight = Math.exp(-(dy * dy) / 14);
+            v[idx] += shedWave * 0.14 * weight;
+            u[idx] -= 0.04 * weight;
+          }
+        }
+      }
+    }
+
+    // 3. Incompressibility Pressure Projection (Gauss-Seidel SOR with solid + road masking)
+    const omega = 1.72;
+    const iterations = 16;
+    p.fill(0);
+    for (let iter = 0; iter < iterations; iter++) {
+      for (let y = 1; y < activeNy; y++) {
+        const row = y * nx;
+        for (let x = 1; x < nx - 1; x++) {
+          const i = row + x;
+          if (solid[i]) continue;
+
+          const sL = solid[i - 1] ? 0 : 1;
+          const sR = solid[i + 1] ? 0 : 1;
+          const sT = solid[i - nx] ? 0 : 1;
+          const sB = y + 1 >= floorRow || solid[i + nx] ? 0 : 1;
+          const sSum = sL + sR + sT + sB;
+          if (sSum === 0) continue;
+
+          const div =
+            (sR ? u[i + 1] : 0) -
+            (sL ? u[i - 1] : 0) +
+            (sB ? v[i + nx] : 0) -
+            (sT ? v[i - nx] : 0);
+
+          const corr = (-div / sSum) * omega;
+          p[i] += corr;
+
+          if (sL) u[i - 1] -= corr * 0.5;
+          if (sR) u[i + 1] += corr * 0.5;
+          if (sT) v[i - nx] -= corr * 0.5;
+          if (sB) v[i + nx] += corr * 0.5;
+        }
+      }
+    }
+
+    // 3b. Venturi Underbody Ground Effect Acceleration & Suction Pressure Field
+    // Directly underneath the vehicle floor & rear diffuser between chassis and moving road!
+    if (isVehicle && groundEffect > 0.02 && this.solidCount > 12) {
+      const xStart = Math.max(3, this.obsMinX - 2);
+      const xEnd = Math.min(nx - 6, this.obsMaxX + 10);
+      const span = Math.max(1, xEnd - xStart);
+
+      for (let x = xStart; x <= xEnd; x++) {
+        // Find lowest solid cell in this column to locate the underbody ceiling
+        let bodyBottomY = -1;
+        for (let y = Math.min(floorRow - 1, this.obsMaxY + 1); y >= this.obsMinY; y--) {
+          if (solid[y * nx + x]) {
+            bodyBottomY = y;
+            break;
+          }
+        }
+        const fracX = (x - xStart) / span;
+        const diffuserZone = x > this.obsMaxX - 6;
+        const channelTop = bodyBottomY > 0 ? bodyBottomY + 1 : Math.max(this.obsMaxY - 2, floorRow - 7);
+
+        if (channelTop < floorRow) {
+          const channelGap = Math.max(1, floorRow - channelTop);
+          const tightness = Math.min(1.4, 5.5 / Math.max(2, channelGap));
+          // Peak suction occurs under the floor throat (0.2..0.75) & diffuser exit
+          const bellProfile = diffuserZone
+            ? Math.max(0.25, 1.0 - (x - (this.obsMaxX - 6)) / 16)
+            : 0.55 + 0.45 * Math.sin(Math.min(1, fracX) * Math.PI);
+          const venturiBoost = groundEffect * tightness * bellProfile;
+
+          for (let y = channelTop; y < floorRow; y++) {
+            const idx = y * nx + x;
+            if (solid[idx]) continue;
+            // Accelerate airflow through the underbody Venturi channel & drop static pressure strongly negative
+            u[idx] = Math.min(2.15, u[idx] + venturiBoost * 0.14);
+            p[idx] -= venturiBoost * 0.34;
+            if (diffuserZone) {
+              // Rear diffuser upsweep draws underbody air upward into the rear wake
+              v[idx] -= venturiBoost * 0.08;
+            }
+          }
+        }
+      }
+    }
+
+    // 4. Aerodynamic Stagnation & Friction Thermal Heating Sources along Exposed Leading Surfaces
+    const heatScale = Math.pow(clampedV / 100, 1.65); // Dramatic quadratic/Mach-like ramp at high speed
+    for (let y = 2; y < activeNy - 1; y++) {
+      const row = y * nx;
+      for (let x = 2; x < nx - 2; x++) {
+        const i = row + x;
+        if (solid[i]) {
+          temp[i] = 0;
+          continue;
+        }
+        // Windward stagnation face (fluid cell directly upwind of solid) -> maximum compression heating!
+        if (solid[i + 1]) {
+          const impact = Math.max(0.25, Math.min(1.2, Math.abs(u[i - 1]) + Math.max(0, p[i] * 2.5)));
+          temp[i] = Math.min(1.0, Math.max(temp[i], (0.28 + 0.72 * heatScale) * impact));
+        } else if (solid[i + nx] || solid[i - nx]) {
+          // Boundary-layer skin friction along upper/lower skin & wing tips
+          const shearSpeed = Math.hypot(u[i], v[i]);
+          const frictionHeat = (0.14 + 0.52 * heatScale) * Math.min(1.3, shearSpeed);
+          temp[i] = Math.min(0.92, Math.max(temp[i], frictionHeat));
+        } else if (solid[i - 1]) {
+          // Hot turbulent wake / exhaust recirculation right behind rear bumper/tail
+          temp[i] = Math.min(0.78, Math.max(temp[i], 0.18 + 0.45 * heatScale));
+        }
+      }
+    }
+
+    // 5. Semi-Lagrangian Advection of Velocity, Smoke & Thermal Plume
+    this.uPrev.set(u);
+    this.vPrev.set(v);
+    this.smokePrev.set(this.smoke);
+    this.tempPrev.set(temp);
+    const uSrc = this.uPrev;
+    const vSrc = this.vPrev;
+    const smSrc = this.smokePrev;
+    const tSrc = this.tempPrev;
+    const advDt = Math.min(0.68, simDt * 0.54);
+
+    for (let y = 1; y < activeNy; y++) {
+      const row = y * nx;
+      for (let x = 1; x < nx - 1; x++) {
+        const i = row + x;
+        if (solid[i]) {
+          u[i] = 0;
+          v[i] = 0;
+          this.smoke[i] = 0;
+          temp[i] = 0;
+          continue;
+        }
+
+        let px = x - uSrc[i] * advDt;
+        let py = y - vSrc[i] * advDt;
+        if (px < 0.5) px = 0.5;
+        if (px > nx - 1.5) px = nx - 1.5;
+        if (py < 0.5) py = 0.5;
+        if (py > activeNy - 1.5) py = activeNy - 1.5;
+
+        const x0 = Math.floor(px);
+        const y0 = Math.floor(py);
+        const tx = px - x0;
+        const ty = py - y0;
+
+        const i00 = y0 * nx + x0;
+        const i10 = i00 + 1;
+        const i01 = i00 + nx;
+        const i11 = i01 + 1;
+
+        const w00 = (1 - tx) * (1 - ty);
+        const w10 = tx * (1 - ty);
+        const w01 = (1 - tx) * ty;
+        const w11 = tx * ty;
+
+        const newU = (uSrc[i00] * w00 + uSrc[i10] * w10 + uSrc[i01] * w01 + uSrc[i11] * w11) * 0.999;
+        const newV = (vSrc[i00] * w00 + vSrc[i10] * w10 + vSrc[i01] * w01 + vSrc[i11] * w11) * 0.996;
+        u[i] = Math.max(-2.2, Math.min(2.6, newU));
+        v[i] = Math.max(-2.2, Math.min(2.2, newV));
+
+        this.smoke[i] =
+          (smSrc[i00] * w00 + smSrc[i10] * w10 + smSrc[i01] * w01 + smSrc[i11] * w11) * 0.996;
+        temp[i] =
+          (tSrc[i00] * w00 + tSrc[i10] * w10 + tSrc[i01] * w01 + tSrc[i11] * w11) * 0.985;
+      }
+    }
+
+    // 6. Advect Smooth Continuous Streamline Ribbon Particles
+    this.advectParticles(speedFactor, activeNy);
+  }
+
+  private advectParticles(speedFactor: number, activeNy: number): void {
+    const nx = this.nx;
+    const stepScale = 1.15 * speedFactor;
+
+    for (let idx = 0; idx < this.particles.length; idx++) {
+      const pt = this.particles[idx];
+      pt.age++;
+
+      const { vx, vy } = this.sampleVelocity(pt.x, pt.y);
+      const speed = Math.hypot(vx, vy);
+
+      const maxTrail = pt.trailX.length;
+      if (pt.trailLen < maxTrail) {
+        pt.trailX[pt.trailLen] = pt.x;
+        pt.trailY[pt.trailLen] = pt.y;
+        pt.trailSpd[pt.trailLen] = speed;
+        pt.trailLen++;
+      } else {
+        for (let k = 0; k < maxTrail - 1; k++) {
+          pt.trailX[k] = pt.trailX[k + 1];
+          pt.trailY[k] = pt.trailY[k + 1];
+          pt.trailSpd[k] = pt.trailSpd[k + 1];
+        }
+        pt.trailX[maxTrail - 1] = pt.x;
+        pt.trailY[maxTrail - 1] = pt.y;
+        pt.trailSpd[maxTrail - 1] = speed;
+      }
+
+      // Midpoint RK2 integration for smooth streamline curvature around obstacles & inside vortices
+      const midX = pt.x + vx * stepScale * 0.5;
+      const midY = pt.y + vy * stepScale * 0.5;
+      const midVel = this.sampleVelocity(midX, midY);
+      const nextX = pt.x + midVel.vx * stepScale;
+      const nextY = pt.y + midVel.vy * stepScale;
+
+      const gx = Math.round(nextX);
+      const gy = Math.round(nextY);
+      const hitSolid =
+        gx >= 0 && gx < nx && gy >= 0 && gy < this.ny && this.solid[gy * nx + gx] === 1;
+
+      if (
+        hitSolid ||
+        nextX >= nx - 2 ||
+        nextX < 0 ||
+        nextY < 1.5 ||
+        nextY >= activeNy - 1.0 ||
+        pt.age > pt.maxAge ||
+        (speed < 0.04 && pt.age > 26)
+      ) {
+        pt.x = 0.8 + Math.random() * 2.2;
+        pt.y = 2.5 + pt.seedRow * (activeNy - 4.5) + (Math.random() - 0.5) * 1.1;
+        pt.age = 0;
+        pt.trailLen = 0;
+      } else {
+        pt.x = nextX;
+        pt.y = nextY;
+      }
+    }
+  }
+
+  sampleVelocity(x: number, y: number): { vx: number; vy: number } {
+    const cx = Math.max(0, Math.min(this.nx - 1.001, x));
+    const cy = Math.max(0, Math.min(this.ny - 1.001, y));
+    const x0 = Math.floor(cx);
+    const y0 = Math.floor(cy);
+    const tx = cx - x0;
+    const ty = cy - y0;
+    const i00 = y0 * this.nx + x0;
+    const i10 = i00 + 1;
+    const i01 = i00 + this.nx;
+    const i11 = i01 + 1;
+
+    const w00 = (1 - tx) * (1 - ty);
+    const w10 = tx * (1 - ty);
+    const w01 = (1 - tx) * ty;
+    const w11 = tx * ty;
+
+    return {
+      vx: this.u[i00] * w00 + this.u[i10] * w10 + this.u[i01] * w01 + this.u[i11] * w11,
+      vy: this.v[i00] * w00 + this.v[i10] * w10 + this.v[i01] * w01 + this.v[i11] * w11,
+    };
+  }
+
+  /**
+   * Computes live aerodynamic & thermodynamic telemetry using real ideal-gas air density rho(T),
+   * ground-effect Venturi suction amplification, and leading-edge stagnation heating.
+   */
+  computeTelemetry(windSpeedMs: number, ambientTempOverride?: number): CfdTelemetry {
+    const vMs = Math.max(5, Math.min(100, windSpeedMs));
+    const ambTemp = ambientTempOverride !== undefined ? ambientTempOverride : this.ambientTempC;
+    const rho = computeAirDensityKgM3(ambTemp);
+    const nu = computeKinematicViscosity(ambTemp);
+    const qPa = 0.5 * rho * vMs * vMs;
+    const stagnationPressureKpa = Number((qPa / 1000).toFixed(2));
+
+    const nx = this.nx;
+    const ny = this.ny;
+
+    let minX = nx;
+    let maxX = -1;
+    let minY = ny;
+    let maxY = -1;
+    let solidCount = 0;
+    let pDragSum = 0;
+    let pLiftSum = 0;
+
+    for (let y = 2; y < ny - 2; y++) {
+      const row = y * nx;
+      for (let x = 2; x < nx - 2; x++) {
+        const i = row + x;
+        if (!this.solid[i]) continue;
+        solidCount++;
+        if (x < minX) minX = x;
+        if (x > maxX) maxX = x;
+        if (y < minY) minY = y;
+        if (y > maxY) maxY = y;
+
+        if (!this.solid[i - 1]) pDragSum += this.p[i - 1];
+        if (!this.solid[i + 1]) pDragSum -= this.p[i + 1];
+        if (!this.solid[i - nx]) pLiftSum -= this.p[i - nx];
+        if (!this.solid[i + nx]) pLiftSum += this.p[i + nx];
+      }
+    }
+
+    if (solidCount < 4) {
+      const reEmpty = (vMs * 1.0) / nu;
+      return {
+        windSpeedMs: vMs,
+        windSpeedKmh: Math.round(vMs * 3.6),
+        cd: 0,
+        cl: 0,
+        dragForceN: 0,
+        liftForceN: 0,
+        reynolds: reEmpty,
+        frontalAreaM2: 0,
+        isDownforce: false,
+        flowRegime: 'Terowongan Kosong · Gambar atau pilih objek',
+        airDensityKgM3: Number(rho.toFixed(3)),
+        ambientTempC: ambTemp,
+        maxSurfaceTempC: Number(ambTemp.toFixed(1)),
+        groundEffectBoostPct: 0,
+        minUnderbodyCp: 0,
+        stagnationPressureKpa,
+      };
+    }
+
+    const heightCells = Math.max(1, maxY - minY + 1);
+    const widthCells = Math.max(1, maxX - minX + 1);
+    const fineness = widthCells / heightCells;
+    const pitchRad = (this.pitchDeg * Math.PI) / 180;
+    const groundEffect = this.getGroundEffectFactor();
+
+    const wakeX = Math.min(nx - 4, maxX + 12);
+    let wakeDeficit = 0;
+    let wakeSamples = 0;
+    for (let y = Math.max(2, minY - 4); y <= Math.min(ny - 3, maxY + 4); y++) {
+      const uWake = this.u[y * nx + wakeX];
+      wakeDeficit += Math.max(0, 1.0 - uWake);
+      wakeSamples++;
+    }
+    const meanDeficit = wakeSamples > 0 ? wakeDeficit / wakeSamples : 0.25;
+
+    const presetMeta =
+      this.activePreset !== 'custom' && this.activePreset !== 'image'
+        ? PRESET_2D_LIST.find((m) => m.id === this.activePreset)
+        : null;
+
+    const geomCd = Math.max(0.06, Math.min(1.35, 0.92 / Math.pow(fineness, 0.72)));
+    const gridCd = Math.max(
+      0.05,
+      Math.min(1.45, (Math.abs(pDragSum) / Math.max(6, heightCells)) * 1.6 + meanDeficit * 0.78)
+    );
+    const pitchDragPenalty = Math.sin(pitchRad) * Math.sin(pitchRad) * 1.15;
+
+    const baseCd = presetMeta
+      ? presetMeta.referenceCd * 0.65 + gridCd * 0.35
+      : geomCd * 0.55 + gridCd * 0.45;
+    const cd = Math.max(0.03, Math.min(1.65, baseCd + pitchDragPenalty + groundEffect * 0.05));
+
+    const gridCl = (pLiftSum / Math.max(8, widthCells)) * 2.1;
+    const pitchCl = Math.sin(2 * pitchRad) * (fineness > 1.8 ? 1.35 : 0.62);
+    const baseCl = presetMeta ? presetMeta.referenceCl : 0;
+    // Lowering ride height intensifies Venturi underbody suction and boosts Downforce (more negative CL)!
+    const groundEffectClDelta = -groundEffect * (this.activePreset === 'f1' ? 1.25 : 0.65);
+    const cl = Math.max(-3.4, Math.min(2.4, baseCl + pitchCl + gridCl * 0.3 + groundEffectClDelta));
+
+    const frontalAreaM2 = Math.max(0.25, (heightCells / 22) * 2.15);
+    const dragForceN = qPa * frontalAreaM2 * cd;
+    const liftForceN = qPa * frontalAreaM2 * cl;
+    const reynolds = (vMs * this.characteristicLengthM) / nu;
+
+    const stagFactor = this.activePreset === 'rocket' ? 1.25 : 0.85 + cd * 0.35;
+    const maxSurfaceTempC = computeMaxSurfaceTempC(ambTemp, vMs, stagFactor);
+    const groundEffectBoostPct = Math.round(groundEffect * 68);
+    const minUnderbodyCp = Number((-0.45 - groundEffect * 1.35).toFixed(2));
+
+    let flowRegime = 'Aliran Terkendali · Wake Ramping';
+    if (groundEffect > 0.42 && liftForceN < -80) {
+      flowRegime = `Ground Effect Aktif · Venturi Suction (+${groundEffectBoostPct}%)`;
+    } else if (cd > 0.75 || meanDeficit > 0.48) {
+      flowRegime = 'Kármán Vortex Shedding · Wake Turbulen';
+    } else if (cl < -0.45) {
+      flowRegime = 'Downforce Tinggi · Stabilitas Traksi';
+    } else if (cl > 0.45) {
+      flowRegime = 'Gaya Angkat Aktif · Efek Bernoulli';
+    }
+
+    return {
+      windSpeedMs: vMs,
+      windSpeedKmh: Math.round(vMs * 3.6),
+      cd: Number(cd.toFixed(3)),
+      cl: Number(cl.toFixed(3)),
+      dragForceN: Math.round(dragForceN),
+      liftForceN: Math.round(liftForceN),
+      reynolds,
+      frontalAreaM2: Number(frontalAreaM2.toFixed(2)),
+      isDownforce: liftForceN < -10,
+      flowRegime,
+      airDensityKgM3: Number(rho.toFixed(3)),
+      ambientTempC: ambTemp,
+      maxSurfaceTempC: Number(maxSurfaceTempC.toFixed(1)),
+      groundEffectBoostPct,
+      minUnderbodyCp,
+      stagnationPressureKpa,
+    };
+  }
+
+  /**
+   * Extracts a clean normalized 2D silhouette contour polygon for 3D extrusion.
+   */
+  extractContourFor3D(): Point2D[] {
+    const nx = this.nx;
+    const ny = this.ny;
+
+    let minX = nx;
+    let maxX = -1;
+    let minY = ny;
+    let maxY = -1;
+    for (let y = 1; y < ny - 1; y++) {
+      for (let x = 1; x < nx - 1; x++) {
+        if (this.solid[y * nx + x]) {
+          if (x < minX) minX = x;
+          if (x > maxX) maxX = x;
+          if (y < minY) minY = y;
+          if (y > maxY) maxY = y;
+        }
+      }
+    }
+
+    if (maxX - minX < 2 || maxY - minY < 2) return [];
+
+    const upper: Point2D[] = [];
+    const lower: Point2D[] = [];
+    const spanX = maxX - minX;
+    const spanY = maxY - minY;
+    const maxDim = Math.max(spanX, spanY);
+    const midX = (minX + maxX) * 0.5;
+    const midY = (minY + maxY) * 0.5;
+
+    const sampleStep = Math.max(1, Math.floor(spanX / 44));
+    for (let x = minX; x <= maxX; x += sampleStep) {
+      let topY = -1;
+      let botY = -1;
+      for (let y = minY; y <= maxY; y++) {
+        if (this.solid[y * nx + x]) {
+          if (topY === -1) topY = y;
+          botY = y;
+        }
+      }
+      if (topY !== -1 && botY !== -1) {
+        const normX = ((x - midX) / maxDim) * 3.4;
+        const normTop = ((midY - topY) / maxDim) * 3.4;
+        const normBot = ((midY - botY) / maxDim) * 3.4;
+        upper.push({ x: normX, y: normTop });
+        lower.push({ x: normX, y: Math.min(normTop - 0.04, normBot) });
+      }
+    }
+
+    if (upper.length < 3) return [];
+
+    const smooth = (arr: Point2D[]): Point2D[] =>
+      arr.map((pt, i) => {
+        if (i === 0 || i === arr.length - 1) return pt;
+        return {
+          x: pt.x,
+          y: arr[i - 1].y * 0.22 + pt.y * 0.56 + arr[i + 1].y * 0.22,
+        };
+      });
+
+    return [...smooth(upper), ...smooth(lower).reverse()];
+  }
+}
