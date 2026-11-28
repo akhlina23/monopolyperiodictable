@@ -63,6 +63,14 @@ import {
   stepFusionPlasma,
   stepReactorPhysics,
 } from '../components/chemistry-tools/nuclear/nuclearPhysics';
+import {
+  DIAGNOSTIC_TESTS_META,
+  MYSTERY_SUBSTANCES,
+  computeDetectiveScore,
+  matchesMysterySubstanceGuess,
+  pickMysteryCase,
+} from '../components/chemistry-tools/mysterySubstanceData';
+import { getMysteryVial3DAssemblyAudit } from '../components/chemistry-tools/MysterySampleVial3D';
 import { getTokamak3DAssemblyAudit } from '../components/chemistry-tools/nuclear/FusionTokamak3D';
 import { getPowerPlant3DAssemblyAudit } from '../components/chemistry-tools/nuclear/PowerPlant3D';
 import {
@@ -1410,4 +1418,62 @@ describe('Nuclear Lab (Fusion Escalation & Instability, PLTN Boiling & 3D, 7-Wir
     expect(pltnAudit.maxGap).toBeLessThanOrEqual(0);
   });
 });
+
+describe('Detektif Kimia (Mystery Substance Lab): Data Integrity, Matcher, Scoring & 3D Vial Audit', () => {
+  it('provides 18 unique recognizable substances with all 5 diagnostic profiles populated', () => {
+    expect(MYSTERY_SUBSTANCES.length).toBe(18);
+    expect(DIAGNOSTIC_TESTS_META).toHaveLength(5);
+
+    const uniqueIds = new Set(MYSTERY_SUBSTANCES.map((s) => s.id));
+    const uniqueFormulas = new Set(MYSTERY_SUBSTANCES.map((s) => s.formulaPlain));
+    expect(uniqueIds.size).toBe(18);
+    expect(uniqueFormulas.size).toBe(18);
+
+    for (const s of MYSTERY_SUBSTANCES) {
+      expect(s.nameId.trim().length).toBeGreaterThan(2);
+      expect(s.flame.colorNameId.trim().length).toBeGreaterThan(2);
+      expect(s.ph.value).toBeGreaterThanOrEqual(0);
+      expect(s.ph.value).toBeLessThanOrEqual(14);
+      expect(s.solubility.labelId.trim().length).toBeGreaterThan(2);
+      expect(s.spectrum.stateLabelId.trim().length).toBeGreaterThan(2);
+      expect(s.acid.observationId.trim().length).toBeGreaterThan(8);
+      expect(s.forensicSummaryId.trim().length).toBeGreaterThan(15);
+    }
+  });
+
+  it('picks valid 4-choice cases containing target, respects excludeIds, and matches flexible formula/name guesses', () => {
+    const picked = pickMysteryCase(['nacl', 'cuso4'], 77);
+    expect(['nacl', 'cuso4']).not.toContain(picked.target.id);
+    expect(picked.choices).toHaveLength(4);
+    expect(new Set(picked.choices.map((c) => c.id)).size).toBe(4);
+    expect(picked.choices.some((c) => c.id === picked.target.id)).toBe(true);
+
+    const cuso4 = MYSTERY_SUBSTANCES.find((s) => s.id === 'cuso4')!;
+    expect(matchesMysterySubstanceGuess(cuso4, 'CuSO4')).toBe(true);
+    expect(matchesMysterySubstanceGuess(cuso4, 'cuso₄')).toBe(true);
+    expect(matchesMysterySubstanceGuess(cuso4, 'Tembaga(II) Sulfat')).toBe(true);
+    expect(matchesMysterySubstanceGuess(cuso4, 'NaCl')).toBe(false);
+    expect(matchesMysterySubstanceGuess(cuso4, '   ')).toBe(false);
+  });
+
+  it('rewards fewer diagnostic tests, Hard mode, and streaks, and verifies grounded zero-gap 3D vial assembly', () => {
+    const fastNormal = computeDetectiveScore(1, 'normal', 0);
+    const slowNormal = computeDetectiveScore(5, 'normal', 0);
+    expect(fastNormal.efficiencyBonus).toBe(100);
+    expect(slowNormal.efficiencyBonus).toBe(0);
+    expect(fastNormal.totalPoints).toBeGreaterThan(slowNormal.totalPoints);
+
+    const hardStreak = computeDetectiveScore(2, 'hard', 3);
+    const normalSame = computeDetectiveScore(2, 'normal', 3);
+    expect(hardStreak.basePoints).toBe(160);
+    expect(hardStreak.streakBonus).toBe(45);
+    expect(hardStreak.totalPoints).toBeGreaterThan(normalSame.totalPoints);
+
+    const vialAudit = getMysteryVial3DAssemblyAudit();
+    expect(vialAudit.partsCount).toBe(6);
+    expect(vialAudit.isGrounded).toBe(true);
+    expect(vialAudit.maxGap).toBeLessThanOrEqual(0);
+  });
+});
+
 

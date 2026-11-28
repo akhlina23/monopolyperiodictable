@@ -30,6 +30,7 @@ import { AtomicSpectrumModal } from './chemistry-tools/AtomicSpectrumModal';
 import { MolarMassCalculatorModal } from './chemistry-tools/MolarMassCalculatorModal';
 import { EverydayReactionsLab } from './chemistry-tools/EverydayReactionsLab';
 import { NuclearLabModal } from './chemistry-tools/nuclear/NuclearLabModal';
+import { MysterySubstanceLab } from './chemistry-tools/MysterySubstanceLab';
 import {
   BlindChallengeFeedback,
   BlindPeriodicChallengeHud,
@@ -58,6 +59,7 @@ import {
   RotateCcw,
   Scale,
   Search,
+  SearchCheck,
   Sparkles,
   Thermometer,
   Waves,
@@ -245,7 +247,15 @@ export const PeriodicTableExplorer: React.FC<PeriodicTableExplorerProps> = ({
   const [heatmapMetric, setHeatmapMetric] = useState<HeatmapMetric>('none');
   const [dossierLang, setDossierLang] = useState<DossierLanguage>('id');
   const [activeToolModal, setActiveToolModal] = useState<
-    'none' | 'flame' | 'bond' | 'compare' | 'spectrum' | 'molar_mass' | 'everyday_reactions' | 'nuclear_lab'
+    | 'none'
+    | 'flame'
+    | 'bond'
+    | 'compare'
+    | 'spectrum'
+    | 'molar_mass'
+    | 'everyday_reactions'
+    | 'nuclear_lab'
+    | 'mystery_lab'
   >('none');
   const [molarMassInitialFormula, setMolarMassInitialFormula] = useState<string | null>(null);
   const [focusedCompoundId, setFocusedCompoundId] = useState<string | null>(null);
@@ -1089,6 +1099,24 @@ export const PeriodicTableExplorer: React.FC<PeriodicTableExplorerProps> = ({
                       </div>
                     </div>
                   </button>
+
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setIsLabToolsMenuOpen(false);
+                      setActiveToolModal('mystery_lab');
+                    }}
+                    className="w-full px-2.5 py-2 rounded-lg hover:bg-[#0D1E2E] text-left flex items-center gap-2.5 cursor-pointer transition-colors"
+                  >
+                    <SearchCheck className="w-4 h-4 text-[#38BDF8] shrink-0" />
+                    <div className="min-w-0">
+                      <div className="text-xs font-bold text-[#F4F1EA]">Detektif Kimia</div>
+                      <div className="text-[10px] text-[#94A3B8] truncate">
+                        Identifikasi 18 sampel misterius via 5 uji lab
+                      </div>
+                    </div>
+                  </button>
                 </div>
               )}
             </div>
@@ -1125,6 +1153,23 @@ export const PeriodicTableExplorer: React.FC<PeriodicTableExplorerProps> = ({
             >
               <Radiation className="w-3.5 h-3.5 shrink-0" />
               <span>Nuclear Lab</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                setIsLabToolsMenuOpen(false);
+                setActiveToolModal('mystery_lab');
+              }}
+              className={`px-2.5 py-1.5 rounded-lg border text-[11px] font-bold flex items-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap shrink-0 ${
+                activeToolModal === 'mystery_lab'
+                  ? 'bg-[#38BDF8] border-[#BAE6FD] text-[#09090D]'
+                  : 'bg-[#0C1926] hover:bg-[#13263A] border-[#38BDF8]/40 hover:border-[#38BDF8] text-[#7DD3FC]'
+              }`}
+              title="Buka Mode Game Detektif Kimia (Lab Identifikasi Sampel Misterius)"
+            >
+              <SearchCheck className="w-3.5 h-3.5 shrink-0" />
+              <span>Detektif Kimia</span>
             </button>
 
             <button
@@ -1647,6 +1692,11 @@ export const PeriodicTableExplorer: React.FC<PeriodicTableExplorerProps> = ({
 
       <NuclearLabModal
         isOpen={activeToolModal === 'nuclear_lab'}
+        onClose={() => setActiveToolModal('none')}
+      />
+
+      <MysterySubstanceLab
+        isOpen={activeToolModal === 'mystery_lab'}
         onClose={() => setActiveToolModal('none')}
       />
     </div>
