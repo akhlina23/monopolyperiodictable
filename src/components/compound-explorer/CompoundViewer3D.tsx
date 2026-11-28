@@ -753,22 +753,26 @@ export const CompoundViewer3D: React.FC<CompoundViewer3DProps> = ({
           >
             <color attach="background" args={['#07080F']} />
             <StudioEnv onSoftwareGl={setIsSoftwareGl} />
-            <ambientLight intensity={viewMode === 'packaging' ? 0.38 : 0.45} color="#CBD5E1" />
+            <ambientLight intensity={viewMode === 'packaging' ? 0.42 : 0.45} color="#CBD5E1" />
+            <hemisphereLight args={['#DCEEFF', '#151A28', viewMode === 'packaging' ? 0.65 : 0.3]} />
             <directionalLight
               position={[6, 9, 6]}
-              intensity={viewMode === 'packaging' ? 1.65 : 1.45}
+              intensity={viewMode === 'packaging' ? 1.75 : 1.45}
               color="#FFF7ED"
               castShadow={!isSoftwareGl}
             />
-            <directionalLight position={[-6, 4, -5]} intensity={0.75} color="#93C5FD" />
+            <directionalLight position={[-6, 4, -5]} intensity={0.85} color="#93C5FD" />
             {viewMode === 'packaging' && (
-              <spotLight
-                position={[0.2, 6.2, 3.2]}
-                angle={0.55}
-                penumbra={0.6}
-                intensity={1.35}
-                color="#E0F2FE"
-              />
+              <>
+                <directionalLight position={[0, 4.5, -6.5]} intensity={0.95} color="#BAE6FD" />
+                <spotLight
+                  position={[0.2, 6.2, 3.2]}
+                  angle={0.55}
+                  penumbra={0.6}
+                  intensity={1.35}
+                  color="#E0F2FE"
+                />
+              </>
             )}
             <CompoundCameraRig
               preset={cameraPreset}
@@ -795,6 +799,7 @@ export const CompoundViewer3D: React.FC<CompoundViewer3DProps> = ({
               />
             ) : (
               <PackagingSampleScene3D
+                key={compound.id}
                 compound={compound}
                 reactionState={reactionState}
                 reactionRunId={reactionRunId}

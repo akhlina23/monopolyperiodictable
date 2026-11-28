@@ -137,71 +137,433 @@ function createContainerLabelTexture(compound: ChemicalCompound): THREE.CanvasTe
   return tex;
 }
 
+export interface ContainerPartVerticalBounds {
+  name: string;
+  bottomY: number;
+  topY: number;
+  parentName: string | null;
+}
+
+export type ResolvedContainerArchetype =
+  | 'jerrycan'
+  | 'reagent_bottle'
+  | 'jar_shaker'
+  | 'gas_cylinder'
+  | 'powder_tub';
+
+const VALID_ARCHETYPES: ReadonlySet<string> = new Set([
+  'jerrycan',
+  'reagent_bottle',
+  'jar_shaker',
+  'gas_cylinder',
+  'powder_tub',
+]);
+
+export function resolveContainerArchetype(rawType?: string | null): ResolvedContainerArchetype {
+  if (rawType && VALID_ARCHETYPES.has(rawType)) {
+    return rawType as ResolvedContainerArchetype;
+  }
+  return 'reagent_bottle';
+}
+
+/**
+ * Ensures clear and amber glass containers always remain unmistakably visible
+ * against the dark obsidian studio background (never pitch-black or invisible).
+ */
+export function normalizeGlassTint(hex: string): string {
+  const c = new THREE.Color(hex || '#CBD5E1');
+  const hsl = { h: 0, s: 0, l: 0 };
+  c.getHSL(hsl);
+  if (hsl.l < 0.42) {
+    // Lift dark amber/brown reagent glass (e.g. #78350F, #92400E) to warm luminous amber glass
+    c.setHSL(hsl.h, Math.min(0.85, Math.max(0.55, hsl.s)), 0.48);
+  } else if (hsl.s < 0.08 && hsl.l > 0.85) {
+    // Give ultra-pale clear glass a crisp borosilicate cool tint so edges read cleanly
+    return '#BFD7F5';
+  }
+  return `#${c.getHexString()}`;
+}
+
+/**
+ * Ensures opaque steel cylinders and HDPE tubs never blend into the #07080F backdrop.
+ */
+export function ensureVisibleBodyColor(hex: string): string {
+  const c = new THREE.Color(hex || '#CBD5E1');
+  const hsl = { h: 0, s: 0, l: 0 };
+  c.getHSL(hsl);
+  if (hsl.l < 0.28) {
+    c.setHSL(hsl.h, hsl.s, 0.3);
+  }
+  return `#${c.getHexString()}`;
+}
+
+// Strict bottom-up parametric vertical layout specs with >= 0.04 unit overlap at every joint
+const EMBED = 0.04;
+const DEEP_EMBED = 0.05;
+
+function buildJerrycanLayout() {
+  const baseH = 0.16;
+  const baseBottom = 0;
+  const baseTop = baseBottom + baseH; // 0.16
+
+  const bodyH = 1.44;
+  const bodyBottom = baseTop - EMBED; // 0.12
+  const bodyTop = bodyBottom + bodyH; // 1.56
+
+  const shoulderH = 0.22;
+  const shoulderBottom = bodyTop - EMBED; // 1.52
+  const shoulderTop = shoulderBottom + shoulderH; // 1.74
+
+  const pillarH = 0.30;
+  const pillarBottom = shoulderTop - DEEP_EMBED; // 1.69
+  const pillarTop = pillarBottom + pillarH; // 1.99
+
+  const bridgeH = 0.12;
+  const bridgeBottom = pillarTop - EMBED; // 1.95
+  const bridgeTop = bridgeBottom + bridgeH; // 2.07
+
+  const neckH = 0.22;
+  const neckBottom = shoulderTop - DEEP_EMBED; // 1.69
+  const neckTop = neckBottom + neckH; // 1.91
+
+  const collarH = 0.05;
+  const collarBottom = neckTop - 0.07; // 1.84
+  const collarTop = collarBottom + collarH; // 1.89
+
+  const capH = 0.16;
+  const capBottom = neckTop - DEEP_EMBED; // 1.86
+  const capTop = capBottom + capH; // 2.02
+
+  return {
+    base: { y: (baseBottom + baseTop) / 2, h: baseH, bottomY: baseBottom, topY: baseTop },
+    body: { y: (bodyBottom + bodyTop) / 2, h: bodyH, bottomY: bodyBottom, topY: bodyTop },
+    shoulder: {
+      y: (shoulderBottom + shoulderTop) / 2,
+      h: shoulderH,
+      bottomY: shoulderBottom,
+      topY: shoulderTop,
+    },
+    pillar: {
+      y: (pillarBottom + pillarTop) / 2,
+      h: pillarH,
+      bottomY: pillarBottom,
+      topY: pillarTop,
+    },
+    bridge: {
+      y: (bridgeBottom + bridgeTop) / 2,
+      h: bridgeH,
+      bottomY: bridgeBottom,
+      topY: bridgeTop,
+    },
+    neck: { y: (neckBottom + neckTop) / 2, h: neckH, bottomY: neckBottom, topY: neckTop },
+    collar: {
+      y: (collarBottom + collarTop) / 2,
+      h: collarH,
+      bottomY: collarBottom,
+      topY: collarTop,
+    },
+    cap: { y: (capBottom + capTop) / 2, h: capH, bottomY: capBottom, topY: capTop },
+  };
+}
+
+function buildReagentBottleLayout() {
+  const baseH = 0.14;
+  const baseBottom = 0;
+  const baseTop = baseBottom + baseH; // 0.14
+
+  const bodyH = 1.40;
+  const bodyBottom = baseTop - EMBED; // 0.10
+  const bodyTop = bodyBottom + bodyH; // 1.50
+
+  const liquidH = 1.18;
+  const liquidBottom = baseTop - EMBED; // 0.10
+  const liquidTop = liquidBottom + liquidH; // 1.28
+
+  const shoulderH = 0.38;
+  const shoulderBottom = bodyTop - EMBED; // 1.46
+  const shoulderTop = shoulderBottom + shoulderH; // 1.84
+
+  const neckH = 0.22;
+  const neckBottom = shoulderTop - EMBED; // 1.80
+  const neckTop = neckBottom + neckH; // 2.02
+
+  const capH = 0.26;
+  const capBottom = neckTop - DEEP_EMBED; // 1.97
+  const capTop = capBottom + capH; // 2.23
+
+  return {
+    base: { y: (baseBottom + baseTop) / 2, h: baseH, bottomY: baseBottom, topY: baseTop },
+    body: { y: (bodyBottom + bodyTop) / 2, h: bodyH, bottomY: bodyBottom, topY: bodyTop },
+    liquid: {
+      y: (liquidBottom + liquidTop) / 2,
+      h: liquidH,
+      bottomY: liquidBottom,
+      topY: liquidTop,
+    },
+    shoulder: {
+      y: (shoulderBottom + shoulderTop) / 2,
+      h: shoulderH,
+      bottomY: shoulderBottom,
+      topY: shoulderTop,
+    },
+    neck: { y: (neckBottom + neckTop) / 2, h: neckH, bottomY: neckBottom, topY: neckTop },
+    cap: { y: (capBottom + capTop) / 2, h: capH, bottomY: capBottom, topY: capTop },
+  };
+}
+
+function buildJarShakerLayout() {
+  const baseH = 0.14;
+  const baseBottom = 0;
+  const baseTop = baseBottom + baseH; // 0.14
+
+  const bodyH = 1.28;
+  const bodyBottom = baseTop - EMBED; // 0.10
+  const bodyTop = bodyBottom + bodyH; // 1.38
+
+  const fillH = 1.14;
+  const fillBottom = baseTop - EMBED; // 0.10
+  const fillTop = fillBottom + fillH; // 1.24
+
+  const shoulderH = 0.22;
+  const shoulderBottom = bodyTop - EMBED; // 1.34
+  const shoulderTop = shoulderBottom + shoulderH; // 1.56
+
+  const capH = 0.24;
+  const capBottom = shoulderTop - DEEP_EMBED; // 1.51
+  const capTop = capBottom + capH; // 1.75
+
+  // Hemisphere (thetaLength = PI/2) has its flat base at local y = 0; embed 0.04 inside capTop
+  const domeRadius = 0.47;
+  const domeScaleY = 0.46;
+  const domeBottom = capTop - EMBED; // 1.71
+  const domeTop = domeBottom + domeRadius * domeScaleY; // ~1.926
+
+  return {
+    base: { y: (baseBottom + baseTop) / 2, h: baseH, bottomY: baseBottom, topY: baseTop },
+    body: { y: (bodyBottom + bodyTop) / 2, h: bodyH, bottomY: bodyBottom, topY: bodyTop },
+    fill: { y: (fillBottom + fillTop) / 2, h: fillH, bottomY: fillBottom, topY: fillTop },
+    shoulder: {
+      y: (shoulderBottom + shoulderTop) / 2,
+      h: shoulderH,
+      bottomY: shoulderBottom,
+      topY: shoulderTop,
+    },
+    cap: { y: (capBottom + capTop) / 2, h: capH, bottomY: capBottom, topY: capTop },
+    dome: {
+      y: domeBottom,
+      radius: domeRadius,
+      scaleY: domeScaleY,
+      bottomY: domeBottom,
+      topY: domeTop,
+    },
+  };
+}
+
+function buildGasCylinderLayout() {
+  const footH = 0.16;
+  const footBottom = 0;
+  const footTop = footBottom + footH; // 0.16
+
+  const bodyH = 1.74;
+  const bodyBottom = footTop - EMBED; // 0.12
+  const bodyTop = bodyBottom + bodyH; // 1.86
+
+  const domeRadius = 0.46;
+  const domeBottom = bodyTop - EMBED; // 1.82 (hemisphere flat base at local y = 0)
+  const domeTop = domeBottom + domeRadius; // 2.28
+
+  // Embed boss deeply (0.10) into curved dome so even its outer rim sits well inside dome
+  const bossH = 0.22;
+  const bossBottom = domeTop - 0.10; // 2.18
+  const bossTop = bossBottom + bossH; // 2.40
+
+  const valveH = 0.28;
+  const valveBottom = bossTop - DEEP_EMBED; // 2.35
+  const valveTop = valveBottom + valveH; // 2.63
+
+  const wheelHubH = 0.08;
+  const wheelBottom = valveTop - EMBED; // 2.59
+  const wheelTop = wheelBottom + wheelHubH; // 2.67
+
+  return {
+    foot: { y: (footBottom + footTop) / 2, h: footH, bottomY: footBottom, topY: footTop },
+    body: { y: (bodyBottom + bodyTop) / 2, h: bodyH, bottomY: bodyBottom, topY: bodyTop },
+    dome: { y: domeBottom, radius: domeRadius, bottomY: domeBottom, topY: domeTop },
+    boss: { y: (bossBottom + bossTop) / 2, h: bossH, bottomY: bossBottom, topY: bossTop },
+    valve: { y: (valveBottom + valveTop) / 2, h: valveH, bottomY: valveBottom, topY: valveTop },
+    wheel: {
+      y: (wheelBottom + wheelTop) / 2,
+      h: wheelHubH,
+      bottomY: wheelBottom,
+      topY: wheelTop,
+    },
+  };
+}
+
+function buildPowderTubLayout() {
+  const baseH = 0.14;
+  const baseBottom = 0;
+  const baseTop = baseBottom + baseH; // 0.14
+
+  const bodyH = 1.26;
+  const bodyBottom = baseTop - EMBED; // 0.10
+  const bodyTop = bodyBottom + bodyH; // 1.36
+
+  const collarH = 0.08;
+  const collarBottom = bodyTop - 0.07; // 1.29
+  const collarTop = collarBottom + collarH; // 1.37
+
+  const lidH = 0.28;
+  const lidBottom = bodyTop - DEEP_EMBED; // 1.31
+  const lidTop = lidBottom + lidH; // 1.59
+
+  const rimH = 0.07;
+  const rimBottom = lidTop - EMBED; // 1.55
+  const rimTop = rimBottom + rimH; // 1.62
+
+  return {
+    base: { y: (baseBottom + baseTop) / 2, h: baseH, bottomY: baseBottom, topY: baseTop },
+    body: { y: (bodyBottom + bodyTop) / 2, h: bodyH, bottomY: bodyBottom, topY: bodyTop },
+    collar: {
+      y: (collarBottom + collarTop) / 2,
+      h: collarH,
+      bottomY: collarBottom,
+      topY: collarTop,
+    },
+    lid: { y: (lidBottom + lidTop) / 2, h: lidH, bottomY: lidBottom, topY: lidTop },
+    rim: { y: (rimBottom + rimTop) / 2, h: rimH, bottomY: rimBottom, topY: rimTop },
+  };
+}
+
+const JERRYCAN_LAYOUT = buildJerrycanLayout();
+const REAGENT_BOTTLE_LAYOUT = buildReagentBottleLayout();
+const JAR_SHAKER_LAYOUT = buildJarShakerLayout();
+const GAS_CYLINDER_LAYOUT = buildGasCylinderLayout();
+const POWDER_TUB_LAYOUT = buildPowderTubLayout();
+
+export function getContainerStackAudit(
+  archetype: ResolvedContainerArchetype
+): ContainerPartVerticalBounds[] {
+  switch (archetype) {
+    case 'jerrycan':
+      return [
+        { name: 'base', bottomY: JERRYCAN_LAYOUT.base.bottomY, topY: JERRYCAN_LAYOUT.base.topY, parentName: null },
+        { name: 'body', bottomY: JERRYCAN_LAYOUT.body.bottomY, topY: JERRYCAN_LAYOUT.body.topY, parentName: 'base' },
+        { name: 'shoulder', bottomY: JERRYCAN_LAYOUT.shoulder.bottomY, topY: JERRYCAN_LAYOUT.shoulder.topY, parentName: 'body' },
+        { name: 'pillar', bottomY: JERRYCAN_LAYOUT.pillar.bottomY, topY: JERRYCAN_LAYOUT.pillar.topY, parentName: 'shoulder' },
+        { name: 'bridge', bottomY: JERRYCAN_LAYOUT.bridge.bottomY, topY: JERRYCAN_LAYOUT.bridge.topY, parentName: 'pillar' },
+        { name: 'neck', bottomY: JERRYCAN_LAYOUT.neck.bottomY, topY: JERRYCAN_LAYOUT.neck.topY, parentName: 'shoulder' },
+        { name: 'collar', bottomY: JERRYCAN_LAYOUT.collar.bottomY, topY: JERRYCAN_LAYOUT.collar.topY, parentName: 'neck' },
+        { name: 'cap', bottomY: JERRYCAN_LAYOUT.cap.bottomY, topY: JERRYCAN_LAYOUT.cap.topY, parentName: 'neck' },
+      ];
+    case 'reagent_bottle':
+      return [
+        { name: 'base', bottomY: REAGENT_BOTTLE_LAYOUT.base.bottomY, topY: REAGENT_BOTTLE_LAYOUT.base.topY, parentName: null },
+        { name: 'body', bottomY: REAGENT_BOTTLE_LAYOUT.body.bottomY, topY: REAGENT_BOTTLE_LAYOUT.body.topY, parentName: 'base' },
+        { name: 'liquid', bottomY: REAGENT_BOTTLE_LAYOUT.liquid.bottomY, topY: REAGENT_BOTTLE_LAYOUT.liquid.topY, parentName: 'base' },
+        { name: 'shoulder', bottomY: REAGENT_BOTTLE_LAYOUT.shoulder.bottomY, topY: REAGENT_BOTTLE_LAYOUT.shoulder.topY, parentName: 'body' },
+        { name: 'neck', bottomY: REAGENT_BOTTLE_LAYOUT.neck.bottomY, topY: REAGENT_BOTTLE_LAYOUT.neck.topY, parentName: 'shoulder' },
+        { name: 'cap', bottomY: REAGENT_BOTTLE_LAYOUT.cap.bottomY, topY: REAGENT_BOTTLE_LAYOUT.cap.topY, parentName: 'neck' },
+      ];
+    case 'jar_shaker':
+      return [
+        { name: 'base', bottomY: JAR_SHAKER_LAYOUT.base.bottomY, topY: JAR_SHAKER_LAYOUT.base.topY, parentName: null },
+        { name: 'body', bottomY: JAR_SHAKER_LAYOUT.body.bottomY, topY: JAR_SHAKER_LAYOUT.body.topY, parentName: 'base' },
+        { name: 'fill', bottomY: JAR_SHAKER_LAYOUT.fill.bottomY, topY: JAR_SHAKER_LAYOUT.fill.topY, parentName: 'base' },
+        { name: 'shoulder', bottomY: JAR_SHAKER_LAYOUT.shoulder.bottomY, topY: JAR_SHAKER_LAYOUT.shoulder.topY, parentName: 'body' },
+        { name: 'cap', bottomY: JAR_SHAKER_LAYOUT.cap.bottomY, topY: JAR_SHAKER_LAYOUT.cap.topY, parentName: 'shoulder' },
+        { name: 'dome', bottomY: JAR_SHAKER_LAYOUT.dome.bottomY, topY: JAR_SHAKER_LAYOUT.dome.topY, parentName: 'cap' },
+      ];
+    case 'gas_cylinder':
+      return [
+        { name: 'foot', bottomY: GAS_CYLINDER_LAYOUT.foot.bottomY, topY: GAS_CYLINDER_LAYOUT.foot.topY, parentName: null },
+        { name: 'body', bottomY: GAS_CYLINDER_LAYOUT.body.bottomY, topY: GAS_CYLINDER_LAYOUT.body.topY, parentName: 'foot' },
+        { name: 'dome', bottomY: GAS_CYLINDER_LAYOUT.dome.bottomY, topY: GAS_CYLINDER_LAYOUT.dome.topY, parentName: 'body' },
+        { name: 'boss', bottomY: GAS_CYLINDER_LAYOUT.boss.bottomY, topY: GAS_CYLINDER_LAYOUT.boss.topY, parentName: 'dome' },
+        { name: 'valve', bottomY: GAS_CYLINDER_LAYOUT.valve.bottomY, topY: GAS_CYLINDER_LAYOUT.valve.topY, parentName: 'boss' },
+        { name: 'wheel', bottomY: GAS_CYLINDER_LAYOUT.wheel.bottomY, topY: GAS_CYLINDER_LAYOUT.wheel.topY, parentName: 'valve' },
+      ];
+    case 'powder_tub':
+      return [
+        { name: 'base', bottomY: POWDER_TUB_LAYOUT.base.bottomY, topY: POWDER_TUB_LAYOUT.base.topY, parentName: null },
+        { name: 'body', bottomY: POWDER_TUB_LAYOUT.body.bottomY, topY: POWDER_TUB_LAYOUT.body.topY, parentName: 'base' },
+        { name: 'collar', bottomY: POWDER_TUB_LAYOUT.collar.bottomY, topY: POWDER_TUB_LAYOUT.collar.topY, parentName: 'body' },
+        { name: 'lid', bottomY: POWDER_TUB_LAYOUT.lid.bottomY, topY: POWDER_TUB_LAYOUT.lid.topY, parentName: 'body' },
+        { name: 'rim', bottomY: POWDER_TUB_LAYOUT.rim.bottomY, topY: POWDER_TUB_LAYOUT.rim.topY, parentName: 'lid' },
+      ];
+  }
+}
+
 const LabContainer3D: React.FC<{
   compound: ChemicalCompound;
   labelTexture: THREE.CanvasTexture;
 }> = ({ compound, labelTexture }) => {
   const { containerType, containerColor, capColor, labelAccent, sampleColor } = compound.packaging;
+  const archetype = resolveContainerArchetype(containerType);
+  const bodyHex = ensureVisibleBodyColor(containerColor);
+  const glassHex = normalizeGlassTint(containerColor);
+  const groupKey = `${compound.id}-${archetype}`;
 
-  if (containerType === 'jerrycan') {
+  if (archetype === 'jerrycan') {
+    const L = JERRYCAN_LAYOUT;
     return (
-      <group position={[-1.12, 0, 0]} rotation={[0, 0.28, 0]}>
-        {/* Molded HDPE lower base plinth */}
-        <mesh position={[0, 0.08, 0]} castShadow receiveShadow>
-          <boxGeometry args={[1.28, 0.16, 0.82]} />
-          <meshStandardMaterial color={containerColor} roughness={0.62} metalness={0.05} />
+      <group key={groupKey} position={[-1.12, 0, 0]} rotation={[0, 0.28, 0]}>
+        {/* Molded HDPE lower base plinth (bottom strictly at y = 0) */}
+        <mesh position={[0, L.base.y, 0]} castShadow receiveShadow>
+          <boxGeometry args={[1.28, L.base.h, 0.82]} />
+          <meshStandardMaterial color={bodyHex} roughness={0.58} metalness={0.06} />
         </mesh>
-        {/* Main jerrycan torso */}
-        <mesh position={[0, 0.86, 0]} castShadow receiveShadow>
-          <boxGeometry args={[1.32, 1.42, 0.86]} />
-          <meshStandardMaterial color={containerColor} roughness={0.56} metalness={0.05} />
+        {/* Main jerrycan torso (embedded 0.04 into plinth) */}
+        <mesh position={[0, L.body.y, 0]} castShadow receiveShadow>
+          <boxGeometry args={[1.32, L.body.h, 0.86]} />
+          <meshStandardMaterial color={bodyHex} roughness={0.52} metalness={0.06} />
         </mesh>
-        {/* Side structural grip ribs (left & right) */}
-        {[-0.67, 0.67].map((xPos, i) => (
-          <group key={i} position={[xPos, 0.85, 0]}>
-            {[-0.25, 0, 0.25].map((yOff, j) => (
+        {/* Side structural grip ribs (embedded flush into left & right walls) */}
+        {[-0.65, 0.65].map((xPos, i) => (
+          <group key={i} position={[xPos, L.body.y, 0]}>
+            {[-0.26, 0, 0.26].map((yOff, j) => (
               <mesh key={j} position={[0, yOff, 0]}>
-                <boxGeometry args={[0.04, 0.11, 0.64]} />
-                <meshStandardMaterial color={containerColor} roughness={0.68} metalness={0.06} />
+                <boxGeometry args={[0.06, 0.11, 0.64]} />
+                <meshStandardMaterial color={bodyHex} roughness={0.64} metalness={0.08} />
               </mesh>
             ))}
           </group>
         ))}
-        {/* Sloped upper shoulder block */}
-        <mesh position={[0, 1.66, 0]} castShadow>
-          <boxGeometry args={[1.18, 0.2, 0.76]} />
-          <meshStandardMaterial color={containerColor} roughness={0.55} metalness={0.05} />
+        {/* Upper molded shoulder deck (embedded 0.04 into torso) */}
+        <mesh position={[0, L.shoulder.y, 0]} castShadow receiveShadow>
+          <boxGeometry args={[1.24, L.shoulder.h, 0.80]} />
+          <meshStandardMaterial color={bodyHex} roughness={0.52} metalness={0.06} />
         </mesh>
-        {/* Integrated carrying handle (2 pillars + bridge) */}
-        <mesh position={[-0.36, 1.88, 0]} castShadow>
-          <boxGeometry args={[0.14, 0.28, 0.2]} />
-          <meshStandardMaterial color={containerColor} roughness={0.58} metalness={0.05} />
+        {/* Integrated carrying handle (2 pillars embedded 0.05 into shoulder + bridge embedded 0.04 onto pillars) */}
+        <mesh position={[-0.34, L.pillar.y, 0]} castShadow>
+          <boxGeometry args={[0.15, L.pillar.h, 0.22]} />
+          <meshStandardMaterial color={bodyHex} roughness={0.54} metalness={0.06} />
         </mesh>
-        <mesh position={[0.08, 1.88, 0]} castShadow>
-          <boxGeometry args={[0.14, 0.28, 0.2]} />
-          <meshStandardMaterial color={containerColor} roughness={0.58} metalness={0.05} />
+        <mesh position={[0.06, L.pillar.y, 0]} castShadow>
+          <boxGeometry args={[0.15, L.pillar.h, 0.22]} />
+          <meshStandardMaterial color={bodyHex} roughness={0.54} metalness={0.06} />
         </mesh>
-        <mesh position={[-0.14, 2.02, 0]} castShadow>
-          <boxGeometry args={[0.6, 0.12, 0.22]} />
-          <meshStandardMaterial color={containerColor} roughness={0.54} metalness={0.06} />
+        <mesh position={[-0.14, L.bridge.y, 0]} castShadow>
+          <boxGeometry args={[0.58, L.bridge.h, 0.24]} />
+          <meshStandardMaterial color={bodyHex} roughness={0.5} metalness={0.08} />
         </mesh>
-        {/* Offset pouring spout neck */}
-        <mesh position={[0.42, 1.84, 0]} castShadow>
-          <cylinderGeometry args={[0.14, 0.16, 0.2, 20]} />
-          <meshStandardMaterial color={containerColor} roughness={0.5} metalness={0.08} />
+        {/* Offset pouring spout neck (embedded 0.05 into shoulder deck at x = 0.38) */}
+        <mesh position={[0.38, L.neck.y, 0]} castShadow>
+          <cylinderGeometry args={[0.145, 0.17, L.neck.h, 24]} />
+          <meshStandardMaterial color={bodyHex} roughness={0.48} metalness={0.08} />
         </mesh>
-        {/* Ribbed threaded cap */}
-        <mesh position={[0.42, 1.98, 0]} castShadow>
-          <cylinderGeometry args={[0.175, 0.175, 0.14, 20]} />
-          <meshStandardMaterial color={capColor} roughness={0.44} metalness={0.12} />
+        {/* Tamper-evident collar ring seated snugly between neck & cap */}
+        <mesh position={[0.38, L.collar.y, 0]}>
+          <cylinderGeometry args={[0.185, 0.185, L.collar.h, 24]} />
+          <meshStandardMaterial color={labelAccent} roughness={0.38} metalness={0.16} />
         </mesh>
-        {/* Tamper collar ring */}
-        <mesh position={[0.42, 1.89, 0]}>
-          <cylinderGeometry args={[0.18, 0.18, 0.035, 20]} />
-          <meshStandardMaterial color={labelAccent} roughness={0.4} metalness={0.15} />
+        {/* Ribbed threaded cap (embedded 0.05 down onto spout neck & collar) */}
+        <mesh position={[0.38, L.cap.y, 0]} castShadow>
+          <cylinderGeometry args={[0.18, 0.18, L.cap.h, 24]} />
+          <meshStandardMaterial color={capColor} roughness={0.42} metalness={0.14} />
         </mesh>
-        {/* Front crisp reagent label */}
-        <mesh position={[0, 0.9, 0.436]}>
+        {/* Crisp opaque front reagent label */}
+        <mesh position={[0, L.body.y + 0.04, 0.436]} renderOrder={3}>
           <planeGeometry args={[1.08, 0.68]} />
           <meshStandardMaterial
             map={labelTexture}
@@ -215,87 +577,93 @@ const LabContainer3D: React.FC<{
     );
   }
 
-  if (containerType === 'reagent_bottle') {
+  if (archetype === 'reagent_bottle') {
+    const L = REAGENT_BOTTLE_LAYOUT;
     return (
-      <group position={[-1.12, 0, 0]} rotation={[0, 0.18, 0]}>
-        {/* Thick glass bottle base */}
-        <mesh position={[0, 0.07, 0]} castShadow receiveShadow>
-          <cylinderGeometry args={[0.58, 0.6, 0.14, 32]} />
-          <meshStandardMaterial
-            color={containerColor}
-            roughness={0.16}
+      <group key={groupKey} position={[-1.12, 0, 0]} rotation={[0, 0.18, 0]}>
+        {/* Solid glass base plinth (opaque so bottle is firmly grounded & unmistakable) */}
+        <mesh position={[0, L.base.y, 0]} castShadow receiveShadow>
+          <cylinderGeometry args={[0.59, 0.61, L.base.h, 32]} />
+          <meshStandardMaterial color={glassHex} roughness={0.22} metalness={0.18} />
+        </mesh>
+        {/* Solid opaque inner chemical liquid column (never vanishes due to transparent sorting) */}
+        <mesh position={[0, L.liquid.y, 0]} renderOrder={1}>
+          <cylinderGeometry args={[0.51, 0.52, L.liquid.h, 28]} />
+          <meshStandardMaterial color={sampleColor} roughness={0.18} metalness={0.1} />
+        </mesh>
+        {/* Glossy liquid meniscus cap */}
+        <mesh position={[0, L.liquid.topY + 0.002, 0]} rotation={[-Math.PI / 2, 0, 0]} renderOrder={1}>
+          <circleGeometry args={[0.51, 28]} />
+          <meshStandardMaterial color={sampleColor} roughness={0.1} metalness={0.16} />
+        </mesh>
+        {/* Clearly visible translucent glass body (no transmission: 1; opacity 0.54 + clearcoat) */}
+        <mesh position={[0, L.body.y, 0]} renderOrder={2}>
+          <cylinderGeometry args={[0.59, 0.59, L.body.h, 32]} />
+          <meshPhysicalMaterial
+            color={glassHex}
+            emissive={glassHex}
+            emissiveIntensity={0.08}
+            roughness={0.15}
+            metalness={0.1}
+            clearcoat={1}
+            clearcoatRoughness={0.12}
+            transparent
+            opacity={0.54}
+            depthWrite={false}
+          />
+        </mesh>
+        {/* Solid glass shoulder ring highlight separating body and taper */}
+        <mesh position={[0, L.body.topY - 0.02, 0]} rotation={[Math.PI / 2, 0, 0]} renderOrder={2}>
+          <torusGeometry args={[0.585, 0.022, 10, 32]} />
+          <meshStandardMaterial color={glassHex} roughness={0.2} metalness={0.25} />
+        </mesh>
+        {/* Visible translucent tapered glass shoulder (embedded 0.04 into body) */}
+        <mesh position={[0, L.shoulder.y, 0]} renderOrder={2}>
+          <cylinderGeometry args={[0.24, 0.59, L.shoulder.h, 32]} />
+          <meshPhysicalMaterial
+            color={glassHex}
+            emissive={glassHex}
+            emissiveIntensity={0.08}
+            roughness={0.15}
+            metalness={0.1}
+            clearcoat={1}
+            clearcoatRoughness={0.12}
+            transparent
+            opacity={0.58}
+            depthWrite={false}
+          />
+        </mesh>
+        {/* Translucent thick glass neck (embedded 0.04 into shoulder) */}
+        <mesh position={[0, L.neck.y, 0]} renderOrder={2}>
+          <cylinderGeometry args={[0.235, 0.245, L.neck.h, 24]} />
+          <meshPhysicalMaterial
+            color={glassHex}
+            emissive={glassHex}
+            emissiveIntensity={0.08}
+            roughness={0.15}
             metalness={0.12}
             transparent
-            opacity={0.78}
-          />
-        </mesh>
-        {/* Inner chemical liquid volume */}
-        <mesh position={[0, 0.68, 0]}>
-          <cylinderGeometry args={[0.51, 0.52, 1.12, 28]} />
-          <meshStandardMaterial
-            color={sampleColor}
-            roughness={0.18}
-            metalness={0.08}
-            transparent
-            opacity={0.84}
-          />
-        </mesh>
-        {/* Meniscus glossy liquid top */}
-        <mesh position={[0, 1.245, 0]} rotation={[-Math.PI / 2, 0, 0]}>
-          <circleGeometry args={[0.51, 28]} />
-          <meshStandardMaterial color={sampleColor} roughness={0.1} metalness={0.15} />
-        </mesh>
-        {/* Outer translucent glass bottle cylinder */}
-        <mesh position={[0, 0.82, 0]} castShadow receiveShadow>
-          <cylinderGeometry args={[0.59, 0.59, 1.38, 32]} />
-          <meshStandardMaterial
-            color={containerColor}
-            roughness={0.12}
-            metalness={0.1}
-            transparent
-            opacity={0.42}
+            opacity={0.65}
             depthWrite={false}
           />
         </mesh>
-        {/* Tapered glass shoulder cone */}
-        <mesh position={[0, 1.68, 0]} castShadow>
-          <cylinderGeometry args={[0.24, 0.59, 0.36, 32]} />
-          <meshStandardMaterial
-            color={containerColor}
-            roughness={0.12}
-            metalness={0.1}
-            transparent
-            opacity={0.48}
-            depthWrite={false}
-          />
+        {/* Horizontal pouring drip collar ring (rotated horizontally around neck!) */}
+        <mesh position={[0, L.cap.bottomY + 0.01, 0]} rotation={[Math.PI / 2, 0, 0]} renderOrder={3}>
+          <torusGeometry args={[0.248, 0.032, 12, 28]} />
+          <meshStandardMaterial color={labelAccent} roughness={0.38} metalness={0.18} />
         </mesh>
-        {/* Glass neck & pouring collar */}
-        <mesh position={[0, 1.94, 0]} castShadow>
-          <cylinderGeometry args={[0.23, 0.24, 0.18, 24]} />
-          <meshStandardMaterial
-            color={containerColor}
-            roughness={0.14}
-            metalness={0.1}
-            transparent
-            opacity={0.62}
-          />
-        </mesh>
-        <mesh position={[0, 1.92, 0]}>
-          <torusGeometry args={[0.24, 0.032, 12, 24]} />
-          <meshStandardMaterial color={labelAccent} roughness={0.4} metalness={0.15} />
-        </mesh>
-        {/* Chemical-resistant GL45 screw cap */}
-        <mesh position={[0, 2.12, 0]} castShadow>
-          <cylinderGeometry args={[0.27, 0.27, 0.24, 24]} />
+        {/* Solid opaque chemical-resistant GL45 screw cap (embedded 0.05 down onto glass neck) */}
+        <mesh position={[0, L.cap.y, 0]} castShadow renderOrder={3}>
+          <cylinderGeometry args={[0.275, 0.275, L.cap.h, 24]} />
           <meshStandardMaterial color={capColor} roughness={0.42} metalness={0.14} />
         </mesh>
-        {/* Curved front reagent label */}
-        <mesh position={[0, 0.84, 0]} rotation={[0, -Math.PI * 0.55, 0]}>
-          <cylinderGeometry args={[0.602, 0.602, 0.72, 32, 1, true, 0, Math.PI * 1.1]} />
+        {/* Crisp 100% opaque curved front reagent label */}
+        <mesh position={[0, L.body.y + 0.02, 0]} rotation={[0, -Math.PI * 0.55, 0]} renderOrder={3}>
+          <cylinderGeometry args={[0.605, 0.605, 0.72, 32, 1, true, 0, Math.PI * 1.1]} />
           <meshStandardMaterial
             map={labelTexture}
-            roughness={0.45}
-            metalness={0.02}
+            roughness={0.44}
+            metalness={0.03}
             side={THREE.DoubleSide}
           />
         </mesh>
@@ -303,59 +671,87 @@ const LabContainer3D: React.FC<{
     );
   }
 
-  if (containerType === 'jar_shaker') {
+  if (archetype === 'jar_shaker') {
+    const L = JAR_SHAKER_LAYOUT;
     return (
-      <group position={[-1.12, 0, 0]} rotation={[0, 0.2, 0]}>
-        {/* Stainless rimmed glass base */}
-        <mesh position={[0, 0.06, 0]} castShadow receiveShadow>
-          <cylinderGeometry args={[0.56, 0.58, 0.12, 12]} />
+      <group key={groupKey} position={[-1.12, 0, 0]} rotation={[0, 0.2, 0]}>
+        {/* Solid brushed stainless rimmed base */}
+        <mesh position={[0, L.base.y, 0]} castShadow receiveShadow>
+          <cylinderGeometry args={[0.57, 0.59, L.base.h, 12]} />
           <meshStandardMaterial color="#94A3B8" roughness={0.28} metalness={0.72} />
         </mesh>
-        {/* Inner granular salt/sugar crystal fill */}
-        <mesh position={[0, 0.68, 0]}>
-          <cylinderGeometry args={[0.49, 0.5, 1.12, 16]} />
-          <meshStandardMaterial color={sampleColor} roughness={0.86} metalness={0.04} />
+        {/* Solid opaque inner granular salt/crystal fill */}
+        <mesh position={[0, L.fill.y, 0]} renderOrder={1}>
+          <cylinderGeometry args={[0.49, 0.50, L.fill.h, 16]} />
+          <meshStandardMaterial color={sampleColor} roughness={0.82} metalness={0.04} />
         </mesh>
-        {/* 12-faceted clear glass jar body */}
-        <mesh position={[0, 0.76, 0]} castShadow receiveShadow>
-          <cylinderGeometry args={[0.57, 0.57, 1.28, 12]} />
-          <meshStandardMaterial
-            color={containerColor}
-            roughness={0.14}
-            metalness={0.08}
+        {/* Clearly visible 12-faceted translucent glass jar body (opacity 0.52 + clearcoat) */}
+        <mesh position={[0, L.body.y, 0]} renderOrder={2}>
+          <cylinderGeometry args={[0.575, 0.575, L.body.h, 12]} />
+          <meshPhysicalMaterial
+            color={glassHex}
+            emissive={glassHex}
+            emissiveIntensity={0.09}
+            roughness={0.15}
+            metalness={0.1}
+            clearcoat={1}
+            clearcoatRoughness={0.12}
             transparent
-            opacity={0.38}
+            opacity={0.52}
             depthWrite={false}
           />
         </mesh>
-        {/* Tapered neck shoulder */}
-        <mesh position={[0, 1.48, 0]}>
-          <cylinderGeometry args={[0.46, 0.56, 0.16, 16]} />
-          <meshStandardMaterial
-            color={containerColor}
-            roughness={0.18}
-            metalness={0.08}
+        {/* Glass shoulder transition (embedded 0.04 into jar body) */}
+        <mesh position={[0, L.shoulder.y, 0]} renderOrder={2}>
+          <cylinderGeometry args={[0.46, 0.57, L.shoulder.h, 16]} />
+          <meshPhysicalMaterial
+            color={glassHex}
+            emissive={glassHex}
+            emissiveIntensity={0.09}
+            roughness={0.16}
+            metalness={0.12}
+            clearcoat={1}
             transparent
-            opacity={0.5}
+            opacity={0.58}
+            depthWrite={false}
           />
         </mesh>
-        {/* Metallic screw shaker cap */}
-        <mesh position={[0, 1.66, 0]} castShadow>
-          <cylinderGeometry args={[0.48, 0.48, 0.22, 24]} />
+        {/* Solid accent seal collar seated around neck-to-cap seam */}
+        <mesh position={[0, L.cap.bottomY + 0.02, 0]} renderOrder={3}>
+          <cylinderGeometry args={[0.50, 0.50, 0.055, 24]} />
+          <meshStandardMaterial color={labelAccent} roughness={0.38} metalness={0.22} />
+        </mesh>
+        {/* Solid metallic screw shaker cap (embedded 0.05 down onto glass shoulder) */}
+        <mesh position={[0, L.cap.y, 0]} castShadow renderOrder={3}>
+          <cylinderGeometry args={[0.485, 0.485, L.cap.h, 24]} />
           <meshStandardMaterial color={capColor} roughness={0.28} metalness={0.68} />
         </mesh>
-        {/* Shaker dome top & subtle accent ring */}
-        <mesh position={[0, 1.77, 0]} castShadow>
-          <sphereGeometry args={[0.47, 24, 14, 0, Math.PI * 2, 0, Math.PI / 2.6]} />
-          <meshStandardMaterial color={capColor} roughness={0.26} metalness={0.72} />
+        {/* Flattened hemisphere dome cap (flat base at local y=0, embedded 0.04 inside cap!) */}
+        <mesh
+          position={[0, L.dome.y, 0]}
+          scale={[1, L.dome.scaleY, 1]}
+          castShadow
+          renderOrder={3}
+        >
+          <sphereGeometry args={[L.dome.radius, 24, 14, 0, Math.PI * 2, 0, Math.PI / 2]} />
+          <meshStandardMaterial color={capColor} roughness={0.24} metalness={0.74} />
         </mesh>
-        <mesh position={[0, 1.56, 0]}>
-          <cylinderGeometry args={[0.495, 0.495, 0.045, 24]} />
-          <meshStandardMaterial color={labelAccent} roughness={0.4} metalness={0.2} />
-        </mesh>
-        {/* Curved front label */}
-        <mesh position={[0, 0.78, 0]} rotation={[0, -Math.PI * 0.52, 0]}>
-          <cylinderGeometry args={[0.585, 0.585, 0.66, 28, 1, true, 0, Math.PI * 1.04]} />
+        {/* Subtle recessed shaker perforation holes on top of dome */}
+        {[
+          [0, 0],
+          [0.12, 0],
+          [-0.12, 0],
+          [0, 0.12],
+          [0, -0.12],
+        ].map(([hx, hz], idx) => (
+          <mesh key={idx} position={[hx, L.dome.topY - 0.012, hz]} renderOrder={3}>
+            <cylinderGeometry args={[0.022, 0.022, 0.025, 10]} />
+            <meshStandardMaterial color="#0F172A" roughness={0.6} metalness={0.2} />
+          </mesh>
+        ))}
+        {/* Crisp 100% opaque curved front label */}
+        <mesh position={[0, L.body.y + 0.02, 0]} rotation={[0, -Math.PI * 0.52, 0]} renderOrder={3}>
+          <cylinderGeometry args={[0.59, 0.59, 0.66, 28, 1, true, 0, Math.PI * 1.04]} />
           <meshStandardMaterial
             map={labelTexture}
             roughness={0.44}
@@ -367,65 +763,74 @@ const LabContainer3D: React.FC<{
     );
   }
 
-  if (containerType === 'gas_cylinder') {
+  if (archetype === 'gas_cylinder') {
+    const L = GAS_CYLINDER_LAYOUT;
     return (
-      <group position={[-1.12, 0, 0]} rotation={[0, 0.22, 0]}>
+      <group key={groupKey} position={[-1.12, 0, 0]} rotation={[0, 0.22, 0]}>
         {/* Heavy steel foot ring */}
-        <mesh position={[0, 0.08, 0]} castShadow receiveShadow>
-          <cylinderGeometry args={[0.47, 0.5, 0.16, 28]} />
-          <meshStandardMaterial color="#1E293B" roughness={0.52} metalness={0.65} />
+        <mesh position={[0, L.foot.y, 0]} castShadow receiveShadow>
+          <cylinderGeometry args={[0.47, 0.5, L.foot.h, 28]} />
+          <meshStandardMaterial color="#2A3548" roughness={0.48} metalness={0.65} />
         </mesh>
-        {/* Main pressurized steel body */}
-        <mesh position={[0, 1.0, 0]} castShadow receiveShadow>
-          <cylinderGeometry args={[0.46, 0.46, 1.72, 32]} />
-          <meshStandardMaterial color={containerColor} roughness={0.34} metalness={0.56} />
+        {/* Main pressurized steel body (embedded 0.04 into foot ring) */}
+        <mesh position={[0, L.body.y, 0]} castShadow receiveShadow>
+          <cylinderGeometry args={[0.46, 0.46, L.body.h, 32]} />
+          <meshStandardMaterial color={bodyHex} roughness={0.34} metalness={0.54} />
         </mesh>
-        {/* Hemispherical steel dome shoulder */}
-        <mesh position={[0, 1.86, 0]} castShadow>
-          <sphereGeometry args={[0.46, 32, 18, 0, Math.PI * 2, 0, Math.PI / 2]} />
-          <meshStandardMaterial color={containerColor} roughness={0.32} metalness={0.58} />
+        {/* Hemispherical steel dome shoulder (embedded 0.04 into body top) */}
+        <mesh position={[0, L.dome.y, 0]} castShadow>
+          <sphereGeometry args={[L.dome.radius, 32, 18, 0, Math.PI * 2, 0, Math.PI / 2]} />
+          <meshStandardMaterial color={bodyHex} roughness={0.32} metalness={0.56} />
         </mesh>
         {/* Color-coded hazard identification collar */}
-        <mesh position={[0, 1.76, 0]}>
-          <cylinderGeometry args={[0.468, 0.468, 0.14, 32]} />
+        <mesh position={[0, L.body.topY - 0.1, 0]}>
+          <cylinderGeometry args={[0.47, 0.47, 0.15, 32]} />
           <meshStandardMaterial color={labelAccent} roughness={0.4} metalness={0.25} />
         </mesh>
-        {/* Neck mounting boss */}
-        <mesh position={[0, 2.34, 0]} castShadow>
-          <cylinderGeometry args={[0.14, 0.17, 0.16, 20]} />
-          <meshStandardMaterial color="#334155" roughness={0.38} metalness={0.72} />
+        {/* Neck mounting boss (deeply embedded 0.10 into curved dome top) */}
+        <mesh position={[0, L.boss.y, 0]} castShadow>
+          <cylinderGeometry args={[0.145, 0.175, L.boss.h, 20]} />
+          <meshStandardMaterial color="#475569" roughness={0.36} metalness={0.72} />
         </mesh>
-        {/* Brass valve block & stem */}
-        <mesh position={[0, 2.52, 0]} castShadow>
-          <cylinderGeometry args={[0.095, 0.11, 0.24, 18]} />
+        {/* Brass valve block & vertical stem (embedded 0.05 into neck boss) */}
+        <mesh position={[0, L.valve.y, 0]} castShadow>
+          <cylinderGeometry args={[0.095, 0.115, L.valve.h, 18]} />
           <meshStandardMaterial color="#D4AF37" roughness={0.26} metalness={0.84} />
         </mesh>
-        {/* Brass side outlet nozzle directed toward sample */}
-        <mesh position={[0.18, 2.52, 0]} rotation={[0, 0, -Math.PI / 2]}>
-          <cylinderGeometry args={[0.045, 0.05, 0.24, 14]} />
+        {/* Brass side outlet nozzle firmly anchored inside valve block */}
+        <mesh position={[0.15, L.valve.y, 0]} rotation={[0, 0, -Math.PI / 2]}>
+          <cylinderGeometry args={[0.045, 0.052, 0.24, 14]} />
           <meshStandardMaterial color="#D4AF37" roughness={0.24} metalness={0.85} />
         </mesh>
-        {/* Mini pressure regulator gauge */}
-        <mesh position={[-0.17, 2.54, 0.05]} rotation={[Math.PI / 2, 0, 0]}>
-          <cylinderGeometry args={[0.1, 0.1, 0.05, 20]} />
-          <meshStandardMaterial color="#E2E8F0" roughness={0.22} metalness={0.6} />
+        {/* Brass pressure gauge mounting arm + dial (zero floating gap!) */}
+        <mesh position={[-0.12, L.valve.y + 0.01, 0]} rotation={[0, 0, Math.PI / 2]}>
+          <cylinderGeometry args={[0.028, 0.032, 0.2, 12]} />
+          <meshStandardMaterial color="#D4AF37" roughness={0.26} metalness={0.84} />
         </mesh>
-        {/* Valve handwheel rim & spokes */}
-        <mesh position={[0, 2.68, 0]} rotation={[Math.PI / 2, 0, 0]} castShadow>
+        <mesh position={[-0.21, L.valve.y + 0.01, 0]} rotation={[Math.PI / 2, 0, 0]}>
+          <cylinderGeometry args={[0.095, 0.095, 0.05, 20]} />
+          <meshStandardMaterial color="#E2E8F0" roughness={0.22} metalness={0.62} />
+        </mesh>
+        {/* Valve handwheel center hub nut + spokes + torus rim (embedded 0.04 onto brass valve stem!) */}
+        <mesh position={[0, L.wheel.y, 0]} castShadow>
+          <cylinderGeometry args={[0.065, 0.065, L.wheel.h, 16]} />
+          <meshStandardMaterial color={capColor} roughness={0.36} metalness={0.45} />
+        </mesh>
+        <mesh position={[0, L.wheel.y, 0]} rotation={[Math.PI / 2, 0, 0]} castShadow>
           <torusGeometry args={[0.19, 0.032, 10, 24]} />
           <meshStandardMaterial color={capColor} roughness={0.38} metalness={0.42} />
         </mesh>
-        <mesh position={[0, 2.68, 0]}>
-          <boxGeometry args={[0.36, 0.035, 0.04]} />
+        <mesh position={[0, L.wheel.y, 0]}>
+          <boxGeometry args={[0.36, 0.036, 0.042]} />
           <meshStandardMaterial color={capColor} roughness={0.38} metalness={0.42} />
         </mesh>
-        <mesh position={[0, 2.68, 0]}>
-          <boxGeometry args={[0.04, 0.035, 0.36]} />
+        <mesh position={[0, L.wheel.y, 0]}>
+          <boxGeometry args={[0.042, 0.036, 0.36]} />
           <meshStandardMaterial color={capColor} roughness={0.38} metalness={0.42} />
         </mesh>
-        {/* Curved front stencil label */}
-        <mesh position={[0, 1.02, 0]} rotation={[0, -Math.PI * 0.56, 0]}>
-          <cylinderGeometry args={[0.472, 0.472, 0.68, 32, 1, true, 0, Math.PI * 1.12]} />
+        {/* Crisp 100% opaque curved front stencil label */}
+        <mesh position={[0, L.body.y + 0.03, 0]} rotation={[0, -Math.PI * 0.56, 0]} renderOrder={3}>
+          <cylinderGeometry args={[0.474, 0.474, 0.68, 32, 1, true, 0, Math.PI * 1.12]} />
           <meshStandardMaterial
             map={labelTexture}
             roughness={0.44}
@@ -437,37 +842,38 @@ const LabContainer3D: React.FC<{
     );
   }
 
-  // Default: powder_tub (wide matte HDPE chemical drum/tub)
+  // powder_tub (wide matte HDPE chemical drum/tub)
+  const L = POWDER_TUB_LAYOUT;
   return (
-    <group position={[-1.12, 0, 0]} rotation={[0, 0.22, 0]}>
+    <group key={groupKey} position={[-1.12, 0, 0]} rotation={[0, 0.22, 0]}>
       {/* Base foot bevel */}
-      <mesh position={[0, 0.06, 0]} castShadow receiveShadow>
-        <cylinderGeometry args={[0.68, 0.65, 0.12, 32]} />
-        <meshStandardMaterial color={containerColor} roughness={0.62} metalness={0.05} />
+      <mesh position={[0, L.base.y, 0]} castShadow receiveShadow>
+        <cylinderGeometry args={[0.68, 0.65, L.base.h, 32]} />
+        <meshStandardMaterial color={bodyHex} roughness={0.6} metalness={0.06} />
       </mesh>
-      {/* Main HDPE chemical tub */}
-      <mesh position={[0, 0.72, 0]} castShadow receiveShadow>
-        <cylinderGeometry args={[0.7, 0.69, 1.24, 32]} />
-        <meshStandardMaterial color={containerColor} roughness={0.58} metalness={0.05} />
+      {/* Main HDPE chemical tub (embedded 0.04 into base) */}
+      <mesh position={[0, L.body.y, 0]} castShadow receiveShadow>
+        <cylinderGeometry args={[0.7, 0.69, L.body.h, 32]} />
+        <meshStandardMaterial color={bodyHex} roughness={0.55} metalness={0.06} />
       </mesh>
-      {/* Accent safety collar band */}
-      <mesh position={[0, 1.32, 0]}>
-        <cylinderGeometry args={[0.72, 0.72, 0.065, 32]} />
-        <meshStandardMaterial color={labelAccent} roughness={0.42} metalness={0.12} />
+      {/* Accent safety tamper-seal collar */}
+      <mesh position={[0, L.collar.y, 0]}>
+        <cylinderGeometry args={[0.725, 0.725, L.collar.h, 32]} />
+        <meshStandardMaterial color={labelAccent} roughness={0.4} metalness={0.14} />
       </mesh>
-      {/* Wide-mouth ribbed screw lid */}
-      <mesh position={[0, 1.48, 0]} castShadow>
-        <cylinderGeometry args={[0.73, 0.73, 0.26, 28]} />
-        <meshStandardMaterial color={capColor} roughness={0.46} metalness={0.12} />
+      {/* Wide-mouth ribbed screw lid (embedded 0.05 down onto tub body & collar) */}
+      <mesh position={[0, L.lid.y, 0]} castShadow>
+        <cylinderGeometry args={[0.735, 0.735, L.lid.h, 28]} />
+        <meshStandardMaterial color={capColor} roughness={0.44} metalness={0.14} />
       </mesh>
-      {/* Lid top recessed rim */}
-      <mesh position={[0, 1.62, 0]}>
-        <cylinderGeometry args={[0.65, 0.69, 0.04, 28]} />
-        <meshStandardMaterial color={capColor} roughness={0.42} metalness={0.16} />
+      {/* Lid top raised grip cap (embedded 0.04 into lid) */}
+      <mesh position={[0, L.rim.y, 0]}>
+        <cylinderGeometry args={[0.64, 0.69, L.rim.h, 28]} />
+        <meshStandardMaterial color={capColor} roughness={0.4} metalness={0.18} />
       </mesh>
-      {/* Curved front reagent label */}
-      <mesh position={[0, 0.72, 0]} rotation={[0, -Math.PI * 0.5, 0]}>
-        <cylinderGeometry args={[0.712, 0.712, 0.76, 32, 1, true, 0, Math.PI]} />
+      {/* Crisp 100% opaque curved front reagent label */}
+      <mesh position={[0, L.body.y, 0]} rotation={[0, -Math.PI * 0.5, 0]} renderOrder={3}>
+        <cylinderGeometry args={[0.714, 0.714, 0.76, 32, 1, true, 0, Math.PI]} />
         <meshStandardMaterial
           map={labelTexture}
           roughness={0.42}

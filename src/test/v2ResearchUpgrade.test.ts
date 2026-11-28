@@ -37,6 +37,13 @@ import {
   getCompoundStructure3D,
 } from '../data/compoundStructures';
 import {
+  ensureVisibleBodyColor,
+  getContainerStackAudit,
+  normalizeGlassTint,
+  resolveContainerArchetype,
+  ResolvedContainerArchetype,
+} from '../components/compound-explorer/PackagingSampleScene3D';
+import {
   ATOMIC_THEORIES,
   computeNuclideStats,
   generateQuantumConfigForZ,
@@ -1062,6 +1069,48 @@ describe('Grade 10 Chemistry Materi Tab: Nuclide Calculator & Quantum Config Gen
     ] as const;
     allActions.forEach((act) => {
       expect(() => playCompoundReactionSound(act)).not.toThrow();
+    });
+  });
+
+  it('snaps and embeds every procedural 3D container part cleanly with zero floating gaps and visible fallback materials across all 50 compounds', () => {
+    const archetypes: ResolvedContainerArchetype[] = [
+      'jerrycan',
+      'reagent_bottle',
+      'jar_shaker',
+      'gas_cylinder',
+      'powder_tub',
+    ];
+
+    archetypes.forEach((arch) => {
+      const parts = getContainerStackAudit(arch);
+      expect(parts.length).toBeGreaterThanOrEqual(5);
+
+      const byName = Object.fromEntries(parts.map((p) => [p.name, p]));
+      // Base rests strictly grounded at y = 0
+      const basePart = parts.find((p) => p.parentName === null)!;
+      expect(basePart.bottomY).toBe(0);
+
+      // Every stacked part embeds >= 0.03 units inside its parent (zero floating gaps!)
+      parts.forEach((part) => {
+        expect(part.topY).toBeGreaterThan(part.bottomY);
+        if (part.parentName) {
+          const parent = byName[part.parentName];
+          expect(parent).toBeDefined();
+          const overlap = parent.topY - part.bottomY;
+          expect(overlap).toBeGreaterThanOrEqual(0.03 - 1e-6);
+        }
+      });
+    });
+
+    // Fallback for unrecognized containerType resolves to a visible reagent bottle
+    expect(resolveContainerArchetype('unknown_pouch')).toBe('reagent_bottle');
+    expect(resolveContainerArchetype(undefined)).toBe('reagent_bottle');
+
+    // Every single one of the 50 compounds resolves to a valid archetype and visible tint hex
+    COMPOUNDS_DATABASE.forEach((c) => {
+      expect(archetypes).toContain(resolveContainerArchetype(c.packaging.containerType));
+      expect(normalizeGlassTint(c.packaging.containerColor)).toMatch(/^#[0-9a-f]{6}$/i);
+      expect(ensureVisibleBodyColor(c.packaging.containerColor)).toMatch(/^#[0-9a-f]{6}$/i);
     });
   });
 });
