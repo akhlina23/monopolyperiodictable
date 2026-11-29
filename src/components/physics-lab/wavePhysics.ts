@@ -1,12 +1,14 @@
 /**
  * Real-Time 2D Finite-Difference Wave Equation Solver & Doppler / Mach Shockwave Engine.
  * Supports:
- *  - Double-Slit Interference (Interferensi Celah Ganda Young)
- *  - Two-Point Coherent Interference (Sumber Ganda)
+ *  - Double-Slit Interference (Interferensi Celah Ganda Young) with adjustable d, a, λ & screen intensity
+ *  - Two-Point Coherent Interference (Sumber Ganda) with adjustable separation & phase offset Δφ
  *  - Moving Source Doppler Effect & Supersonic Mach Cone (Mach 0 – 1.8)
+ *  - Diffraction & Standing Wave Harmonics (n = 1..6, Fixed/Free Ends, Nodes & Antinodes)
  */
 
-export type WaveLabMode = 'double_slit' | 'two_point' | 'doppler';
+export type WaveLabMode = 'double_slit' | 'two_point' | 'doppler' | 'standing';
+export type StandingBoundaryEnd = 'fixed' | 'free';
 
 export interface WaveModeSpec {
   id: WaveLabMode;
@@ -18,19 +20,57 @@ export const WAVE_MODES: WaveModeSpec[] = [
   {
     id: 'double_slit',
     label: 'Interferensi Celah Ganda',
-    subtitle: 'Gelombang bidang melewati 2 celah membentuk pita konstruktif & destruktif',
+    subtitle: 'Celah ganda Young (jarak d, lebar celah a, λ) + grafik layar intensitas',
   },
   {
     id: 'two_point',
     label: 'Sumber Ganda (2-Point)',
-    subtitle: 'Dua sumber koheren sefase menghasilkan garis nodal hiperbolik',
+    subtitle: 'Dua sumber koheren dengan kontrol jarak pisah & beda fase Δφ',
   },
   {
     id: 'doppler',
     label: 'Efek Doppler & Sonic Boom',
-    subtitle: 'Sumber bergerak Mach 0 – 1.8 dengan kompresi muka gelombang & kerucut Mach',
+    subtitle: 'Sumber bergerak Mach 0 – 1.8, probe mikrofon & kerucut Mach',
+  },
+  {
+    id: 'standing',
+    label: 'Difraksi & Gelombang Berdiri',
+    subtitle: 'Harmonik n = 1..6, ujung tetap/bebas, penanda Simpul (Node) & Perut (Antinode)',
   },
 ];
+
+export interface WaveSolverConfig {
+  /** Half-distance between the two slits in grid cells (5..20) */
+  slitHalfSpacing: number;
+  /** Half-width of each slit opening in grid cells (1..5) */
+  slitHalfWidth: number;
+  /** Half-separation of two-point coherent sources in grid cells (5..20) */
+  twoPointHalfSep: number;
+  /** Phase offset between upper and lower point sources in degrees (0..360) */
+  phaseOffsetDeg: number;
+  /** Harmonic mode n = 1..6 for standing waves */
+  standingHarmonicN: number;
+  /** Fixed-fixed vs fixed-free end for standing waves */
+  standingEnd: StandingBoundaryEnd;
+}
+
+export const DEFAULT_WAVE_SOLVER_CONFIG: WaveSolverConfig = {
+  slitHalfSpacing: 10,
+  slitHalfWidth: 2,
+  twoPointHalfSep: 10,
+  phaseOffsetDeg: 0,
+  standingHarmonicN: 3,
+  standingEnd: 'fixed',
+};
+
+export interface StandingWaveProfile {
+  samples: Array<{ u: number; y: number; envPos: number; envNeg: number }>;
+  nodesU: number[];
+  antinodesU: number[];
+  wavelengthRatio: number;
+  harmonicN: number;
+  endMode: StandingBoundaryEnd;
+}
 
 export interface WaveTelemetry {
   sourceFreqHz: number;
@@ -58,8 +98,11 @@ export class WaveTank2DSolver {
   curr: Float32Array;
   next: Float32Array;
   wall: Uint8Array;
+  /** Smoothed intensity envelope along right screen for Double-Slit Young */
+  screenIntensity: Float32Array;
 
   mode: WaveLabMode = 'double_slit';
+  config: WaveSolverConfig = { ...DEFAULT_WAVE_SOLVER_CONFIG };
   time = 0;
   /** Moving source normalized coordinates in [0..1] for Doppler mode */
   sourceU = 0.18;
@@ -74,6 +117,7 @@ export class WaveTank2DSolver {
     this.curr = new Float32Array(n);
     this.next = new Float32Array(n);
     this.wall = new Uint8Array(n);
+    this.screenIntensity = new Float32Array(this.height);
     this.setMode(initialMode);
   }
 
@@ -83,10 +127,25 @@ export class WaveTank2DSolver {
     this.rebuildWalls();
   }
 
+  configure(patch: Partial<WaveSolverConfig>): void {
+    const prevSlitSpacing = this.config.slitHalfSpacing;
+    const prevSlitWidth = this.config.slitHalfWidth;
+    this.config = { ...this.config, ...patch };
+    if (
+      this.mode === 'double_slit' &&
+      (this.config.slitHalfSpacing !== prevSlitSpacing ||
+        this.config.slitHalfWidth !== prevSlitWidth)
+    ) {
+      this.rebuildWalls();
+      this.screenIntensity.fill(0);
+    }
+  }
+
   resetField(): void {
     this.prev.fill(0);
     this.curr.fill(0);
     this.next.fill(0);
+    this.screenIntensity.fill(0);
     this.oscilloscope.fill(0);
     this.oscCursor = 0;
     this.time = 0;
@@ -98,11 +157,11 @@ export class WaveTank2DSolver {
     this.wall.fill(0);
     if (this.mode !== 'double_slit') return;
 
-    // Vertical double-slit barrier at x = 34..35 with two crisp 5-cell slits
+    // Vertical double-slit barrier at x = 34..35 with configurable slit spacing & width
     const wallX = 34;
     const centerY = Math.floor(this.height / 2);
-    const slitOffset = 10;
-    const slitHalfW = 2;
+    const slitOffset = Math.max(4, Math.min(22, Math.round(this.config.slitHalfSpacing)));
+    const slitHalfW = Math.max(1, Math.min(5, Math.round(this.config.slitHalfWidth)));
 
     for (let y = 2; y < this.height - 2; y++) {
       const inUpperSlit = Math.abs(y - (centerY - slitOffset)) <= slitHalfW;
@@ -128,12 +187,38 @@ export class WaveTank2DSolver {
     const W = this.width;
     const H = this.height;
     const c2 = C_GRID * C_GRID;
-    // Base damping factor near 0.996 -> stronger user damping up to 0.96
     const dampMul = Math.max(0.955, 0.9985 - damping * 0.032);
-    // Map 100..900 Hz into visually crisp angular wave speed
     const omega = 0.22 + ((frequencyHz - 100) / 800) * 0.48;
 
     let latestProbeVal = 0;
+
+    if (this.mode === 'standing') {
+      // Exact resonant 2D cavity standing-wave heightfield for crisp 2D & 3D harmonic visualization
+      const n = Math.max(1, Math.min(6, Math.round(this.config.standingHarmonicN)));
+      const endMode = this.config.standingEnd;
+      const kx = endMode === 'fixed' ? n * Math.PI : (n - 0.5) * Math.PI;
+      for (let s = 0; s < substeps; s++) {
+        this.time += 1.0;
+      }
+      const phase = Math.cos(this.time * omega * 0.55);
+      for (let y = 0; y < H; y++) {
+        const vNorm = y / (H - 1);
+        const transEnv = Math.sin(Math.PI * vNorm); // smooth transverse envelope
+        const row = y * W;
+        for (let x = 0; x < W; x++) {
+          const uNorm = x / (W - 1);
+          const val = 1.45 * Math.sin(kx * uNorm) * (0.28 + 0.72 * transEnv) * phase;
+          this.prev[row + x] = this.curr[row + x];
+          this.curr[row + x] = val;
+        }
+      }
+      const px = Math.max(1, Math.min(W - 2, Math.round(probeU * (W - 1))));
+      const py = Math.max(1, Math.min(H - 2, Math.round(probeV * (H - 1))));
+      latestProbeVal = this.curr[py * W + px];
+      this.oscilloscope[this.oscCursor] = latestProbeVal;
+      this.oscCursor = (this.oscCursor + 1) % this.oscilloscope.length;
+      return latestProbeVal;
+    }
 
     for (let s = 0; s < substeps; s++) {
       this.time += 1.0;
@@ -144,7 +229,6 @@ export class WaveTank2DSolver {
         this.sourceU += vxCells / W;
         if (this.sourceU > 0.9) {
           this.sourceU = 0.1;
-          // Softly damp old wakes on wrap-around so new pass is crystal clear
           for (let i = 0; i < this.curr.length; i++) {
             this.curr[i] *= 0.28;
             this.prev[i] *= 0.28;
@@ -169,7 +253,6 @@ export class WaveTank2DSolver {
             this.curr[idx + W] -
             4 * this.curr[idx];
 
-          // Sponge absorption in 6-cell perimeter prevents ugly artificial box reflections
           const edgeDist = Math.min(x, W - 1 - x, edgeY);
           const sponge = edgeDist < 6 ? 0.84 + (edgeDist / 6) * 0.155 : 1.0;
 
@@ -183,7 +266,6 @@ export class WaveTank2DSolver {
       // 2. Inject wave source(s)
       const amp = Math.sin(this.time * omega);
       if (this.mode === 'double_slit') {
-        // Plane wave generator bar on the left side (x = 9)
         for (let y = 8; y < H - 8; y++) {
           this.next[y * W + 9] = amp * 1.15;
           this.next[y * W + 10] = amp * 0.85;
@@ -191,11 +273,12 @@ export class WaveTank2DSolver {
       } else if (this.mode === 'two_point') {
         const sx = Math.floor(W * 0.28);
         const cy = Math.floor(H * 0.5);
-        const sep = 10;
+        const sep = Math.max(4, Math.min(22, Math.round(this.config.twoPointHalfSep)));
+        const phaseRad = (this.config.phaseOffsetDeg * Math.PI) / 180;
+        const amp2 = Math.sin(this.time * omega + phaseRad);
         this.injectGaussianSource(sx, cy - sep, amp * 1.75);
-        this.injectGaussianSource(sx, cy + sep, amp * 1.75);
+        this.injectGaussianSource(sx, cy + sep, amp2 * 1.75);
       } else {
-        // Doppler moving source
         const sx = Math.max(4, Math.min(W - 5, this.sourceU * W));
         const sy = this.sourceV * H;
         this.injectGaussianSource(sx, sy, amp * 1.9);
@@ -206,6 +289,16 @@ export class WaveTank2DSolver {
       this.prev = this.curr;
       this.curr = this.next;
       this.next = tmp;
+
+      // 4. Accumulate right-side screen intensity envelope for Double-Slit Young
+      if (this.mode === 'double_slit') {
+        const screenX = W - 11;
+        for (let y = 2; y < H - 2; y++) {
+          const val = this.curr[y * W + screenX];
+          const energy = val * val;
+          this.screenIntensity[y] = this.screenIntensity[y] * 0.94 + energy * 0.06;
+        }
+      }
 
       // Sample microphone probe value
       const px = Math.max(1, Math.min(W - 2, Math.round(probeU * (W - 1))));
@@ -236,6 +329,18 @@ export class WaveTank2DSolver {
     }
   }
 
+  getScreenIntensityNormalized(): number[] {
+    let maxI = 0.001;
+    for (let y = 0; y < this.height; y++) {
+      if (this.screenIntensity[y] > maxI) maxI = this.screenIntensity[y];
+    }
+    const out: number[] = new Array(this.height);
+    for (let y = 0; y < this.height; y++) {
+      out[y] = Math.min(1, this.screenIntensity[y] / maxI);
+    }
+    return out;
+  }
+
   getOrderedOscilloscope(): number[] {
     const out: number[] = new Array(this.oscilloscope.length);
     const len = this.oscilloscope.length;
@@ -244,6 +349,64 @@ export class WaveTank2DSolver {
     }
     return out;
   }
+}
+
+/**
+ * Compute exact 1D standing wave harmonic displacement, envelope, nodes (Simpul), and antinodes (Perut).
+ */
+export function computeStandingWaveProfile(
+  harmonicN: number,
+  endMode: StandingBoundaryEnd,
+  timeSec: number,
+  sampleCount = 120
+): StandingWaveProfile {
+  const n = Math.max(1, Math.min(6, Math.round(harmonicN)));
+  const k = endMode === 'fixed' ? n * Math.PI : (n - 0.5) * Math.PI;
+  const phase = Math.cos(timeSec * (2.6 + n * 0.55));
+  const samples: Array<{ u: number; y: number; envPos: number; envNeg: number }> = [];
+
+  for (let i = 0; i <= sampleCount; i++) {
+    const u = i / sampleCount;
+    const spatial = Math.sin(k * u);
+    samples.push({
+      u,
+      y: spatial * phase,
+      envPos: Math.abs(spatial),
+      envNeg: -Math.abs(spatial),
+    });
+  }
+
+  const nodesU: number[] = [];
+  const antinodesU: number[] = [];
+
+  if (endMode === 'fixed') {
+    for (let m = 0; m <= n; m++) {
+      nodesU.push(m / n);
+    }
+    for (let m = 0; m < n; m++) {
+      antinodesU.push((m + 0.5) / n);
+    }
+  } else {
+    // Fixed at u=0, Free at u=1: sin((n - 0.5) * pi * u)
+    const denom = n - 0.5;
+    for (let m = 0; m < n; m++) {
+      nodesU.push(m / denom);
+    }
+    for (let m = 0; m < n; m++) {
+      antinodesU.push((m + 0.5) / denom);
+    }
+  }
+
+  const wavelengthRatio = endMode === 'fixed' ? 2 / n : 4 / (2 * n - 1);
+
+  return {
+    samples,
+    nodesU,
+    antinodesU,
+    wavelengthRatio,
+    harmonicN: n,
+    endMode,
+  };
 }
 
 /**
@@ -261,6 +424,9 @@ export function computeDopplerTelemetry(
 ): WaveTelemetry {
   const wavelengthCm = (SPEED_OF_SOUND_MS / Math.max(20, sourceFreqHz)) * 100;
   if (mode !== 'doppler') {
+    let regimeLabel = 'Interferensi Young';
+    if (mode === 'two_point') regimeLabel = 'Interferensi 2-Sumber';
+    else if (mode === 'standing') regimeLabel = 'Gelombang Berdiri Harmonik';
     return {
       sourceFreqHz,
       observedFreqHz: sourceFreqHz,
@@ -270,14 +436,13 @@ export function computeDopplerTelemetry(
       isSupersonic: false,
       probeAmplitude,
       wavelengthCm,
-      regimeLabel: mode === 'double_slit' ? 'Interferensi Young' : 'Interferensi 2-Sumber',
+      regimeLabel,
     };
   }
 
   const dx = probeU - sourceU;
   const dy = probeV - sourceV;
   const dist = Math.max(0.02, Math.hypot(dx, dy));
-  // Cosine of angle between source velocity (+X) and line-of-sight to microphone probe
   const cosTheta = dx / dist;
   const denom = 1 - machNumber * cosTheta;
 

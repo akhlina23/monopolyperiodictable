@@ -3,6 +3,7 @@ import { Loader2 } from 'lucide-react';
 import { GameWorkspace } from './components/GameWorkspace';
 import { HomeScreen, SavedSessionSummary } from './components/HomeScreen';
 import { PhysicsLabHub } from './components/physics-lab/PhysicsLabHub';
+import { FunctionWarsGame } from './components/math-lab/FunctionWarsGame';
 import { GalaxyBackground } from './components/ui/GalaxyBackground';
 import { GlobalNavbar } from './components/ui/GlobalNavbar';
 import { AISettingsModal } from './components/ai/AISettingsModal';
@@ -267,6 +268,8 @@ export function App() {
             onHeavy3DChange={setPhysicsHeavy3D}
           />
         )}
+
+        {activeTab === 'math' && <FunctionWarsGame />}
 
         {activeTab === 'monopoly' && (
           <GameWorkspace

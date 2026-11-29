@@ -13,13 +13,18 @@ import { PhysicsModuleId } from '../../types/hub';
 import { Point2D } from './windTunnel2DSolver';
 import { WindTunnel2D } from './WindTunnel2D';
 import { WindTunnel3D } from './WindTunnel3D';
-import { OpticsLabView } from './OpticsLabView';
+import { OpticsLabView, OpticsViewMode } from './OpticsLabView';
 import { GravityLabView } from './GravityLabView';
 import { WaveTankLabView } from './WaveTankLabView';
 import { ElectromagnetismLabView } from './ElectromagnetismLabView';
 import { MechanicsLabView } from './MechanicsLabView';
 import { ThermodynamicsLabView } from './ThermodynamicsLabView';
 import { PhysicsTheoryPanel } from './PhysicsTheoryPanel';
+import {
+  DEFAULT_WARP_PARAMS,
+  GravityLabSubMode,
+  WarpSimParams,
+} from './warpCosmologyPhysics';
 
 export interface PhysicsLabHubProps {
   initialModuleId?: PhysicsModuleId;
@@ -50,7 +55,7 @@ const ACTIVE_PHYSICS_MODULES: ActivePhysicsModuleMeta[] = [
   {
     id: 'optics',
     title: 'Optics & Laser Bench',
-    subtitle: 'Dispersi Prisma · Lensa · TIR',
+    subtitle: 'Prisma · Lensa · Laser Maze',
     accentHex: '#38BDF8',
     activeCardClass:
       'bg-[#0284C7]/24 border-[#38BDF8]/75 shadow-[0_8px_24px_rgba(56,189,248,0.28)]',
@@ -67,8 +72,8 @@ const ACTIVE_PHYSICS_MODULES: ActivePhysicsModuleMeta[] = [
   },
   {
     id: 'waves',
-    title: 'Wave Tank & Doppler',
-    subtitle: 'Celah Ganda · Sonic Boom',
+    title: 'Wave & Ocean Hydrodynamics',
+    subtitle: 'Rogue Wave · Tsunami · Doppler',
     accentHex: '#2DD4BF',
     activeCardClass:
       'bg-[#0D9488]/24 border-[#2DD4BF]/75 shadow-[0_8px_24px_rgba(45,212,191,0.28)]',
@@ -111,12 +116,18 @@ export const PhysicsLabHub: React.FC<PhysicsLabHubProps> = ({
 }) => {
   const [activeModule, setActiveModule] = useState<PhysicsModuleId>(initialModuleId);
   const [windTunnelMode, setWindTunnelMode] = useState<'2d' | '3d'>(initialWindTunnelMode);
-  const [opticsMode, setOpticsMode] = useState<'2d' | '3d'>('2d');
+  const [opticsMode, setOpticsMode] = useState<OpticsViewMode>('2d');
   const [gravityMode, setGravityMode] = useState<'2d' | '3d'>('3d');
-  const [wavesMode, setWavesMode] = useState<'2d' | '3d'>('2d');
+  const [gravitySubMode, setGravitySubMode] = useState<GravityLabSubMode>('orbit');
+  const [warpParams, setWarpParams] = useState<WarpSimParams>(DEFAULT_WARP_PARAMS);
+  const [wavesMode, setWavesMode] = useState<'2d' | '3d'>('3d');
   const [emMode, setEmMode] = useState<'2d' | '3d'>('2d');
   const [mechanicsMode, setMechanicsMode] = useState<'2d' | '3d'>('2d');
   const [thermoMode, setThermoMode] = useState<'2d' | '3d'>('2d');
+
+  const handleWarpParamsChange = useCallback((patch: Partial<WarpSimParams>) => {
+    setWarpParams((prev) => ({ ...prev, ...patch }));
+  }, []);
 
   // Shared Wind Tunnel environment state bridging 2D CFD grid and 3D WebGL chamber
   const [windSpeedMs, setWindSpeedMs] = useState<number>(45);
@@ -143,7 +154,7 @@ export const PhysicsLabHub: React.FC<PhysicsLabHubProps> = ({
     const isAny3DActive =
       (activeModule === 'wind-tunnel' && windTunnelMode === '3d') ||
       (activeModule === 'optics' && opticsMode === '3d') ||
-      (activeModule === 'gravity' && gravityMode === '3d') ||
+      (activeModule === 'gravity' && (gravityMode === '3d' || gravitySubMode !== 'orbit')) ||
       (activeModule === 'waves' && wavesMode === '3d') ||
       (activeModule === 'electromagnetism' && emMode === '3d') ||
       (activeModule === 'mechanics' && mechanicsMode === '3d') ||
@@ -155,6 +166,7 @@ export const PhysicsLabHub: React.FC<PhysicsLabHubProps> = ({
     windTunnelMode,
     opticsMode,
     gravityMode,
+    gravitySubMode,
     wavesMode,
     emMode,
     mechanicsMode,
@@ -315,7 +327,14 @@ export const PhysicsLabHub: React.FC<PhysicsLabHubProps> = ({
 
       {/* ACTIVE MODULE 3: 2D & 3D Gravity & Spacetime Lab */}
       {activeModule === 'gravity' && (
-        <GravityLabView viewMode={gravityMode} onViewModeChange={setGravityMode} />
+        <GravityLabView
+          viewMode={gravityMode}
+          onViewModeChange={setGravityMode}
+          subMode={gravitySubMode}
+          onSubModeChange={setGravitySubMode}
+          warpParams={warpParams}
+          onWarpParamsChange={handleWarpParamsChange}
+        />
       )}
 
       {/* ACTIVE MODULE 4: 2D & 3D Wave Tank & Doppler Lab */}
@@ -339,7 +358,11 @@ export const PhysicsLabHub: React.FC<PhysicsLabHubProps> = ({
       )}
 
       {/* Rich Educational Reference Deck for Every Active Physics Lab Module */}
-      <PhysicsTheoryPanel moduleId={activeModule} />
+      <PhysicsTheoryPanel
+        moduleId={activeModule}
+        warpParams={warpParams}
+        onWarpParamsChange={handleWarpParamsChange}
+      />
     </div>
   );
 };

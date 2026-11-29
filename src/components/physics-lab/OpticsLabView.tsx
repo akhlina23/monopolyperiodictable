@@ -4,6 +4,7 @@ import {
   Compass,
   Eye,
   Plus,
+  Puzzle,
   RotateCcw,
   Sparkles,
   Trash2,
@@ -22,10 +23,13 @@ import {
 } from './opticsPhysics';
 import { OpticsBench2D } from './OpticsBench2D';
 import { OpticsBench3D } from './OpticsBench3D';
+import { LaserMazePuzzle } from './LaserMazePuzzle';
+
+export type OpticsViewMode = '2d' | '3d' | 'maze';
 
 export interface OpticsLabViewProps {
-  viewMode: '2d' | '3d';
-  onViewModeChange: (mode: '2d' | '3d') => void;
+  viewMode: OpticsViewMode;
+  onViewModeChange: (mode: OpticsViewMode) => void;
 }
 
 const ELEMENT_ADD_OPTIONS: Array<{ kind: OpticalElementKind; label: string }> = [
@@ -190,7 +194,9 @@ export const OpticsLabView: React.FC<OpticsLabViewProps> = ({
           <p className="text-xs text-[#94A3B8]">
             {viewMode === '2d'
               ? 'Ray-tracing optik real-time 2D dengan busur derajat, garis normal, dispersi pelangi Cauchy, dan elemen optik interaktif.'
-              : 'Meja optik 3D WebGL dengan prisma & lensa kaca transparan, cermin reflektif, dudukan mekanis presisi, dan berkas laser volumetrik.'}
+              : viewMode === '3d'
+                ? 'Meja optik 3D WebGL dengan prisma & lensa kaca transparan, cermin reflektif, dudukan mekanis presisi, dan berkas laser volumetrik.'
+                : 'Labirin Cermin & Laser Puzzle acak prosedural (Mudah 8×6, Sedang 10×8, Sulit 10×8): susun pantulan cermin atau tebak pintu keluar laser!'}
           </p>
         </div>
 
@@ -219,11 +225,27 @@ export const OpticsLabView: React.FC<OpticsLabViewProps> = ({
             <Box className="w-3.5 h-3.5" />
             <span>3D Mode</span>
           </button>
+          <button
+            type="button"
+            onClick={() => onViewModeChange('maze')}
+            className={`px-3.5 py-1.5 rounded-lg flex items-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap ${
+              viewMode === 'maze'
+                ? 'bg-[#10B981] text-slate-950 font-bold shadow-[0_4px_14px_rgba(16,185,129,0.4)]'
+                : 'text-[#94A3B8] hover:text-white'
+            }`}
+          >
+            <Puzzle className="w-3.5 h-3.5" />
+            <span>Laser Maze</span>
+          </button>
         </div>
       </div>
 
-      {/* Preset Selector & Add Element Toolbar */}
-      <div className="flex flex-wrap items-center justify-between gap-2.5">
+      {viewMode === 'maze' ? (
+        <LaserMazePuzzle />
+      ) : (
+        <>
+          {/* Preset Selector & Add Element Toolbar */}
+          <div className="flex flex-wrap items-center justify-between gap-2.5">
         <div className="flex flex-wrap items-center gap-1.5">
           {OPTICS_PRESETS.map((preset) => {
             const active = activePreset === preset.id;
@@ -684,6 +706,8 @@ export const OpticsLabView: React.FC<OpticsLabViewProps> = ({
           )}
         </div>
       </div>
+        </>
+      )}
     </section>
   );
 };

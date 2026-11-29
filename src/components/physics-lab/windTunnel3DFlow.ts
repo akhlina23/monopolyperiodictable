@@ -6,6 +6,10 @@ import {
   sampleCfdVelocityRgb,
 } from './cfdColorMap';
 
+export type StreamlineRakeMode3D = 'full' | 'front_wing' | 'roof_canopy' | 'underbody';
+export type SlicePlaneAxis3D = 'centerline_z' | 'wake_x' | 'horizontal_y' | 'off';
+export type SliceFieldMode3D = 'pressure' | 'velocity' | 'thermal';
+
 export interface RibbonMeta3D {
   mesh: THREE.Mesh;
   points: THREE.Vector3[];
@@ -29,10 +33,34 @@ export interface PressureCloudMeta3D {
   texture: THREE.Texture;
 }
 
+export interface CfdSlicePlaneHandle {
+  group: THREE.Group;
+  planeMesh: THREE.Mesh;
+  borderLine: THREE.LineLoop;
+  texture: THREE.DataTexture;
+  material: THREE.MeshBasicMaterial;
+  currentAxis: SlicePlaneAxis3D;
+  currentNormPos: number;
+  currentFieldMode: SliceFieldMode3D;
+  updateSlice: (
+    axis: SlicePlaneAxis3D,
+    normPos: number,
+    fieldMode: SliceFieldMode3D,
+    windSpeedMs?: number
+  ) => void;
+  dispose: () => void;
+}
+
 export interface BvhFlowFieldBuildResult {
   streamlineGroup: THREE.Group;
+  vortexGroup: THREE.Group;
   ribbons: RibbonMeta3D[];
   pressureCloud: PressureCloudMeta3D;
+  slicePlane: CfdSlicePlaneHandle;
+  filamentMaterial: THREE.ShaderMaterial;
+  vortexMaterial: THREE.ShaderMaterial;
+  filamentCount: number;
+  vortexCount: number;
   triangleCount: number;
   deflectedStreamCount: number;
   frontalHitRatio: number;
@@ -40,6 +68,7 @@ export interface BvhFlowFieldBuildResult {
   estimatedCl: number;
   frontalAreaM2: number;
   minClearanceToMesh: number;
+  dispose: () => void;
 }
 
 export interface BvhFlowBuildOptions {
@@ -51,6 +80,11 @@ export interface BvhFlowBuildOptions {
   hasWingedVortices: boolean;
   groundEffect: number;
   streamlineColorMode?: 'velocity' | 'pressure' | 'thermal';
+  rakeMode?: StreamlineRakeMode3D;
+  initialSliceAxis?: SlicePlaneAxis3D;
+  initialSlicePosition?: number;
+  initialSliceFieldMode?: SliceFieldMode3D;
+  windSpeedMs?: number;
 }
 
 interface MergedBvhCollider {
@@ -76,7 +110,7 @@ const _hitTarget: HitPointInfo = {
 /**
  * Merges all visible solid meshes of any 3D model (procedural or uploaded GLB/OBJ/STL)
  * into a single world-space BufferGeometry and builds a SAH MeshBVH for ultra-fast
- * closest-point contour queries & RK4 streamline wrapping.
+ * closest-point contour queries, RK4 streamline wrapping, and 2D-in-3D CFD slicing.
  */
 export function buildWorldSpaceMeshBVH(targetMeshes: THREE.Mesh[]): MergedBvhCollider | null {
   const positionChunks: Float32Array[] = [];
@@ -201,7 +235,7 @@ function evaluateFieldAtPoint(
   let distToMesh = 99;
   let hitSurface = false;
 
-  const influenceRadius = 0.78;
+  const influenceRadius = 0.88;
   const xMin = modelBox.min.x;
   const xMax = modelBox.max.x;
   const yMin = modelBox.min.y;
@@ -211,11 +245,11 @@ function evaluateFieldAtPoint(
   // 1. Exact three-mesh-bvh closest-point contour deflection & Bernoulli pressure/speed coupling
   if (
     collider &&
-    pos.x >= xMin - 1.15 &&
-    pos.x <= xMax + 1.05 &&
-    pos.y >= yMin - 0.9 &&
-    pos.y <= yMax + 0.95 &&
-    Math.abs(pos.z - center.z) <= halfZ + 0.95
+    pos.x >= xMin - 1.25 &&
+    pos.x <= xMax + 1.15 &&
+    pos.y >= yMin - 0.95 &&
+    pos.y <= yMax + 1.05 &&
+    Math.abs(pos.z - center.z) <= halfZ + 1.05
   ) {
     _hitTarget.distance = Infinity;
     _hitTarget.faceIndex = -1;
@@ -225,7 +259,7 @@ function evaluateFieldAtPoint(
       distToMesh = hit.distance;
       const prox = 1 - distToMesh / influenceRadius; // 0..1
       const w = prox * prox;
-      const wStrong = Math.pow(prox, 1.35);
+      const wStrong = Math.pow(prox, 1.32);
 
       // Blend outward radial vector (pos - hit.point) with triangle face normal for smooth continuous wrapping
       _radial.subVectors(pos, hit.point);
@@ -282,24 +316,24 @@ function evaluateFieldAtPoint(
       }
 
       // Physical Bernoulli Pressure (Cp) + Speed Coupling:
-      if (windward > 0.22) {
+      if (windward > 0.2) {
         // High-Pressure Stagnation Cushion (Red/Orange) ahead of nose, windshield, front wing, splitter
-        const stag = Math.min(1, (windward - 0.22) / 0.78) * wStrong;
-        speedRatio = Math.max(0.24, 1.0 - stag * 0.68);
-        cp = Math.min(1.0, cp + stag * 1.12);
+        const stag = Math.min(1, (windward - 0.2) / 0.8) * wStrong;
+        speedRatio = Math.max(0.22, 1.0 - stag * 0.7);
+        cp = Math.min(1.0, cp + stag * 1.15);
         thermal = Math.max(thermal, 0.3 + stag * 0.72);
       } else if (windward > -0.35) {
         // Tangential Acceleration over curved upper wings, roof, canopy, sidepods -> Low Pressure Suction (Blue/Cyan)
         const curvatureFactor = (1 - Math.abs(windward)) * wStrong;
-        const topBoost = _normalBlend.y > 0.2 ? 1.18 : 0.85;
-        speedRatio = Math.min(1.68, 1.0 + curvatureFactor * 0.64 * topBoost);
-        cp = Math.max(-1.0, cp - curvatureFactor * 0.82 * topBoost);
+        const topBoost = _normalBlend.y > 0.2 ? 1.2 : 0.86;
+        speedRatio = Math.min(1.68, 1.0 + curvatureFactor * 0.65 * topBoost);
+        cp = Math.max(-1.0, cp - curvatureFactor * 0.84 * topBoost);
         thermal = Math.max(thermal, 0.24 + curvatureFactor * 0.42);
       } else {
         // Leeward / rear suction base-pressure drop
         const lee = Math.min(1, (-windward - 0.35) / 0.65) * w;
-        speedRatio = Math.max(0.26, 1.0 - lee * 0.56);
-        cp = Math.max(-0.9, cp - lee * 0.58);
+        speedRatio = Math.max(0.24, 1.0 - lee * 0.58);
+        cp = Math.max(-0.92, cp - lee * 0.6);
         thermal = Math.max(thermal, 0.25 + lee * 0.46);
       }
     }
@@ -309,17 +343,20 @@ function evaluateFieldAtPoint(
   if (
     isGroundVehicle &&
     groundEffect > 0.04 &&
-    pos.x >= xMin - 0.15 &&
-    pos.x <= xMax + 0.55 &&
-    Math.abs(pos.z - center.z) <= halfZ * 0.92 &&
-    pos.y <= Math.max(0.26, yMin + 0.28)
+    pos.x >= xMin - 0.18 &&
+    pos.x <= xMax + 0.6 &&
+    Math.abs(pos.z - center.z) <= halfZ * 0.94 &&
+    pos.y <= Math.max(0.28, yMin + 0.3)
   ) {
     const xFrac = (pos.x - xMin) / Math.max(0.2, xMax - xMin);
-    const bell = xFrac > 0.82 ? Math.max(0.3, 1 - (xFrac - 0.82) * 1.5) : 0.6 + 0.4 * Math.sin(Math.min(1, Math.max(0, xFrac)) * Math.PI);
+    const bell =
+      xFrac > 0.82
+        ? Math.max(0.3, 1 - (xFrac - 0.82) * 1.5)
+        : 0.6 + 0.4 * Math.sin(Math.min(1, Math.max(0, xFrac)) * Math.PI);
     const venturi = groundEffect * bell;
-    vx = Math.max(vx, 1.0 + venturi * 0.52);
-    speedRatio = Math.max(speedRatio, Math.min(1.68, 1.16 + venturi * 0.5));
-    cp = Math.min(cp, -0.42 - venturi * 0.78);
+    vx = Math.max(vx, 1.0 + venturi * 0.54);
+    speedRatio = Math.max(speedRatio, Math.min(1.68, 1.18 + venturi * 0.5));
+    cp = Math.min(cp, -0.44 - venturi * 0.78);
     if (xFrac > 0.74) {
       // Rear diffuser upsweep draws underbody jet upward into the wake
       vy += venturi * 0.24;
@@ -330,16 +367,16 @@ function evaluateFieldAtPoint(
   // 3. Swirling Turbulent Blue Wake Corridor behind the rear of the object
   if (pos.x > xMax - 0.12) {
     const wakeDist = Math.max(0, pos.x - xMax);
-    const inWakeZ = Math.abs(pos.z - center.z) <= halfZ * 1.24;
-    const inWakeY = pos.y >= Math.max(0.05, yMin - 0.14) && pos.y <= yMax * 1.18 + 0.18;
+    const inWakeZ = Math.abs(pos.z - center.z) <= halfZ * 1.28;
+    const inWakeY = pos.y >= Math.max(0.05, yMin - 0.14) && pos.y <= yMax * 1.2 + 0.2;
 
     if (inWakeZ && inWakeY) {
-      const zNorm = Math.abs(pos.z - center.z) / (halfZ * 1.24);
+      const zNorm = Math.abs(pos.z - center.z) / (halfZ * 1.28);
       const yMid = (yMin + yMax) * 0.5;
-      const yHalf = Math.max(0.32, (yMax - yMin) * 0.62);
+      const yHalf = Math.max(0.34, (yMax - yMin) * 0.64);
       const yNorm = Math.abs(pos.y - yMid) / yHalf;
-      const envelope = Math.max(0, 1 - Math.hypot(zNorm * 0.85, yNorm * 0.85));
-      const decay = Math.exp(-wakeDist * 0.26) * envelope;
+      const envelope = Math.max(0, 1 - Math.hypot(zNorm * 0.84, yNorm * 0.84));
+      const decay = Math.exp(-wakeDist * 0.25) * envelope;
 
       if (decay > 0.04) {
         const sideSign = pos.z >= center.z ? 1 : -1;
@@ -350,8 +387,8 @@ function evaluateFieldAtPoint(
         vz += Math.sin(phase) * sideSign * swirlAmp * 1.05;
         vx = Math.max(0.32, vx * (1 - 0.55 * decay));
 
-        speedRatio = Math.min(speedRatio, Math.max(0.16, 0.24 + (1 - decay) * 0.62));
-        cp = Math.min(cp, -0.32 - decay * 0.52);
+        speedRatio = Math.min(speedRatio, Math.max(0.16, 0.22 + (1 - decay) * 0.62));
+        cp = Math.min(cp, -0.34 - decay * 0.54);
         thermal = Math.max(thermal, 0.2 + decay * 0.48);
       }
     }
@@ -361,7 +398,6 @@ function evaluateFieldAtPoint(
   vx = Math.max(0.28, vx);
   const mag = Math.hypot(vx, vy, vz);
   if (mag > 1e-4) {
-    // Normalize direction to ~1 while preserving actual physical speedRatio for coloring
     vx /= mag;
     vy /= mag;
     vz /= mag;
@@ -379,9 +415,219 @@ function evaluateFieldAtPoint(
   };
 }
 
+// ---------------------------------------------------------------------------
+// FLUIDX3D CUSTOM GLSL SHADER MATERIALS (Thin Filaments + Q-Criterion Vortices)
+// ---------------------------------------------------------------------------
+
+const GLSL_COLORMAP_HELPERS = /* glsl */ `
+vec3 cfdVelocityColor(float t) {
+  float x = clamp(t, 0.0, 1.0);
+  vec3 c0 = vec3(0.04, 0.14, 0.68); // Deep wake blue
+  vec3 c1 = vec3(0.02, 0.72, 0.95); // Cyan
+  vec3 c2 = vec3(0.12, 0.88, 0.48); // Freestream emerald
+  vec3 c3 = vec3(0.99, 0.84, 0.14); // Accelerated gold
+  vec3 c4 = vec3(0.98, 0.22, 0.16); // Peak velocity crimson
+  if (x < 0.25) return mix(c0, c1, x * 4.0);
+  if (x < 0.52) return mix(c1, c2, (x - 0.25) / 0.27);
+  if (x < 0.78) return mix(c2, c3, (x - 0.52) / 0.26);
+  return mix(c3, c4, (x - 0.78) / 0.22);
+}
+
+vec3 cfdPressureColor(float cp) {
+  float x = clamp(cp, -1.0, 1.0);
+  vec3 cNeg2 = vec3(0.14, 0.16, 0.95); // Deep Venturi suction blue-indigo
+  vec3 cNeg1 = vec3(0.05, 0.72, 0.96); // Suction cyan
+  vec3 cZero = vec3(0.18, 0.85, 0.52); // Ambient green
+  vec3 cPos1 = vec3(0.99, 0.68, 0.12); // Compression amber
+  vec3 cPos2 = vec3(0.97, 0.18, 0.16); // Stagnation red
+  if (x < -0.45) return mix(cNeg2, cNeg1, (x + 1.0) / 0.55);
+  if (x < 0.0) return mix(cNeg1, cZero, (x + 0.45) / 0.45);
+  if (x < 0.45) return mix(cZero, cPos1, x / 0.45);
+  return mix(cPos1, cPos2, (x - 0.45) / 0.55);
+}
+
+vec3 cfdThermalColor(float t) {
+  float x = clamp(t, 0.0, 1.0);
+  vec3 c0 = vec3(0.12, 0.08, 0.36);
+  vec3 c1 = vec3(0.55, 0.14, 0.58);
+  vec3 c2 = vec3(0.92, 0.32, 0.14);
+  vec3 c3 = vec3(0.99, 0.78, 0.16);
+  vec3 c4 = vec3(1.00, 0.98, 0.86);
+  if (x < 0.25) return mix(c0, c1, x * 4.0);
+  if (x < 0.55) return mix(c1, c2, (x - 0.25) / 0.30);
+  if (x < 0.82) return mix(c2, c3, (x - 0.55) / 0.27);
+  return mix(c3, c4, (x - 0.82) / 0.18);
+}
+`;
+
 /**
- * Creates a soft glowing radial sprite texture for volumetric High/Low Pressure air clouds.
+ * Creates a GPU-animated FluidX3D luminous tubular filament shader.
+ * Renders thin, anti-aliased glowing filaments with traveling velocity-coupled pulses.
  */
+export function createFluidX3DFilamentMaterial(
+  initialColorMode: 'velocity' | 'pressure' | 'thermal' = 'velocity'
+): THREE.ShaderMaterial {
+  const modeInt = initialColorMode === 'pressure' ? 1 : initialColorMode === 'thermal' ? 2 : 0;
+  return new THREE.ShaderMaterial({
+    uniforms: {
+      uTime: { value: 0 },
+      uColorMode: { value: modeInt },
+      uHeatFactor: { value: 0.65 },
+      uOpacity: { value: 0.92 },
+    },
+    vertexShader: /* glsl */ `
+      attribute float aSpeedNorm;
+      attribute float aPressureCp;
+      attribute float aThermalNorm;
+      attribute float aPhase;
+
+      varying float vArcU;
+      varying float vSpeedNorm;
+      varying float vPressureCp;
+      varying float vThermalNorm;
+      varying float vPhase;
+      varying float vRim;
+
+      void main() {
+        vArcU = uv.x;
+        vSpeedNorm = aSpeedNorm;
+        vPressureCp = aPressureCp;
+        vThermalNorm = aThermalNorm;
+        vPhase = aPhase;
+
+        vec4 mvPosition = modelViewMatrix * vec4(position, 1.0);
+        vec3 viewNormal = normalize(normalMatrix * normal);
+        vec3 viewDir = normalize(-mvPosition.xyz);
+        vRim = abs(dot(viewNormal, viewDir));
+
+        gl_Position = projectionMatrix * mvPosition;
+      }
+    `,
+    fragmentShader: /* glsl */ `
+      uniform float uTime;
+      uniform int uColorMode;
+      uniform float uHeatFactor;
+      uniform float uOpacity;
+
+      varying float vArcU;
+      varying float vSpeedNorm;
+      varying float vPressureCp;
+      varying float vThermalNorm;
+      varying float vPhase;
+      varying float vRim;
+
+      ${GLSL_COLORMAP_HELPERS}
+
+      void main() {
+        vec3 baseCol;
+        if (uColorMode == 1) {
+          baseCol = cfdPressureColor(vPressureCp);
+        } else if (uColorMode == 2) {
+          baseCol = cfdThermalColor(clamp(vThermalNorm * uHeatFactor + 0.06, 0.0, 1.0));
+        } else {
+          baseCol = cfdVelocityColor(vSpeedNorm);
+        }
+
+        // Traveling luminous FluidX3D energy pulse proportional to local velocity
+        float localRate = 0.65 + vSpeedNorm * 0.95;
+        float wave = 0.5 + 0.5 * sin(vArcU * 28.0 - (uTime * 4.4 * localRate + vPhase * 6.2831853));
+        float pulse = 0.42 + 0.92 * pow(wave, 2.35);
+
+        // Bright luminous core along tube centerline with crisp edge feathering
+        float coreGlow = 0.72 + 0.42 * pow(clamp(vRim, 0.0, 1.0), 0.65);
+        vec3 finalCol = baseCol * pulse * coreGlow + vec3(0.09, 0.11, 0.14) * pow(wave, 5.0);
+
+        // Smooth intake/exhaust fade so filaments emerge seamlessly from tunnel walls
+        float endFade = smoothstep(0.0, 0.045, vArcU) * smoothstep(1.0, 0.93, vArcU);
+        float alpha = uOpacity * endFade * (0.45 + 0.55 * pow(wave, 1.3));
+
+        gl_FragColor = vec4(finalCol, alpha);
+      }
+    `,
+    transparent: true,
+    depthWrite: false,
+    side: THREE.FrontSide,
+    blending: THREE.NormalBlending,
+  });
+}
+
+/**
+ * Creates a custom GLSL shader for spiraling Q-Criterion Vortex Cores shedding from
+ * wingtips, front wing endplates, and rear underbody diffusers (cyan -> electric blue -> violet).
+ */
+export function createQCriterionVortexMaterial(): THREE.ShaderMaterial {
+  return new THREE.ShaderMaterial({
+    uniforms: {
+      uTime: { value: 0 },
+      uOpacity: { value: 0.78 },
+    },
+    vertexShader: /* glsl */ `
+      attribute float aPhase;
+      attribute float aPressureCp;
+
+      varying float vArcU;
+      varying float vTubeV;
+      varying float vPhase;
+      varying float vCp;
+      varying float vRim;
+
+      void main() {
+        vArcU = uv.x;
+        vTubeV = uv.y;
+        vPhase = aPhase;
+        vCp = aPressureCp;
+
+        vec4 mvPosition = modelViewMatrix * vec4(position, 1.0);
+        vec3 viewNormal = normalize(normalMatrix * normal);
+        vec3 viewDir = normalize(-mvPosition.xyz);
+        vRim = abs(dot(viewNormal, viewDir));
+
+        gl_Position = projectionMatrix * mvPosition;
+      }
+    `,
+    fragmentShader: /* glsl */ `
+      uniform float uTime;
+      uniform float uOpacity;
+
+      varying float vArcU;
+      varying float vTubeV;
+      varying float vPhase;
+      varying float vCp;
+      varying float vRim;
+
+      void main() {
+        // Spiraling helical vorticity ripples along the Q-criterion tube
+        float spiral = 0.5 + 0.5 * sin(vArcU * 38.0 + vTubeV * 12.56637 - uTime * 6.2 - vPhase * 6.2831853);
+        float corePulse = 0.45 + 0.85 * pow(spiral, 1.9);
+
+        // Low-pressure vorticity palette: electric cyan -> deep cobalt -> ultraviolet
+        vec3 cCyan = vec3(0.14, 0.88, 1.0);
+        vec3 cCobalt = vec3(0.18, 0.44, 1.0);
+        vec3 cViolet = vec3(0.56, 0.28, 0.98);
+        float t = clamp(vArcU * 0.85 + abs(vCp) * 0.18, 0.0, 1.0);
+        vec3 col = t < 0.5
+          ? mix(cCyan, cCobalt, t * 2.0)
+          : mix(cCobalt, cViolet, (t - 0.5) * 2.0);
+
+        float fadeIn = smoothstep(0.0, 0.06, vArcU);
+        float fadeOut = smoothstep(1.0, 0.14, vArcU);
+        float radial = 0.55 + 0.55 * pow(clamp(vRim, 0.0, 1.0), 0.7);
+        float alpha = uOpacity * fadeIn * fadeOut * (0.38 + 0.62 * pow(spiral, 1.4));
+
+        gl_FragColor = vec4(col * corePulse * radial, alpha);
+      }
+    `,
+    transparent: true,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+    side: THREE.FrontSide,
+  });
+}
+
+// ---------------------------------------------------------------------------
+// VOLUMETRIC HIGH/LOW PRESSURE AIR CLOUDS
+// ---------------------------------------------------------------------------
+
 function createPressureCloudTexture(): THREE.Texture {
   if (typeof document === 'undefined') {
     const size = 16;
@@ -421,10 +667,6 @@ function createPressureCloudTexture(): THREE.Texture {
   return tex;
 }
 
-/**
- * Generates animated Volumetric High-Pressure (Glowing Red/Orange) & Low-Pressure (Glowing Deep Blue/Cyan)
- * air clouds directly around the BVH surface contours, Venturi underbody, and rear turbulent wake!
- */
 function buildVolumetricPressureCloud(
   collider: MergedBvhCollider | null,
   modelBox: THREE.Box3,
@@ -433,7 +675,7 @@ function buildVolumetricPressureCloud(
   isGroundVehicle: boolean,
   groundEffect: number
 ): PressureCloudMeta3D {
-  const maxPoints = 460;
+  const maxPoints = 420;
   const basePositions = new Float32Array(maxPoints * 3);
   const positions = new Float32Array(maxPoints * 3);
   const colors = new Float32Array(maxPoints * 3);
@@ -472,7 +714,6 @@ function buildVolumetricPressureCloud(
     phases[count] = phase;
     cpValues[count] = cp;
 
-    // High contrast glowing Red/Orange for High Pressure (+Cp) vs Deep Blue/Cyan for Low Pressure (-Cp)
     if (cp > 0) {
       const intensity = Math.min(1, 0.35 + cp * 0.85);
       colors[i3] = Math.min(1, 1.0 * intensity);
@@ -487,20 +728,18 @@ function buildVolumetricPressureCloud(
     count++;
   };
 
-  // Deterministic pseudo-random helper so cloud distribution is stable & balanced
   let seed = 1337;
   const rand = () => {
     seed = (seed * 16807) % 2147483647;
     return (seed - 1) / 2147483646;
   };
 
-  // A. Sample surface-hugging High-Pressure (front noses/wings/windshield) & Low-Pressure (upper skin) clouds from BVH triangles
   if (collider && collider.triangleCount > 0) {
     const posAttr = collider.geometry.attributes.position as THREE.BufferAttribute;
-    const sampleBudget = 270;
+    const sampleBudget = 240;
     const stride = Math.max(1, Math.floor(collider.triangleCount / sampleBudget));
 
-    for (let t = 0; t < collider.triangleCount && count < 280; t += stride) {
+    for (let t = 0; t < collider.triangleCount && count < 250; t += stride) {
       const fi = t * 3;
       const nx = collider.faceNormals[fi];
       const ny = collider.faceNormals[fi + 1];
@@ -513,9 +752,8 @@ function buildVolumetricPressureCloud(
 
       const xFrac = (cx - xMin) / Math.max(0.1, xMax - xMin);
       const yFrac = (cy - yMin) / Math.max(0.1, yMax - yMin);
-      const windward = -nx; // +1 facing wind
+      const windward = -nx;
 
-      // High-pressure stagnation zone in front of windward leading faces (nose, front wing, windshield, rear wing face)
       if (windward > 0.34 && (xFrac < 0.48 || (xFrac > 0.72 && yFrac > 0.58))) {
         const offsetDist = 0.08 + rand() * 0.16;
         const cp = Math.min(1.0, 0.45 + windward * 0.65);
@@ -530,7 +768,6 @@ function buildVolumetricPressureCloud(
           rand()
         );
       } else if (ny > 0.48 && windward < 0.25 && yFrac > 0.36) {
-        // Low-pressure suction air racing over curved upper roof / wings / canopy
         const offsetDist = 0.09 + rand() * 0.2;
         const cp = -Math.min(1.0, 0.45 + ny * 0.55);
         pushCloudPuff(
@@ -547,9 +784,8 @@ function buildVolumetricPressureCloud(
     }
   }
 
-  // B. Underbody Venturi Ground Effect Low-Pressure Suction Plume (Ground Vehicles ONLY)
   if (isGroundVehicle && groundEffect > 0.06) {
-    const venturiPuffs = 85;
+    const venturiPuffs = 75;
     for (let i = 0; i < venturiPuffs; i++) {
       const fx = rand();
       const fz = (rand() - 0.5) * 1.7;
@@ -569,7 +805,6 @@ function buildVolumetricPressureCloud(
     }
   }
 
-  // C. Swirling Blue Low-Pressure Rear Wake Turbulence Clouds
   while (count < maxPoints) {
     const wakeU = rand();
     const px = xMax + 0.05 + wakeU * 2.55;
@@ -596,11 +831,11 @@ function buildVolumetricPressureCloud(
 
   const texture = createPressureCloudTexture();
   const material = new THREE.PointsMaterial({
-    size: 0.52,
+    size: 0.48,
     map: texture,
     vertexColors: true,
     transparent: true,
-    opacity: 0.42,
+    opacity: 0.34,
     depthWrite: false,
     blending: THREE.AdditiveBlending,
     sizeAttenuation: true,
@@ -622,10 +857,402 @@ function buildVolumetricPressureCloud(
   };
 }
 
+// ---------------------------------------------------------------------------
+// INTERACTIVE 2D-IN-3D CFD SLICE PLANE (INDUCTIVA STYLE)
+// ---------------------------------------------------------------------------
+
+function createCfdSlicePlaneHandle(
+  collider: MergedBvhCollider | null,
+  modelBox: THREE.Box3,
+  center: THREE.Vector3,
+  size: THREE.Vector3,
+  isGroundVehicle: boolean,
+  groundEffect: number,
+  yawRad: number
+): CfdSlicePlaneHandle {
+  const texW = 108;
+  const texH = 56;
+  const data = new Uint8Array(texW * texH * 4);
+  const texture = new THREE.DataTexture(data, texW, texH, THREE.RGBAFormat);
+  texture.magFilter = THREE.LinearFilter;
+  texture.minFilter = THREE.LinearFilter;
+  texture.wrapS = THREE.ClampToEdgeWrapping;
+  texture.wrapT = THREE.ClampToEdgeWrapping;
+  texture.colorSpace = THREE.SRGBColorSpace;
+  texture.needsUpdate = true;
+
+  const material = new THREE.MeshBasicMaterial({
+    map: texture,
+    transparent: true,
+    opacity: 0.78,
+    side: THREE.DoubleSide,
+    depthWrite: false,
+  });
+
+  // Unit 1x1 plane scaled per axis so no geometry reallocation happens while scrubbing
+  const planeGeo = new THREE.PlaneGeometry(1, 1);
+  const planeMesh = new THREE.Mesh(planeGeo, material);
+  planeMesh.name = 'cfd_3d_slice_plane_mesh';
+  planeMesh.renderOrder = 3;
+
+  // Sleek Inductiva-style anodized cyan hairline border frame around the cut plane
+  const borderPositions = new Float32Array([
+    -0.5, -0.5, 0,
+     0.5, -0.5, 0,
+     0.5,  0.5, 0,
+    -0.5,  0.5, 0,
+  ]);
+  const borderGeo = new THREE.BufferGeometry();
+  borderGeo.setAttribute('position', new THREE.BufferAttribute(borderPositions, 3));
+  const borderMat = new THREE.LineBasicMaterial({
+    color: 0x38bdf8,
+    transparent: true,
+    opacity: 0.55,
+  });
+  const borderLine = new THREE.LineLoop(borderGeo, borderMat);
+  borderLine.name = 'cfd_3d_slice_plane_border';
+
+  const group = new THREE.Group();
+  group.name = 'cfd_3d_slice_plane_group';
+  group.add(planeMesh);
+  group.add(borderLine);
+
+  const samplePos = new THREE.Vector3();
+  const halfZ = Math.max(0.5, size.z * 0.55);
+
+  const handle: CfdSlicePlaneHandle = {
+    group,
+    planeMesh,
+    borderLine,
+    texture,
+    material,
+    currentAxis: 'centerline_z',
+    currentNormPos: 0,
+    currentFieldMode: 'pressure',
+
+    updateSlice(
+      axis: SlicePlaneAxis3D,
+      normPos: number,
+      fieldMode: SliceFieldMode3D,
+      windSpeedMs = 45
+    ) {
+      handle.currentAxis = axis;
+      handle.currentNormPos = Math.max(-1, Math.min(1, normPos));
+      handle.currentFieldMode = fieldMode;
+
+      if (axis === 'off') {
+        group.visible = false;
+        return;
+      }
+      group.visible = true;
+
+      const u01 = (handle.currentNormPos + 1) * 0.5;
+      const heatFactor = Math.min(1, 0.28 + Math.pow(windSpeedMs / 100, 1.4) * 0.82);
+
+      // Dimensions & world-space orientation of the cut plane
+      let spanU = 9.2;
+      let spanV = 3.35;
+      let originX = 0.42;
+      let originY = 1.68;
+      let originZ = 0;
+
+      if (axis === 'centerline_z') {
+        spanU = 9.2;
+        spanV = 3.35;
+        originX = 0.42;
+        originY = 1.68;
+        originZ = center.z + handle.currentNormPos * Math.max(1.2, halfZ * 1.48);
+        group.position.set(originX, originY, originZ);
+        group.rotation.set(0, 0, 0);
+        group.scale.set(spanU, spanV, 1);
+      } else if (axis === 'wake_x') {
+        spanU = 4.6; // Z span
+        spanV = 3.35; // Y span
+        const xLow = Math.max(-3.6, modelBox.min.x - 0.6);
+        const xHigh = Math.min(5.2, modelBox.max.x + 2.95);
+        originX = xLow + u01 * (xHigh - xLow);
+        originY = 1.68;
+        originZ = center.z;
+        group.position.set(originX, originY, originZ);
+        group.rotation.set(0, Math.PI / 2, 0);
+        group.scale.set(spanU, spanV, 1);
+      } else {
+        // horizontal_y (XZ planform slice)
+        spanU = 9.2; // X span
+        spanV = 4.6; // Z span
+        const yLow = isGroundVehicle ? 0.08 : Math.max(0.18, modelBox.min.y - 0.25);
+        const yHigh = Math.min(3.15, modelBox.max.y + 0.48);
+        originX = 0.42;
+        originY = yLow + u01 * (yHigh - yLow);
+        originZ = center.z;
+        group.position.set(originX, originY, originZ);
+        group.rotation.set(-Math.PI / 2, 0, 0);
+        group.scale.set(spanU, spanV, 1);
+      }
+
+      // Evaluate CFD field on every texel of the 2D-in-3D slice
+      for (let iy = 0; iy < texH; iy++) {
+        const vFrac = iy / (texH - 1); // 0 bottom .. 1 top
+        const vLocal = vFrac - 0.5;
+        const vEdgeFade = Math.min(1, Math.min(vFrac / 0.1, (1 - vFrac) / 0.1));
+
+        for (let ix = 0; ix < texW; ix++) {
+          const uFrac = ix / (texW - 1); // 0 left .. 1 right
+          const uLocal = uFrac - 0.5;
+          const uEdgeFade = Math.min(1, Math.min(uFrac / 0.08, (1 - uFrac) / 0.08));
+
+          if (axis === 'centerline_z') {
+            samplePos.set(originX + uLocal * spanU, originY + vLocal * spanV, originZ);
+          } else if (axis === 'wake_x') {
+            // Note: Plane rotated +90° around Y maps local +X to world -Z
+            samplePos.set(originX, originY + vLocal * spanV, originZ - uLocal * spanU);
+          } else {
+            // Plane rotated -90° around X maps local +Y to world -Z
+            samplePos.set(originX + uLocal * spanU, originY, originZ - vLocal * spanV);
+          }
+
+          const field = evaluateFieldAtPoint(
+            samplePos,
+            collider,
+            modelBox,
+            center,
+            size,
+            isGroundVehicle,
+            groundEffect,
+            yawRad,
+            0
+          );
+
+          const outIdx = (iy * texW + ix) * 4;
+
+          // Clean silhouette cutout right at the solid mesh wall so the model pops cleanly out of the slice
+          if (field.distToMesh < 0.036) {
+            data[outIdx] = 10;
+            data[outIdx + 1] = 16;
+            data[outIdx + 2] = 28;
+            data[outIdx + 3] = 0;
+            continue;
+          }
+
+          let rgb: { r: number; g: number; b: number };
+          let fieldIntensity = 0.25;
+          let contourVal = 0;
+
+          if (fieldMode === 'pressure') {
+            rgb = sampleCfdPressureRgb(field.cp);
+            fieldIntensity = Math.min(1, 0.22 + Math.abs(field.cp) * 1.05);
+            contourVal = field.cp * 5.0;
+          } else if (fieldMode === 'thermal') {
+            const tNorm = Math.min(1, field.thermal * heatFactor + 0.05);
+            rgb = sampleCfdThermalRgb(tNorm);
+            fieldIntensity = Math.min(1, 0.2 + tNorm * 0.95);
+            contourVal = tNorm * 7.0;
+          } else {
+            const vNorm = Math.max(0, Math.min(1, (field.speedRatio - 0.14) / 1.54));
+            rgb = sampleCfdVelocityRgb(vNorm);
+            fieldIntensity = Math.min(1, 0.24 + Math.abs(field.speedRatio - 1.0) * 1.15);
+            contourVal = vNorm * 6.5;
+          }
+
+          // Crisp subtle iso-contour lines every 0.2 step (Inductiva / ParaView look)
+          const isoFrac = Math.abs(contourVal - Math.round(contourVal));
+          const isoBoost = isoFrac < 0.055 && fieldIntensity > 0.34 ? 26 : 0;
+
+          // Subtle luminous silhouette halo right outside the mesh skin
+          const skinEdge =
+            field.distToMesh >= 0.036 && field.distToMesh < 0.085 ? 28 : 0;
+
+          const edgeFade = uEdgeFade * vEdgeFade;
+          const alpha = Math.round(
+            Math.max(0, Math.min(1, (0.14 + fieldIntensity * 0.72) * edgeFade)) * 228
+          );
+
+          data[outIdx] = Math.min(255, rgb.r + isoBoost + skinEdge);
+          data[outIdx + 1] = Math.min(255, rgb.g + isoBoost + skinEdge);
+          data[outIdx + 2] = Math.min(255, rgb.b + isoBoost + skinEdge);
+          data[outIdx + 3] = alpha;
+        }
+      }
+
+      texture.needsUpdate = true;
+    },
+
+    dispose() {
+      planeGeo.dispose();
+      material.dispose();
+      texture.dispose();
+      borderGeo.dispose();
+      borderMat.dispose();
+    },
+  };
+
+  return handle;
+}
+
+// ---------------------------------------------------------------------------
+// ORGANIZED 3D SEEDING RAKES (FluidX3D Style)
+// ---------------------------------------------------------------------------
+
+interface RakeSeedConfig {
+  yTiers: number[];
+  zCols: number;
+  zSpreadMul: number;
+  baseRadius: number;
+  interactedRadius: number;
+}
+
+function buildRakeSeedConfig(
+  rakeMode: StreamlineRakeMode3D,
+  modelBox: THREE.Box3,
+  center: THREE.Vector3,
+  size: THREE.Vector3,
+  isGroundVehicle: boolean
+): RakeSeedConfig {
+  const yMin = modelBox.min.y;
+  const yMax = Math.max(yMin + 0.55, modelBox.max.y);
+
+  if (rakeMode === 'front_wing') {
+    return {
+      yTiers: isGroundVehicle
+        ? [
+            Math.max(0.06, yMin + 0.05),
+            yMin + size.y * 0.16,
+            yMin + size.y * 0.29,
+            yMin + size.y * 0.44,
+            yMin + size.y * 0.62,
+          ]
+        : [
+            center.y - size.y * 0.34,
+            center.y - size.y * 0.17,
+            center.y,
+            center.y + size.y * 0.17,
+            center.y + size.y * 0.34,
+          ],
+      zCols: 11,
+      zSpreadMul: 1.9,
+      baseRadius: 0.0085,
+      interactedRadius: 0.0115,
+    };
+  }
+
+  if (rakeMode === 'roof_canopy') {
+    return {
+      yTiers: [
+        yMin + size.y * 0.45,
+        yMin + size.y * 0.64,
+        yMin + size.y * 0.82,
+        yMax + 0.06,
+        yMax + 0.26,
+      ],
+      zCols: 11,
+      zSpreadMul: 2.05,
+      baseRadius: 0.0085,
+      interactedRadius: 0.0118,
+    };
+  }
+
+  if (rakeMode === 'underbody') {
+    return {
+      yTiers: isGroundVehicle
+        ? [
+            0.055,
+            Math.max(0.1, yMin + 0.06),
+            Math.max(0.16, yMin + size.y * 0.14),
+            Math.max(0.24, yMin + size.y * 0.24),
+          ]
+        : [
+            Math.max(0.18, yMin - 0.24),
+            Math.max(0.24, yMin - 0.06),
+            yMin + size.y * 0.14,
+            yMin + size.y * 0.3,
+          ],
+      zCols: 13,
+      zSpreadMul: 1.75,
+      baseRadius: 0.0085,
+      interactedRadius: 0.0115,
+    };
+  }
+
+  // Default: 'full' — High-Density FluidX3D cross-section filament rake (6 tiers × 13 cols = 78 thin filaments)
+  return {
+    yTiers: isGroundVehicle
+      ? [
+          Math.max(0.065, yMin + 0.06),
+          yMin + size.y * 0.22,
+          yMin + size.y * 0.42,
+          yMin + size.y * 0.64,
+          yMin + size.y * 0.86,
+          yMax + 0.22,
+        ]
+      : [
+          Math.max(0.24, yMin - 0.18),
+          yMin + size.y * 0.14,
+          yMin + size.y * 0.38,
+          yMin + size.y * 0.62,
+          yMin + size.y * 0.86,
+          yMax + 0.2,
+        ],
+    zCols: 13,
+    zSpreadMul: 2.45,
+    baseRadius: 0.008,
+    interactedRadius: 0.0112,
+  };
+}
+
 /**
- * Main 3D CFD Streamline + BVH + RK4 + Volumetric Pressure Air Cloud builder.
- * Wraps dense RK4 streamlines tightly around the exact 3D mesh contours (procedural or uploaded)
- * and builds animated High-Pressure (Red/Orange) & Low-Pressure (Blue/Cyan) air clouds.
+ * Builds a thin FluidX3D circular TubeGeometry filament with custom GPU shader attributes
+ * (`aSpeedNorm`, `aPressureCp`, `aThermalNorm`, `aPhase`) for zero-CPU-rewrite 60 FPS animation.
+ */
+function buildFluidX3DTubeGeometry(
+  pts: THREE.Vector3[],
+  baseSpeedNorm: Float32Array,
+  basePressureCp: Float32Array,
+  baseThermalNorm: Float32Array,
+  phaseOffset: number,
+  radius: number,
+  tubularSegments: number,
+  radialSegments: number
+): THREE.BufferGeometry {
+  const curve = new THREE.CatmullRomCurve3(pts, false, 'centripetal', 0.35);
+  const tubeGeo = new THREE.TubeGeometry(curve, tubularSegments, radius, radialSegments, false);
+
+  const uvAttr = tubeGeo.attributes.uv as THREE.BufferAttribute;
+  const vertCount = uvAttr.count;
+  const speedAttr = new Float32Array(vertCount);
+  const cpAttr = new Float32Array(vertCount);
+  const thermAttr = new Float32Array(vertCount);
+  const phaseAttr = new Float32Array(vertCount);
+
+  const maxIdx = Math.max(1, baseSpeedNorm.length - 1);
+
+  for (let i = 0; i < vertCount; i++) {
+    const u = Math.max(0, Math.min(1, uvAttr.getX(i)));
+    const fIdx = u * maxIdx;
+    const i0 = Math.min(maxIdx - 1, Math.floor(fIdx));
+    const i1 = Math.min(maxIdx, i0 + 1);
+    const frac = fIdx - i0;
+
+    speedAttr[i] = baseSpeedNorm[i0] * (1 - frac) + baseSpeedNorm[i1] * frac;
+    cpAttr[i] = basePressureCp[i0] * (1 - frac) + basePressureCp[i1] * frac;
+    thermAttr[i] = baseThermalNorm[i0] * (1 - frac) + baseThermalNorm[i1] * frac;
+    phaseAttr[i] = phaseOffset;
+  }
+
+  tubeGeo.setAttribute('aSpeedNorm', new THREE.BufferAttribute(speedAttr, 1));
+  tubeGeo.setAttribute('aPressureCp', new THREE.BufferAttribute(cpAttr, 1));
+  tubeGeo.setAttribute('aThermalNorm', new THREE.BufferAttribute(thermAttr, 1));
+  tubeGeo.setAttribute('aPhase', new THREE.BufferAttribute(phaseAttr, 1));
+
+  return tubeGeo;
+}
+
+/**
+ * Main 3D CFD Flow Field builder:
+ * - Pure Three.js WebGL + three-mesh-bvh (`MeshBVH` + `closestPointToPoint`)
+ * - FluidX3D thin GLSL tubular filaments with 4 organized seeding rakes
+ * - Trailing Q-Criterion spiraling helical vortex cores
+ * - Interactive Inductiva-style 2D-in-3D CFD Slice Plane (Centerline Z / Wake X / Horizontal Y)
+ * - Volumetric High/Low Pressure Air Clouds
  */
 export function buildBvhRk4FlowField(options: BvhFlowBuildOptions): BvhFlowFieldBuildResult {
   const {
@@ -637,10 +1264,20 @@ export function buildBvhRk4FlowField(options: BvhFlowBuildOptions): BvhFlowField
     hasWingedVortices,
     groundEffect,
     streamlineColorMode = 'velocity',
+    rakeMode = 'full',
+    initialSliceAxis = 'centerline_z',
+    initialSlicePosition = 0,
+    initialSliceFieldMode = 'pressure',
+    windSpeedMs = 45,
   } = options;
 
   const streamlineGroup = new THREE.Group();
   streamlineGroup.name = 'cfd_3d_bvh_rk4_streamlines';
+
+  const vortexGroup = new THREE.Group();
+  vortexGroup.name = 'cfd_3d_q_criterion_vortices';
+  streamlineGroup.add(vortexGroup);
+
   const ribbons: RibbonMeta3D[] = [];
 
   const size = new THREE.Vector3();
@@ -652,7 +1289,7 @@ export function buildBvhRk4FlowField(options: BvhFlowBuildOptions): BvhFlowField
 
   const xStart = -4.6;
   const xEnd = 5.6;
-  const segCount = 62;
+  const segCount = 58;
   const stepH = (xEnd - xStart) / segCount;
   const yawRad = (yawDeg * Math.PI) / 180;
   const pitchRad = (pitchDeg * Math.PI) / 180;
@@ -661,124 +1298,47 @@ export function buildBvhRk4FlowField(options: BvhFlowBuildOptions): BvhFlowField
   const yMax = Math.max(yMin + 0.55, modelBox.max.y);
   const halfZ = Math.max(0.5, size.z * 0.55);
 
-  // Seed vertical tiers dynamically so:
-  // - Ground vehicles have an explicit underbody Venturi tier + hood/roof/wing tiers
-  // - Floating aerospace objects have full 360° underbelly, fuselage-center, canopy, and upper tiers!
-  const yTiers = isGroundVehicle
-    ? [
-        Math.max(0.08, yMin + 0.08),
-        yMin + size.y * 0.28,
-        yMin + size.y * 0.54,
-        yMin + size.y * 0.82,
-        yMax + 0.22,
-      ]
-    : [
-        Math.max(0.28, yMin - 0.16),
-        yMin + size.y * 0.18,
-        center.y,
-        yMin + size.y * 0.82,
-        yMax + 0.18,
-      ];
+  const rakeConfig = buildRakeSeedConfig(rakeMode, modelBox, center, size, isGroundVehicle);
+  const filamentMaterial = createFluidX3DFilamentMaterial(streamlineColorMode);
+  const vortexMaterial = createQCriterionVortexMaterial();
 
-  const zCols = 11;
-
-  const ribbonMat = new THREE.MeshBasicMaterial({
-    vertexColors: true,
-    side: THREE.DoubleSide,
-    transparent: true,
-    opacity: 0.9,
-    depthWrite: false,
-  });
-
-  const vortexMat = new THREE.MeshBasicMaterial({
-    vertexColors: true,
-    side: THREE.DoubleSide,
-    transparent: true,
-    opacity: 0.92,
-    depthWrite: false,
-    blending: THREE.AdditiveBlending,
-  });
-
-  const buildRibbonMesh = (
+  const addFilamentMesh = (
     pts: THREE.Vector3[],
     spds: number[],
     cps: number[],
     therms: number[],
-    halfWidth: number,
-    mat: THREE.Material,
+    radius: number,
+    mat: THREE.ShaderMaterial,
     phaseOffset: number,
     isWakeRibbon: boolean,
-    isVortexRibbon: boolean
+    isVortexRibbon: boolean,
+    parentGroup: THREE.Group
   ) => {
     const count = pts.length;
-    const positions = new Float32Array(count * 2 * 3);
-    const colors = new Float32Array(count * 2 * 3);
-    const indices: number[] = [];
     const baseSpeedNorm = new Float32Array(count);
     const basePressureCp = new Float32Array(count);
     const baseThermalNorm = new Float32Array(count);
 
-    const tangent = new THREE.Vector3();
-    const sideVec = new THREE.Vector3();
-    const upRef = new THREE.Vector3(0, 1, 0);
-
     for (let i = 0; i < count; i++) {
-      const pt = pts[i];
-      const prev = pts[Math.max(0, i - 1)];
-      const next = pts[Math.min(count - 1, i + 1)];
-      tangent.subVectors(next, prev).normalize();
-      sideVec.crossVectors(tangent, upRef);
-      if (sideVec.lengthSq() < 1e-4) sideVec.set(0, 0, 1);
-      else sideVec.normalize();
-
-      const wx = sideVec.x * halfWidth;
-      const wy = isVortexRibbon ? halfWidth * 0.72 : 0.013;
-      const wz = sideVec.z * halfWidth;
-
-      const v0 = i * 2;
-      const v1 = v0 + 1;
-
-      positions[v0 * 3] = pt.x - wx;
-      positions[v0 * 3 + 1] = pt.y - wy;
-      positions[v0 * 3 + 2] = pt.z - wz;
-
-      positions[v1 * 3] = pt.x + wx;
-      positions[v1 * 3 + 1] = pt.y + wy;
-      positions[v1 * 3 + 2] = pt.z + wz;
-
-      const norm = Math.max(0, Math.min(1, (spds[i] - 0.14) / 1.54));
-      baseSpeedNorm[i] = norm;
+      baseSpeedNorm[i] = Math.max(0, Math.min(1, (spds[i] - 0.14) / 1.54));
       basePressureCp[i] = Math.max(-1, Math.min(1, cps[i]));
       baseThermalNorm[i] = Math.max(0, Math.min(1, therms[i]));
-
-      const rgb =
-        streamlineColorMode === 'pressure'
-          ? sampleCfdPressureRgb(basePressureCp[i])
-          : streamlineColorMode === 'thermal'
-          ? sampleCfdThermalRgb(baseThermalNorm[i])
-          : sampleCfdVelocityRgb(norm);
-
-      colors[v0 * 3] = rgb.r / 255;
-      colors[v0 * 3 + 1] = rgb.g / 255;
-      colors[v0 * 3 + 2] = rgb.b / 255;
-      colors[v1 * 3] = rgb.r / 255;
-      colors[v1 * 3 + 1] = rgb.g / 255;
-      colors[v1 * 3 + 2] = rgb.b / 255;
-
-      if (i < count - 1) {
-        indices.push(v0, v1, v0 + 2);
-        indices.push(v1, v1 + 2, v0 + 2);
-      }
     }
 
-    const geo = new THREE.BufferGeometry();
-    geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
-    geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
-    geo.setIndex(indices);
+    const tubeGeo = buildFluidX3DTubeGeometry(
+      pts,
+      baseSpeedNorm,
+      basePressureCp,
+      baseThermalNorm,
+      phaseOffset,
+      radius,
+      isVortexRibbon ? 50 : 48,
+      isVortexRibbon ? 6 : 5
+    );
 
-    const mesh = new THREE.Mesh(geo, mat);
+    const mesh = new THREE.Mesh(tubeGeo, mat);
     mesh.frustumCulled = false;
-    streamlineGroup.add(mesh);
+    parentGroup.add(mesh);
 
     ribbons.push({
       mesh,
@@ -795,6 +1355,8 @@ export function buildBvhRk4FlowField(options: BvhFlowBuildOptions): BvhFlowField
 
   let deflectedStreamCount = 0;
   let totalStreams = 0;
+  let filamentCount = 0;
+  let vortexCount = 0;
   let upperDeflectionSum = 0;
   let lowerDeflectionSum = 0;
   let minClearanceToMesh = Infinity;
@@ -808,13 +1370,14 @@ export function buildBvhRk4FlowField(options: BvhFlowBuildOptions): BvhFlowField
   const pushHit: HitPointInfo = { point: new THREE.Vector3(), distance: Infinity, faceIndex: -1 };
   const pushVec = new THREE.Vector3();
 
-  // 1. Primary 55 True RK4 Streamline Ribbons tightly wrapping the 3D MeshBVH contour!
+  // 1. Primary Organized 3D Seeding Rake — True RK4 Thin Tubular Filaments wrapping the MeshBVH contour
+  const { yTiers, zCols, zSpreadMul, baseRadius, interactedRadius } = rakeConfig;
   for (let ty = 0; ty < yTiers.length; ty++) {
     const seedY = yTiers[ty];
     for (let cz = 0; cz < zCols; cz++) {
       totalStreams++;
       const fracZ = zCols > 1 ? cz / (zCols - 1) - 0.5 : 0;
-      const seedZ = center.z + fracZ * (halfZ * 2.45);
+      const seedZ = center.z + fracZ * (halfZ * zSpreadMul);
       const seedIdx = ty * zCols + cz;
 
       const pts: THREE.Vector3[] = [];
@@ -913,8 +1476,8 @@ export function buildBvhRk4FlowField(options: BvhFlowBuildOptions): BvhFlowField
         ) {
           pushHit.distance = Infinity;
           pushHit.faceIndex = -1;
-          const skinHit = collider.bvh.closestPointToPoint(pCur, pushHit, 0, 0.065);
-          if (skinHit && skinHit.distance < 0.055) {
+          const skinHit = collider.bvh.closestPointToPoint(pCur, pushHit, 0, 0.068);
+          if (skinHit && skinHit.distance < 0.058) {
             interacted = true;
             pushVec.subVectors(pCur, skinHit.point);
             if (pushVec.lengthSq() < 1e-6 && skinHit.faceIndex >= 0) {
@@ -927,11 +1490,11 @@ export function buildBvhRk4FlowField(options: BvhFlowBuildOptions): BvhFlowField
             }
             if (pushVec.lengthSq() < 1e-6) pushVec.set(0, 1, 0);
             pushVec.normalize();
-            pCur.copy(skinHit.point).addScaledVector(pushVec, 0.06);
+            pCur.copy(skinHit.point).addScaledVector(pushVec, 0.062);
           }
         }
 
-        // Floor containment (only above rolling road for ground vehicles; generous tunnel floor for floating objects)
+        // Floor containment
         pCur.y = Math.max(isGroundVehicle ? 0.045 : 0.12, Math.min(3.55, pCur.y));
         pCur.z = Math.max(-2.85, Math.min(2.85, pCur.z));
 
@@ -941,59 +1504,105 @@ export function buildBvhRk4FlowField(options: BvhFlowBuildOptions): BvhFlowField
       }
 
       if (interacted) deflectedStreamCount++;
+      filamentCount++;
 
-      buildRibbonMesh(
+      addFilamentMesh(
         pts,
         spds,
         cps,
         therms,
-        interacted ? 0.023 : 0.015,
-        ribbonMat,
+        interacted ? interactedRadius : baseRadius,
+        filamentMaterial,
         (ty * 0.23 + cz * 0.17) % 1.0,
         interacted,
-        false
+        false,
+        streamlineGroup
       );
     }
   }
 
-  // 2. Counter-Rotating Spiraling 3D Wingtip & Rear-Diffuser Helical Vortices
+  // 2. Trailing Q-Criterion Helical Vortex Cores (Wingtips, Front Wing Endplates, Rear Diffuser)
   if (hasWingedVortices) {
     const vortexOrigins: Array<{
+      xStart: number;
       y: number;
       z: number;
       sign: number;
       radius: number;
       isDiffuser: boolean;
+      isFrontEndplate: boolean;
     }> = [
-      { y: yMax * 0.9, z: center.z - halfZ * 0.94, sign: -1, radius: 0.22, isDiffuser: false },
-      { y: yMax * 0.9, z: center.z + halfZ * 0.94, sign: 1, radius: 0.22, isDiffuser: false },
+      // Rear wingtip vortices
+      {
+        xStart: modelBox.max.x - 0.18,
+        y: yMax * 0.88,
+        z: center.z - halfZ * 0.94,
+        sign: -1,
+        radius: 0.22,
+        isDiffuser: false,
+        isFrontEndplate: false,
+      },
+      {
+        xStart: modelBox.max.x - 0.18,
+        y: yMax * 0.88,
+        z: center.z + halfZ * 0.94,
+        sign: 1,
+        radius: 0.22,
+        isDiffuser: false,
+        isFrontEndplate: false,
+      },
     ];
 
     if (isGroundVehicle) {
+      // Rear underbody Venturi diffuser counter-rotating vortex pair
       vortexOrigins.push(
         {
+          xStart: modelBox.max.x - 0.1,
           y: Math.max(0.14, yMin + 0.18),
-          z: center.z - halfZ * 0.62,
+          z: center.z - halfZ * 0.58,
           sign: 1,
-          radius: 0.16 + groundEffect * 0.1,
+          radius: 0.16 + groundEffect * 0.11,
           isDiffuser: true,
+          isFrontEndplate: false,
         },
         {
+          xStart: modelBox.max.x - 0.1,
           y: Math.max(0.14, yMin + 0.18),
-          z: center.z + halfZ * 0.62,
+          z: center.z + halfZ * 0.58,
           sign: -1,
-          radius: 0.16 + groundEffect * 0.1,
+          radius: 0.16 + groundEffect * 0.11,
           isDiffuser: true,
+          isFrontEndplate: false,
+        },
+        // Front wing / splitter outwash vortex pair sweeping around front wheels & sidepods
+        {
+          xStart: modelBox.min.x + size.x * 0.14,
+          y: Math.max(0.13, yMin + 0.14),
+          z: center.z - halfZ * 1.06,
+          sign: -1,
+          radius: 0.11,
+          isDiffuser: false,
+          isFrontEndplate: true,
+        },
+        {
+          xStart: modelBox.min.x + size.x * 0.14,
+          y: Math.max(0.13, yMin + 0.14),
+          z: center.z + halfZ * 1.06,
+          sign: 1,
+          radius: 0.11,
+          isDiffuser: false,
+          isFrontEndplate: true,
         }
       );
     }
 
-    const vSegs = 56;
-    const vStartX = modelBox.max.x - 0.18;
-    const vLen = xEnd - vStartX;
+    const vSegs = 54;
 
     vortexOrigins.forEach((vo, vIdx) => {
-      for (let strand = 0; strand < 2; strand++) {
+      const strands = vo.isFrontEndplate ? 1 : 2;
+      const vLen = xEnd - vo.xStart;
+
+      for (let strand = 0; strand < strands; strand++) {
         const pts: THREE.Vector3[] = [];
         const spds: number[] = [];
         const cps: number[] = [];
@@ -1002,33 +1611,36 @@ export function buildBvhRk4FlowField(options: BvhFlowBuildOptions): BvhFlowField
 
         for (let s = 0; s <= vSegs; s++) {
           const u = s / vSegs;
-          const x = vStartX + u * vLen;
-          const expand = 0.28 + u * 1.18;
+          const x = vo.xStart + u * vLen;
+          const expand = vo.isFrontEndplate ? 0.35 + u * 0.95 : 0.24 + u * 1.2;
           const r = vo.radius * expand;
-          const theta = u * Math.PI * 6.5 * vo.sign + strandPhase;
+          const turns = vo.isFrontEndplate ? 5.5 : 7.0;
+          const theta = u * Math.PI * turns * vo.sign + strandPhase;
 
-          const coreY = Math.max(
-            0.12,
-            vo.y + (vo.isDiffuser ? u * 0.34 : -u * 0.08) + Math.sin(theta) * r * 0.85
-          );
-          const coreZ = vo.z + vo.sign * u * 0.16 + Math.cos(theta) * r;
+          const outwashZ = vo.isFrontEndplate ? vo.sign * Math.sin(u * Math.PI * 0.75) * 0.24 : vo.sign * u * 0.16;
+          const liftY = vo.isDiffuser ? u * 0.38 : vo.isFrontEndplate ? u * 0.18 : -u * 0.08;
+
+          const coreY = Math.max(0.1, vo.y + liftY + Math.sin(theta) * r * 0.85);
+          const coreZ = vo.z + outwashZ + Math.cos(theta) * r;
 
           pts.push(new THREE.Vector3(x, coreY, coreZ));
-          spds.push(vo.isDiffuser ? 0.24 + (1 - u) * 0.34 : 0.2 + (1 - u) * 0.4);
-          cps.push(-(0.55 + (1 - u) * 0.42)); // Deep blue low-pressure vortex core!
-          therms.push(0.56 * (1 - u * 0.65));
+          spds.push(vo.isDiffuser ? 0.24 + (1 - u) * 0.36 : 0.22 + (1 - u) * 0.42);
+          cps.push(-(0.58 + (1 - u) * 0.4));
+          therms.push(0.54 * (1 - u * 0.65));
         }
 
-        buildRibbonMesh(
+        vortexCount++;
+        addFilamentMesh(
           pts,
           spds,
           cps,
           therms,
-          0.021,
-          vortexMat,
-          (vIdx * 0.23 + strand * 0.5) % 1.0,
+          vo.isFrontEndplate ? 0.0115 : 0.0138,
+          vortexMaterial,
+          (vIdx * 0.21 + strand * 0.5) % 1.0,
           true,
-          true
+          true,
+          vortexGroup
         );
       }
     });
@@ -1044,9 +1656,24 @@ export function buildBvhRk4FlowField(options: BvhFlowBuildOptions): BvhFlowField
     groundEffect
   );
 
-  // Dispose temporary merged BVH geometry cleanly after building streamlines & pressure clouds
+  // 4. Build Interactive 2D-in-3D CFD Slice Plane (Inductiva Style) reusing the exact BVH collider
+  const slicePlane = createCfdSlicePlaneHandle(
+    collider,
+    modelBox,
+    center,
+    size,
+    isGroundVehicle,
+    groundEffect,
+    yawRad
+  );
+  slicePlane.updateSlice(
+    initialSliceAxis,
+    initialSlicePosition,
+    initialSliceFieldMode,
+    windSpeedMs
+  );
+
   const triangleCount = collider?.triangleCount ?? 0;
-  collider?.geometry.dispose();
 
   const frontalHitRatio = totalStreams > 0 ? deflectedStreamCount / totalStreams : 0.25;
   const frontalAreaM2 = Math.max(0.24, Number((size.y * size.z * 1.15).toFixed(2)));
@@ -1068,10 +1695,32 @@ export function buildBvhRk4FlowField(options: BvhFlowBuildOptions): BvhFlowField
     )
   );
 
+  let isDisposed = false;
+  const dispose = () => {
+    if (isDisposed) return;
+    isDisposed = true;
+    for (let i = 0; i < ribbons.length; i++) {
+      ribbons[i].mesh.geometry.dispose();
+    }
+    filamentMaterial.dispose();
+    vortexMaterial.dispose();
+    pressureCloud.pointsObj.geometry.dispose();
+    pressureCloud.material.dispose();
+    pressureCloud.texture.dispose();
+    slicePlane.dispose();
+    collider?.geometry.dispose();
+  };
+
   return {
     streamlineGroup,
+    vortexGroup,
     ribbons,
     pressureCloud,
+    slicePlane,
+    filamentMaterial,
+    vortexMaterial,
+    filamentCount,
+    vortexCount,
     triangleCount,
     deflectedStreamCount,
     frontalHitRatio,
@@ -1079,5 +1728,6 @@ export function buildBvhRk4FlowField(options: BvhFlowBuildOptions): BvhFlowField
     estimatedCl,
     frontalAreaM2,
     minClearanceToMesh: Number.isFinite(minClearanceToMesh) ? minClearanceToMesh : 0,
+    dispose,
   };
 }

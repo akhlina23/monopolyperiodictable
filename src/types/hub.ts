@@ -1,7 +1,7 @@
 import { ELEMENTS_118 } from '../data/elements';
 import { COMPOUNDS_DATABASE } from '../data/compounds';
 
-export type HubTab = 'home' | 'chemistry' | 'physics' | 'monopoly';
+export type HubTab = 'home' | 'chemistry' | 'physics' | 'math' | 'monopoly';
 
 export type FluidThemeId =
   | 'auto'
@@ -215,6 +215,11 @@ const TAB_DEFAULT_FLUID_MAP: Record<HubTab, FluidTriBandHex> = {
     depth: '#1E3A8A', // Deep Aerospace Blue
     highlight: '#F59E0B', // Telemetry Amber/Orange
   },
+  math: {
+    primary: '#10B981', // Arcade Emerald
+    depth: '#0F172A', // Deep Cartesian Slate
+    highlight: '#38BDF8', // Neon Cyan
+  },
   monopoly: {
     primary: '#1D4ED8', // Royal Blue
     depth: '#1E3A8A', // Midnight Royal
@@ -275,7 +280,7 @@ export interface HubSearchResult {
   id: string;
   title: string;
   subtitle: string;
-  group: 'Simulasi & Lab' | 'Fisika' | 'Unsur SPU' | 'Senyawa 3D' | 'Monopoly';
+  group: 'Simulasi & Lab' | 'Fisika' | 'Math Arena' | 'Unsur SPU' | 'Senyawa 3D' | 'Monopoly';
   tab: HubTab;
   intent: Omit<HubLaunchIntent, 'nonce'>;
   keywords: string;
@@ -430,12 +435,13 @@ const STATIC_MODULE_RESULTS: HubSearchResult[] = [
   },
   {
     id: 'phys-waves',
-    title: 'Wave Tank & Doppler',
-    subtitle: 'Interferensi gelombang, difraksi celah ganda & efek Doppler',
+    title: 'Wave & Ocean Hydrodynamics Lab (2D & 3D)',
+    subtitle: 'Rogue Wave Draupner, Tsunami Shoaling, Crossing Seas, Celah Ganda & Doppler',
     group: 'Fisika',
     tab: 'physics',
     intent: { physicsModule: 'waves' },
-    keywords: 'wave gelombang doppler interferensi difraksi akustik fisika',
+    keywords:
+      'wave gelombang ocean laut rogue wave draupner tsunami soliton crossing seas benjamin feir doppler interferensi difraksi akustik hidrodinamika 2d 3d fisika',
   },
   {
     id: 'phys-em',
@@ -463,6 +469,15 @@ const STATIC_MODULE_RESULTS: HubSearchResult[] = [
     tab: 'physics',
     intent: { physicsModule: 'thermodynamics' },
     keywords: 'thermodynamics termodinamika gas ideal piston pv nrt isotermal adiabatik maxwell boltzmann fisika',
+  },
+  {
+    id: 'math-function-wars',
+    title: 'Function Wars (Math Arena 2D)',
+    subtitle: 'Artileri kurva f(x) ala Graphwar: Solo Target, Vs AI 3v3 & 2P Hotseat',
+    group: 'Math Arena',
+    tab: 'math',
+    intent: {},
+    keywords: 'function wars graphwar math arena matematika fungsi kurva kartesius artileri sin cos tan parabola',
   },
   {
     id: 'monopoly-play',

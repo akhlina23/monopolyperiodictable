@@ -234,7 +234,7 @@ export const GravityLab3D: React.FC<GravityLab3DProps> = ({
 
     const scene = new THREE.Scene();
     scene.background = new THREE.Color(0x02040a);
-    scene.fog = new THREE.FogExp2(0x02040a, 0.0085);
+    scene.fog = new THREE.FogExp2(0x02040a, 0.0072);
 
     const pmrem = new THREE.PMREMGenerator(renderer);
     const envRT = pmrem.fromScene(new RoomEnvironment(), 0.04);
@@ -261,49 +261,87 @@ export const GravityLab3D: React.FC<GravityLab3DProps> = ({
     };
     controls.addEventListener('start', onControlStart);
 
-    // Space lighting + dynamic star light
-    const hemi = new THREE.HemisphereLight(0x93c5fd, 0x0f172a, 0.78);
+    // Cinematic Deep-Space Lighting Rig: balanced ambient + hemisphere + warm stellar key + cool cosmic rim + amber back-fill
+    const ambientLight = new THREE.AmbientLight(0x1e293b, 0.36);
+    scene.add(ambientLight);
+    const hemi = new THREE.HemisphereLight(0x93c5fd, 0x090d16, 0.72);
     scene.add(hemi);
-    const starLight = new THREE.PointLight(0xfff3c4, 3.6, 80, 0.85);
-    starLight.position.set(0, 2.0, 0);
+    const starLight = new THREE.PointLight(0xfff1c1, 4.2, 95, 0.8);
+    starLight.position.set(0, 2.2, 0);
     scene.add(starLight);
-    const rimDir = new THREE.DirectionalLight(0x38bdf8, 0.9);
-    rimDir.position.set(-14, 18, -16);
+    const rimDir = new THREE.DirectionalLight(0x38bdf8, 1.15);
+    rimDir.position.set(-16, 20, -18);
     scene.add(rimDir);
+    const warmFillDir = new THREE.DirectionalLight(0xf59e0b, 0.42);
+    warmFillDir.position.set(18, 8, 16);
+    scene.add(warmFillDir);
 
-    // Deep-Space Starfield (950 stars)
-    const starCount = 950;
-    const starPos = new Float32Array(starCount * 3);
-    const starCol = new Float32Array(starCount * 3);
+    // Layered Depth-Parallax Starfield Skybox (Near luminous stars + Far cosmic dust)
     let seed = 9187;
     const rand = () => {
       seed = (seed * 1664525 + 1013904223) % 4294967296;
       return seed / 4294967296;
     };
-    for (let i = 0; i < starCount; i++) {
+
+    const nearStarCount = 650;
+    const nearPos = new Float32Array(nearStarCount * 3);
+    const nearCol = new Float32Array(nearStarCount * 3);
+    for (let i = 0; i < nearStarCount; i++) {
       const theta = rand() * Math.PI * 2;
       const phi = Math.acos(2 * rand() - 1);
-      const r = 72 + rand() * 58;
-      starPos[i * 3] = r * Math.sin(phi) * Math.cos(theta);
-      starPos[i * 3 + 1] = r * Math.cos(phi);
-      starPos[i * 3 + 2] = r * Math.sin(phi) * Math.sin(theta);
+      const r = 64 + rand() * 34;
+      nearPos[i * 3] = r * Math.sin(phi) * Math.cos(theta);
+      nearPos[i * 3 + 1] = r * Math.cos(phi);
+      nearPos[i * 3 + 2] = r * Math.sin(phi) * Math.sin(theta);
       const tint = rand();
-      _color.setHex(tint > 0.7 ? 0xbae6fd : tint > 0.35 ? 0xf8fafc : 0xfde68a);
-      starCol[i * 3] = _color.r;
-      starCol[i * 3 + 1] = _color.g;
-      starCol[i * 3 + 2] = _color.b;
+      _color.setHex(tint > 0.72 ? 0xbae6fd : tint > 0.36 ? 0xf8fafc : 0xfde68a);
+      nearCol[i * 3] = _color.r;
+      nearCol[i * 3 + 1] = _color.g;
+      nearCol[i * 3 + 2] = _color.b;
     }
     const starsGeo = new THREE.BufferGeometry();
-    starsGeo.setAttribute('position', new THREE.BufferAttribute(starPos, 3));
-    starsGeo.setAttribute('color', new THREE.BufferAttribute(starCol, 3));
+    starsGeo.setAttribute('position', new THREE.BufferAttribute(nearPos, 3));
+    starsGeo.setAttribute('color', new THREE.BufferAttribute(nearCol, 3));
     const starsMat = new THREE.PointsMaterial({
-      size: 0.28,
+      size: 0.32,
       vertexColors: true,
       transparent: true,
-      opacity: 0.82,
+      opacity: 0.88,
+      blending: THREE.AdditiveBlending,
       depthWrite: false,
     });
-    scene.add(new THREE.Points(starsGeo, starsMat));
+    const nearStarsPoints = new THREE.Points(starsGeo, starsMat);
+    scene.add(nearStarsPoints);
+
+    const farStarCount = 1100;
+    const farPos = new Float32Array(farStarCount * 3);
+    const farCol = new Float32Array(farStarCount * 3);
+    for (let i = 0; i < farStarCount; i++) {
+      const theta = rand() * Math.PI * 2;
+      const phi = Math.acos(2 * rand() - 1);
+      const r = 105 + rand() * 65;
+      farPos[i * 3] = r * Math.sin(phi) * Math.cos(theta);
+      farPos[i * 3 + 1] = r * Math.cos(phi);
+      farPos[i * 3 + 2] = r * Math.sin(phi) * Math.sin(theta);
+      const tint = rand();
+      _color.setHex(tint > 0.65 ? 0x7dd3fc : tint > 0.3 ? 0xcbd5e1 : 0xc4b5fd);
+      farCol[i * 3] = _color.r;
+      farCol[i * 3 + 1] = _color.g;
+      farCol[i * 3 + 2] = _color.b;
+    }
+    const farStarsGeo = new THREE.BufferGeometry();
+    farStarsGeo.setAttribute('position', new THREE.BufferAttribute(farPos, 3));
+    farStarsGeo.setAttribute('color', new THREE.BufferAttribute(farCol, 3));
+    const farStarsMat = new THREE.PointsMaterial({
+      size: 0.2,
+      vertexColors: true,
+      transparent: true,
+      opacity: 0.56,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    const farStarsPoints = new THREE.Points(farStarsGeo, farStarsMat);
+    scene.add(farStarsPoints);
 
     // -----------------------------------------------------------------------
     // REAL-TIME 3D DEFORMED SPACETIME FABRIC WIREFRAME GRID (44 x 44)
@@ -318,7 +356,7 @@ export const GravityLab3D: React.FC<GravityLab3DProps> = ({
       vertexColors: true,
       wireframe: true,
       transparent: true,
-      opacity: 0.68,
+      opacity: 0.74,
     });
     const spacetimeWireMesh = new THREE.Mesh(gridGeo, wireMat);
     spacetimeWireMesh.position.y = -0.35;
@@ -509,6 +547,19 @@ export const GravityLab3D: React.FC<GravityLab3DProps> = ({
         lensingRing.renderOrder = 4;
         group.add(lensingRing);
         disposables.push(lensGeo, lensMat);
+
+        // Volumetric additive accretion corona glow around black hole
+        const bhHaloMat = new THREE.SpriteMaterial({
+          map: starGlowTex,
+          transparent: true,
+          opacity: 0.64,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false,
+        });
+        const bhHalo = new THREE.Sprite(bhHaloMat);
+        bhHalo.scale.setScalar(baseRadius * 7.8);
+        group.add(bhHalo);
+        disposables.push(bhHaloMat);
       } else if (b.kind === 'star' || b.kind === 'white_dwarf') {
         const geo = new THREE.SphereGeometry(baseRadius, 32, 32);
         const surfTex = getSurfaceTex(b);
@@ -1085,6 +1136,10 @@ export const GravityLab3D: React.FC<GravityLab3DProps> = ({
       posAttr.needsUpdate = true;
       colAttr.needsUpdate = true;
 
+      // Subtle depth-parallax drift on layered starfields
+      nearStarsPoints.rotation.y += dt * 0.008;
+      farStarsPoints.rotation.y += dt * 0.0025;
+
       controls.update();
       renderer.render(scene, camera);
 
@@ -1131,6 +1186,8 @@ export const GravityLab3D: React.FC<GravityLab3DProps> = ({
       fxSphereGeo.dispose();
       starsGeo.dispose();
       starsMat.dispose();
+      farStarsGeo.dispose();
+      farStarsMat.dispose();
       starGlowTex.dispose();
       blueGlowTex.dispose();
       cyanGlowTex.dispose();

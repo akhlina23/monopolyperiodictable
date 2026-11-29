@@ -439,23 +439,23 @@ const DragPolarAndPresetChart: React.FC = () => {
         <p className="text-[11px] text-[#94A3B8]">
           Menunjukkan rasio efisiensi aerodinamika (L/D maks) hingga batas kritis sudut stall (α ≈ 15°).
         </p>
-        <svg viewBox="0 0 320 205" className="w-full h-auto rounded-lg bg-[#060A14] border border-white/8">
+        <svg viewBox="0 0 368 205" className="w-full h-auto rounded-lg bg-[#060A14] border border-white/8">
           {/* Grid */}
           {[45, 85, 125, 165].map((y) => (
-            <line key={`gh-${y}`} x1="42" y1={y} x2="296" y2={y} stroke="#1E293B" strokeWidth="1" />
+            <line key={`gh-${y}`} x1="42" y1={y} x2="352" y2={y} stroke="#1E293B" strokeWidth="1" />
           ))}
-          {[95, 155, 215, 275].map((x) => (
+          {[100, 160, 220, 280, 340].map((x) => (
             <line key={`gv-${x}`} x1={x} y1="22" x2={x} y2="176" stroke="#1E293B" strokeWidth="1" />
           ))}
           {/* Axes */}
-          <line x1="42" y1="176" x2="298" y2="176" stroke="#94A3B8" strokeWidth="1.5" />
+          <line x1="42" y1="176" x2="354" y2="176" stroke="#94A3B8" strokeWidth="1.5" />
           <line x1="42" y1="20" x2="42" y2="176" stroke="#94A3B8" strokeWidth="1.5" />
           <text x="18" y="30" fill="#7DD3FC" fontSize="11" fontWeight="700" fontFamily="monospace">C_L</text>
-          <text x="278" y="194" fill="#FBBF24" fontSize="11" fontWeight="700" fontFamily="monospace">C_D</text>
+          <text x="332" y="194" fill="#FBBF24" fontSize="11" fontWeight="700" fontFamily="monospace">C_D</text>
 
           {/* Parabolic Drag Polar C_D = C_D0 + k * C_L^2 up to Stall, then sharp drop */}
           <path
-            d="M 78 164 C 66 136, 72 95, 114 62 C 148 38, 186 34, 210 44 C 232 54, 256 84, 282 114"
+            d="M 78 164 C 66 136, 72 95, 114 62 C 148 38, 186 34, 210 44 C 232 54, 256 84, 284 114"
             fill="none"
             stroke="#38BDF8"
             strokeWidth="2.8"
@@ -474,9 +474,9 @@ const DragPolarAndPresetChart: React.FC = () => {
             STALL (α ≈ 15°)
           </text>
 
-          {/* Post-stall arrow */}
-          <text x="242" y="116" fill="#FDA4AF" fontSize="9" fontFamily="monospace">
-            Lift anjlok, Drag melonjak
+          {/* Post-stall label with generous right padding */}
+          <text x="352" y="132" textAnchor="end" fill="#FDA4AF" fontSize="9.5" fontFamily="monospace">
+            Lift anjlok, Drag naik
           </text>
 
           {/* Min Drag point */}

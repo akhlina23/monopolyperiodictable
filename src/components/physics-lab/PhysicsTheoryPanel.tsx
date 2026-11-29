@@ -2,6 +2,10 @@ import React, { useEffect, useState } from 'react';
 import { BookOpen, Compass, Cpu, FlaskConical, Sigma, Sparkles } from 'lucide-react';
 import type { PhysicsModuleId } from '../../types/hub';
 import { AerodynamicsTheorySection } from './AerodynamicsTheorySection';
+import { OpticsTheorySection } from './OpticsTheorySection';
+import { GravityTheorySection } from './GravityTheorySection';
+import { WaveTheorySection } from './WaveTheorySection';
+import type { WarpSimParams } from './warpCosmologyPhysics';
 
 interface ScientistProfile {
   name: string;
@@ -9,7 +13,7 @@ interface ScientistProfile {
   role: string;
   initials: string;
   accentHex: string;
-  imageUrl: string;
+  wikipediaSlug: string;
 }
 
 interface FormulaCard {
@@ -31,7 +35,7 @@ interface ModuleTheoryData {
   visualCaption: string;
 }
 
-const THEORY_DATA: Record<PhysicsModuleId, ModuleTheoryData> = {
+export const THEORY_DATA: Record<PhysicsModuleId, ModuleTheoryData> = {
   'wind-tunnel': {
     title: 'Teori Aerodinamika & Dinamika Fluida (CFD)',
     subtitle: 'Prinsip Bernoulli, Lapisan Batas, Ground Effect & Bilangan Reynolds',
@@ -45,8 +49,7 @@ const THEORY_DATA: Record<PhysicsModuleId, ModuleTheoryData> = {
         role: 'Prinsip Konservasi Energi Fluida',
         initials: 'DB',
         accentHex: '#38BDF8',
-        imageUrl:
-          'https://upload.wikimedia.org/wikipedia/commons/thumb/d/d6/Daniel_Bernoulli_001.jpg/220px-Daniel_Bernoulli_001.jpg',
+        wikipediaSlug: 'Daniel_Bernoulli',
       },
       {
         name: 'Osborne Reynolds',
@@ -54,8 +57,7 @@ const THEORY_DATA: Record<PhysicsModuleId, ModuleTheoryData> = {
         role: 'Bilangan Reynolds & Aliran Turbulen',
         initials: 'OR',
         accentHex: '#22D3EE',
-        imageUrl:
-          'https://upload.wikimedia.org/wikipedia/commons/thumb/c/c8/OsborneReynolds.jpg/220px-OsborneReynolds.jpg',
+        wikipediaSlug: 'Osborne_Reynolds',
       },
     ],
     howItWorks: [
@@ -115,8 +117,7 @@ const THEORY_DATA: Record<PhysicsModuleId, ModuleTheoryData> = {
         role: 'Dispersi Spektrum Prisma & Opticks',
         initials: 'IN',
         accentHex: '#38BDF8',
-        imageUrl:
-          'https://upload.wikimedia.org/wikipedia/commons/thumb/f/f7/Portrait_of_Sir_Isaac_Newton%2C_1689_%28brightened%29.jpg/220px-Portrait_of_Sir_Isaac_Newton%2C_1689_%28brightened%29.jpg',
+        wikipediaSlug: 'Isaac_Newton',
       },
       {
         name: 'Willebrord Snellius',
@@ -124,8 +125,7 @@ const THEORY_DATA: Record<PhysicsModuleId, ModuleTheoryData> = {
         role: 'Hukum Pembiasan Cahaya (Snell)',
         initials: 'WS',
         accentHex: '#818CF8',
-        imageUrl:
-          'https://upload.wikimedia.org/wikipedia/commons/thumb/e/e5/Willebrord_Snellius.jpg/220px-Willebrord_Snellius.jpg',
+        wikipediaSlug: 'Willebrord_Snellius',
       },
     ],
     howItWorks: [
@@ -169,15 +169,15 @@ const THEORY_DATA: Record<PhysicsModuleId, ModuleTheoryData> = {
         detail: 'Dispersi prisma & kisi difraksi mengidentifikasi komposisi unsur kimia bintang dari spektrum cahayanya.',
       },
     ],
-    visualTitle: 'Tabel Lengkap Pembentukan Bayangan Cermin & Lensa + Sinar Istimewa',
-    visualCaption: 'Aturan Ruang Esbach: Ruang Benda + Ruang Bayangan = 5 (untuk Cermin Cekung & Lensa Cembung).',
+    visualTitle: 'Diagram Sinar Istimewa Interaktif, Alat Optik, Cacat Mata & Kalkulator Optik',
+    visualCaption: 'Referensi Kurikulum Optika Geometris (Ruangguru): Dalil Esbach, 4 Elemen Optik Interaktif, Lup/Mikroskop/Teropong & Kalkulator Lensa/Kacamata.',
   },
   gravity: {
-    title: 'Teori Gravitasi Universal, Mekanika Orbit & Relativitas Umum',
-    subtitle: 'Hukum Kepler-Newton, Kelengkungan Ruang-Waktu, Lubang Hitam & Evolusi Bintang',
+    title: 'Teori Gravitasi, Relativitas Umum Modern & Riset Space Warp Drive',
+    subtitle: 'Dilatasi Waktu Gravitasi (Veritasium 2025–2026), Jam Atom NIST 10⁻¹⁸, Lubang Hitam & Metrik Warp 1994–2025',
     accentHex: '#F59E0B',
     historyText:
-      'Isaac Newton (1687) menyatukan gerak apel jatuh dan orbit planet melalui Hukum Gravitasi Universal dalam Principia. Pada 1915, Albert Einstein merevolusi pemahaman gravitasi melalui Relativitas Umum: massa dan energi melengkungkan jaring ruang-waktu 4-dimensi, memprediksi pelensaan gravitasi serta Lubang Hitam.',
+      'Isaac Newton (1687) menyatukan gerak jatuh dan orbit planet melalui Hukum Gravitasi Universal, lalu Albert Einstein (1915) merevolusinya lewat Relativitas Umum: penyebab dominan gravitasi sehari-hari bukan sekadar "lekukan trampolin", melainkan Dilatasi Waktu Gravitasi—waktu berdetak lebih lambat di dekat massa. Hari ini, Jam Atom Optik Ytterbium NIST (akurasi 10⁻¹⁸) dan riset Warp Drive fisik (1994–2025) terus menguji batas teori Einstein.',
     scientists: [
       {
         name: 'Albert Einstein',
@@ -185,8 +185,7 @@ const THEORY_DATA: Record<PhysicsModuleId, ModuleTheoryData> = {
         role: 'Teori Relativitas Umum & Ruang-Waktu',
         initials: 'AE',
         accentHex: '#F59E0B',
-        imageUrl:
-          'https://upload.wikimedia.org/wikipedia/commons/thumb/3/3e/Einstein_1921_by_F_Schmutzer_-_restoration.jpg/220px-Einstein_1921_by_F_Schmutzer_-_restoration.jpg',
+        wikipediaSlug: 'Albert_Einstein',
       },
       {
         name: 'Johannes Kepler',
@@ -194,60 +193,59 @@ const THEORY_DATA: Record<PhysicsModuleId, ModuleTheoryData> = {
         role: '3 Hukum Gerak Orbit Planet',
         initials: 'JK',
         accentHex: '#FBBF24',
-        imageUrl:
-          'https://upload.wikimedia.org/wikipedia/commons/thumb/d/d4/Johannes_Kepler_1610.jpg/220px-Johannes_Kepler_1610.jpg',
+        wikipediaSlug: 'Johannes_Kepler',
       },
     ],
     howItWorks: [
-      'Setiap benda bermassa menarik benda lain berbanding terbalik dengan kuadrat jaraknya; planet tetap mengorbit karena kecepatan tangensialnya seimbang dengan tarikan sentripetal gravitasi.',
-      'Jika energi kinetik benda melebihi energi potensial gravitasinya (v ≥ v_esc), eksentrisitas e ≥ 1 dan benda terlepas ke ruang antarbintang dalam lintasan hiperbolik.',
-      'Pada Lubang Hitam, massa terkonsentrasi di bawah Radius Schwarzschild (R_s) sehingga bahkan cahaya tak dapat lolos melewati Cakrawala Peristiwa (Event Horizon); materi yang jatuh menambah massanya dan memperbesar R_s.',
-      'Akhir hidup bintang ditentukan oleh massa awalnya: < 8 M☉ menjadi Katai Putih, 8–20 M☉ meledak Supernova menjadi Bintang Neutron (Pulsar), dan > 20 M☉ runtuh menjadi Lubang Hitam.',
+      'Penyebab utama gravitasi sehari-hari adalah Dilatasi Waktu Gravitasi (waktu berjalan lebih lambat semakin dekat ke Bumi), sehingga garis dunia (geodesik) benda secara alami membelok ke bawah—bukan sekadar analogi bola di atas trampolin 2D.',
+      'Eksperimen Jam Atom Optik Ytterbium NIST (akurasi 10⁻¹⁸) dengan Optical Frequency Comb (Nobel 2005: Theodor Hänsch & John Hall) membandingkan Boulder vs. Gunung Blue Sky (~4.326 m) untuk menguji pertemuan Relativitas Umum dan superposisi kuantum.',
+      'Jika kecepatan orbital v ≥ v_esc, benda terlepas ke ruang antarbintang; pada Lubang Hitam, massa terkonsentrasi di bawah Radius Schwarzschild (R_s) sehingga dτ/dt → 0 di Cakrawala Peristiwa dan evolusi bintang ditentukan massa awalnya (<8, 8–20, >20 M☉).',
+      'Riset Space Warp Drive berevolusi dari Metrik Alcubierre (1994, FTL butuh energi negatif) menuju solusi sub-luminal berenergi positif oleh Bobrick–Martire (2021) & Fuchs et al. (2024) hingga desain diskrit Harold "Sonny" White (2025)—namun FTL tetap butuh energi negatif dan terikat kekekalan momentum.',
     ],
     formulas: [
       {
-        name: 'Gravitasi Universal Newton',
-        formula: 'F = G · (M · m) / r²',
+        name: 'Gravitasi Universal & Escape Velocity',
+        formula: 'F = G·(M·m)/r²  |  v_esc = √(2GM/r)',
         variables: 'G = 6.674×10⁻¹¹ N·m²/kg², M, m: massa (kg), r: jarak pusat (m)',
       },
       {
-        name: 'Kecepatan Lepas (Escape)',
-        formula: 'v_esc = √(2GM / r)',
-        variables: 'Kecepatan minimum untuk lepas dari sumur gravitasi bermassa M pada jarak r',
+        name: 'Dilatasi Waktu Gravitasi (Medan Lemah & Schwarzschild)',
+        formula: 'Δf/f ≈ g·Δh/c²  |  dτ/dt = √(1 − R_s/r)',
+        variables: 'Δh: selisih ketinggian (m), c: 3×10⁸ m/s, dτ/dt: laju jam lokal terhadap pengamat jauh',
       },
       {
-        name: 'Radius Schwarzschild (BH)',
+        name: 'Radius Schwarzschild (Lubang Hitam)',
         formula: 'R_s = 2GM / c²',
-        variables: 'c: kecepatan cahaya (3×10⁸ m/s); batas cakrawala peristiwa lubang hitam',
+        variables: 'Batas Cakrawala Peristiwa (Event Horizon) tempat bahkan cahaya tidak dapat lolos',
       },
     ],
     applications: [
       {
+        title: 'Jam Atom Optik NIST & Geodesi Relativistik',
+        detail: 'Akurasi 10⁻¹⁸ dengan Optical Frequency Comb mampu mendeteksi beda ketinggian sentimeter serta menguji gravitasi pada superposisi kuantum.',
+      },
+      {
         title: 'Koreksi Relativistik Satelit GPS',
-        detail: 'Jam atom di orbit GPS berdetak ~38 mikrodetik/hari lebih cepat akibat dilatasi waktu gravitasi; tanpa koreksi Einstein, GPS meleset >10 km tiap hari.',
+        detail: 'Jam di orbit GPS berdetak ~38,6 mikrodetik/hari lebih cepat (+45,8 μs GR − 7,2 μs SR); tanpa koreksi Einstein, navigasi meleset ~11 km/hari.',
       },
       {
-        title: 'Manuver Gravitational Slingshot',
-        detail: 'Wahana Voyager dan Cassini mencuri momentum orbital Jupiter & Saturnus untuk mencapai pinggiran Tata Surya tanpa bahan bakar raksasa.',
+        title: 'Deteksi Gelombang Gravitasi (LIGO) & EHT',
+        detail: 'Interferometer laser menangkap riak ruang-waktu tabrakan lubang hitam dan EHT memotret cincin foton M87* serta Sgr A*.',
       },
       {
-        title: 'Deteksi Gelombang Gravitasi (LIGO)',
-        detail: 'Interferometer laser mendeteksi riak ruang-waktu dari tabrakan dua lubang hitam dan bintang neutron bermiliar tahun cahaya jauhnya.',
-      },
-      {
-        title: 'Pencitraan Event Horizon Telescope',
-        detail: 'Jaringan teleskop radio global berhasil memotret cincin foton dan piringan akresi lubang hitam supermasif M87* dan Sgr A*.',
+        title: 'Riset Metrik Warp Drive Modern (1994–2025)',
+        detail: 'Studi Applied Physics (Bobrick–Martire, Fuchs et al.) memetakan syarat energi positif sub-luminal sambil menjaga ketelitian hukum kekekalan momentum.',
       },
     ],
-    visualTitle: 'Diagram Evolusi & Kematian Bintang Berdasarkan Massa Awal (M☉)',
-    visualCaption: 'Gunakan tombol "Picu Supernova" dan slider massa (0.2–25 M☉) di atas untuk melihat langsung ketiga jalur ini.',
+    visualTitle: 'Relativitas Modern, Derivasi Alcubierre Interaktif, Riset Warp 1994–2025, Hakikat Ruang & 18 Referensi',
+    visualCaption: 'Dilatasi Waktu & Jam Atom NIST · Plot f(r_s) & θ(x) Sinkron 3D · Energi Log-Scale · Apa Itu Ruang? · 6 Video & 12 Jurnal Ilmiah.',
   },
   waves: {
-    title: 'Teori Gelombang, Interferensi Celah Ganda & Efek Doppler',
-    subtitle: 'Superposisi Konstruktif-Destruktif, Pergeseran Frekuensi & Sonic Boom (Kerucut Mach)',
+    title: 'Teori Gelombang, Akustik, Hidrodinamika Laut & Rogue Wave',
+    subtitle: 'Interferensi Young, Efek Doppler, Soliton, Tsunami Shoaling, Crossing Seas (Draupner 1995) & Distribusi Rayleigh',
     accentHex: '#2DD4BF',
     historyText:
-      'Thomas Young (1801) membuktikan sifat gelombang cahaya lewat eksperimen celah ganda (Double-Slit) yang menghasilkan pita terang-gelap interferensi. Pada 1842, Christian Doppler menjelaskan pergeseran frekuensi gelombang akibat gerak relatif sumber terhadap pengamat—fenomena kunci di balik radar cuaca hingga pengukuran ekspansi alam semesta.',
+      'Thomas Young (1801) membuktikan interferensi celah ganda, Christian Doppler (1842) merumuskan pergeseran frekuensi gelombang, dan John Scott Russell (1834) menemukan Soliton. Di laut lepas, laporan gelombang monster ~33 m oleh Jules Dumont d’Urville (1829) sempat ditolak François Arago hingga dibuktikan sensor laser Anjungan Draupner (1 Jan 1995: 25,6 m) dan radar satelit ESA MaxWave (2000).',
     scientists: [
       {
         name: 'Christian Doppler',
@@ -255,8 +253,7 @@ const THEORY_DATA: Record<PhysicsModuleId, ModuleTheoryData> = {
         role: 'Efek Pergeseran Frekuensi Doppler',
         initials: 'CD',
         accentHex: '#2DD4BF',
-        imageUrl:
-          'https://upload.wikimedia.org/wikipedia/commons/thumb/e/e1/Christian_Doppler.jpg/220px-Christian_Doppler.jpg',
+        wikipediaSlug: 'Christian_Doppler',
       },
       {
         name: 'Thomas Young',
@@ -264,53 +261,68 @@ const THEORY_DATA: Record<PhysicsModuleId, ModuleTheoryData> = {
         role: 'Eksperimen Interferensi Celah Ganda',
         initials: 'TY',
         accentHex: '#38BDF8',
-        imageUrl:
-          'https://upload.wikimedia.org/wikipedia/commons/thumb/3/3c/Thomas_Young_%28scientist%29.jpg/220px-Thomas_Young_%28scientist%29.jpg',
+        wikipediaSlug: 'Thomas_Young_(scientist)',
+      },
+      {
+        name: 'John Scott Russell',
+        years: '1808–1882',
+        role: 'Penemu Gelombang Soliter (Soliton 1834)',
+        initials: 'JR',
+        accentHex: '#F59E0B',
+        wikipediaSlug: 'John_Scott_Russell',
+      },
+      {
+        name: "Jules Dumont d'Urville",
+        years: '1790–1842',
+        role: 'Pelapor Rogue Wave Astrolabe (1829)',
+        initials: 'JD',
+        accentHex: '#FB7185',
+        wikipediaSlug: 'Jules_Dumont_d%27Urville',
       },
     ],
     howItWorks: [
-      'Prinsip Superposisi menyatakan bahwa ketika dua gelombang bertemu di satu titik, simpangan totalnya adalah jumlah aljabar kedua gelombang tersebut.',
-      'Puncak bertemu puncak (beda lintasan nλ) menghasilkan interferensi konstruktif (amplitudo 2×), sedangkan puncak bertemu lembah ((n+½)λ) saling meniadakan (nodal/destruktif).',
-      'Saat sumber gelombang bergerak mendekati pengamat, muka gelombang terkompresi sehingga frekuensi teramati f′ meningkat (nada lebih tinggi / blueshift); saat menjauh, f′ menurun (redshift).',
-      'Ketika kecepatan sumber v_s menyamai atau melampaui kecepatan gelombang c (Mach ≥ 1), muka gelombang bertumpuk membentuk dinding kejut berbentuk kerucut Mach (Sonic Boom).',
+      'Prinsip Superposisi & Interferensi: puncak bertemu puncak menghasilkan amplitudo konstruktif (2×), sedangkan beda lintasan (n+½)λ saling meniadakan membentuk garis nodal dan simpul gelombang berdiri.',
+      'Efek Doppler & Kerucut Mach: gerak sumber mendekati pengamat memampatkan muka gelombang (f′ naik), dan pada kecepatan supersonik (Mach > 1) membentuk kerucut gelombang kejut sin(α) = 1/M.',
+      'Dispersi Airy & Tsunami Shoaling: di laut dalam gelombang panjang melaju lebih cepat (ω² = gk) memicu Fokus Dispersif; pada Tsunami, saat memasuki pantai dangkal kecepatan turun c = √(gd) dan tinggi melonjak via Hukum Green (H ∝ d⁻¹/⁴).',
+      'Rogue Wave (H_max ≥ 2·H_s): ketidakstabilan non-linear Benjamin–Feir ("mencuri" energi tetangga) serta Crossing Seas (±45° ala Draupner 1995) melampaui batas pecah gelombang satu arah hingga 25–35 m (atau terbalik menjadi Rogue Hole).',
     ],
     formulas: [
       {
-        name: 'Efek Doppler Klasik',
-        formula: 'f′ = f₀ · (v ± v_p) / (v ∓ v_s)',
-        variables: 'f₀: frekuensi sumber (Hz), v: cepat rambat gelombang, v_s: laju sumber, v_p: laju pengamat',
+        name: 'Efek Doppler & Sudut Kerucut Mach',
+        formula: 'f′ = f₀ · (v ± v_p)/(v ∓ v_s)  |  sin(α) = 1/M',
+        variables: 'v: cepat rambat gelombang, v_s: laju sumber, M = v_s/v (Angka Mach)',
       },
       {
-        name: 'Sudut Kerucut Mach',
-        formula: 'sin(μ) = c / v_s = 1 / M',
-        variables: 'M: Angka Mach (v_s / c), μ: setengah sudut puncak kerucut gelombang kejut',
+        name: 'Dispersi Airy & Shoaling (Hukum Green)',
+        formula: 'ω² = g·k·tanh(k·d)  |  H/H₀ = (d₀/d)^(1/4)',
+        variables: 'k = 2π/λ: bilangan gelombang, d: kedalaman laut (m), g = 9,81 m/s²',
       },
       {
-        name: 'Interferensi Celah Ganda',
-        formula: 'd · sin(θ) = m · λ',
-        variables: 'd: jarak antar celah (m), m: orde terang (0, ±1, ±2...), λ: panjang gelombang (m)',
+        name: 'Densitas Energi Gelombang & Batas Rogue Wave',
+        formula: 'E = ⅛·ρ·g·H²  |  Rogue Wave: H_max / H_s ≥ 2,0',
+        variables: 'ρ ≈ 1025 kg/m³ (air laut), H_s: tinggi signifikan rata-rata ⅓ ombak tertinggi',
       },
     ],
     applications: [
       {
-        title: 'USG Doppler Medis & Ekokardiografi',
-        detail: 'Mengukur kecepatan serta arah aliran darah di jantung dan pembuluh arteri secara non-invasif.',
+        title: 'Desain Anjungan Lepas Pantai & Kapal Samudra',
+        detail: 'Standar rekayasa dek rig minyak (pasca-Draupner 1995) memperhitungkan beban hantaman kuadratik E ∝ H² dari Crossing Seas.',
       },
       {
-        title: 'Headphone Active Noise Cancelling (ANC)',
-        detail: 'Mikrofon merekam bising luar lalu memancarkan gelombang anti-fase (180°) untuk interferensi destruktif.',
+        title: 'Sistem Peringatan Dini Tsunami (Pelampung DART)',
+        detail: 'Sensor tekanan dasar laut mendeteksi lonjakan 1 m super-panjang di laut dalam sebelum shoaling 20–30 m tiba di pantai.',
       },
       {
-        title: 'Radar Doppler Cuaca & Lalu Lintas',
-        detail: 'Mendeteksi rotasi badai tornado dan kecepatan kendaraan dari pergeseran frekuensi pantulan gelombang mikro.',
+        title: 'Radar Doppler Cuaca, USG Medis & ANC',
+        detail: 'Pergeseran frekuensi mengukur aliran darah dan badai; interferensi destruktif meredam kebisingan headphone ANC.',
       },
       {
-        title: 'Kosmologi Redshift Galaksi',
-        detail: 'Pergeseran Doppler merah pada spektrum galaksi membuktikan bahwa alam semesta sedang mengembang.',
+        title: 'Serat Optik Soliton & Pemetaan Satelit SAR',
+        detail: 'Pulsa Soliton mengirim data lintas samudra tanpa dispersi; radar satelit memantau kondisi gelombang ekstrem global.',
       },
     ],
-    visualTitle: 'Klasifikasi Angka Mach & Geometri Kerucut Gelombang Kejut',
-    visualCaption: 'Semakin tinggi Angka Mach (> 1.0), semakin lancip sudut kerucut Mach sin(μ) = 1/M.',
+    visualTitle: 'Sejarah Rogue Wave, Distribusi Rayleigh Interaktif, Tsunami vs Rogue Wave & Kalkulator Gelombang',
+    visualCaption: 'Draupner 1995 · ESA MaxWave · Grafik Rayleigh (H > 2·H_s) · Kalkulator Langkah-demi-Langkah · 5 Referensi Kredibel.',
   },
   electromagnetism: {
     title: 'Teori Elektromagnetisme, Gaya Lorentz & Induksi Faraday',
@@ -325,8 +337,7 @@ const THEORY_DATA: Record<PhysicsModuleId, ModuleTheoryData> = {
         role: 'Hukum Induksi Elektromagnetik',
         initials: 'MF',
         accentHex: '#A855F7',
-        imageUrl:
-          'https://upload.wikimedia.org/wikipedia/commons/thumb/8/88/M_Faraday_Th_Phillips_oil_1842.jpg/220px-M_Faraday_Th_Phillips_oil_1842.jpg',
+        wikipediaSlug: 'Michael_Faraday',
       },
       {
         name: 'Hendrik Lorentz',
@@ -334,8 +345,7 @@ const THEORY_DATA: Record<PhysicsModuleId, ModuleTheoryData> = {
         role: 'Persamaan Gaya Lorentz & Nobel 1902',
         initials: 'HL',
         accentHex: '#C084FC',
-        imageUrl:
-          'https://upload.wikimedia.org/wikipedia/commons/thumb/3/33/Hendrik_Antoon_Lorentz.jpg/220px-Hendrik_Antoon_Lorentz.jpg',
+        wikipediaSlug: 'Hendrik_Lorentz',
       },
     ],
     howItWorks: [
@@ -395,8 +405,7 @@ const THEORY_DATA: Record<PhysicsModuleId, ModuleTheoryData> = {
         role: 'Kinematika Gerak Parabola & Inersia',
         initials: 'GG',
         accentHex: '#EC4899',
-        imageUrl:
-          'https://upload.wikimedia.org/wikipedia/commons/thumb/d/d4/Justus_Sustermans_-_Portrait_of_Galileo_Galilei%2C_1636.jpg/220px-Justus_Sustermans_-_Portrait_of_Galileo_Galilei%2C_1636.jpg',
+        wikipediaSlug: 'Galileo_Galilei',
       },
       {
         name: 'Edward Lorenz',
@@ -404,8 +413,7 @@ const THEORY_DATA: Record<PhysicsModuleId, ModuleTheoryData> = {
         role: 'Teori Chaos & Efek Kupu-Kupu',
         initials: 'EL',
         accentHex: '#F472B6',
-        imageUrl:
-          'https://upload.wikimedia.org/wikipedia/commons/thumb/3/3a/Edward_Norton_Lorenz.jpg/220px-Edward_Norton_Lorenz.jpg',
+        wikipediaSlug: 'Edward_Norton_Lorenz',
       },
     ],
     howItWorks: [
@@ -465,8 +473,7 @@ const THEORY_DATA: Record<PhysicsModuleId, ModuleTheoryData> = {
         role: 'Distribusi Kecepatan Molekul Gas',
         initials: 'JM',
         accentHex: '#FB923C',
-        imageUrl:
-          'https://upload.wikimedia.org/wikipedia/commons/thumb/5/57/James_Clerk_Maxwell.png/220px-James_Clerk_Maxwell.png',
+        wikipediaSlug: 'James_Clerk_Maxwell',
       },
       {
         name: 'Ludwig Boltzmann',
@@ -474,8 +481,7 @@ const THEORY_DATA: Record<PhysicsModuleId, ModuleTheoryData> = {
         role: 'Mekanika Statistik & Entropi S = k ln W',
         initials: 'LB',
         accentHex: '#F59E0B',
-        imageUrl:
-          'https://upload.wikimedia.org/wikipedia/commons/thumb/a/ad/Boltzmann2.jpg/220px-Boltzmann2.jpg',
+        wikipediaSlug: 'Ludwig_Boltzmann',
       },
     ],
     howItWorks: [
@@ -525,29 +531,147 @@ const THEORY_DATA: Record<PhysicsModuleId, ModuleTheoryData> = {
 };
 
 // ---------------------------------------------------------------------------
-// ZERO-BROKEN-IMAGE SCIENTIST PORTRAIT CARD
+// CACHED WIKIPEDIA REST API PORTRAIT FETCHER (Map + localStorage + Dedupe)
+// ---------------------------------------------------------------------------
+const WIKI_PORTRAIT_STORAGE_KEY = 'chem_physics_wiki_portraits_v1';
+const WIKI_PORTRAIT_TTL_MS = 7 * 24 * 60 * 60 * 1000; // 7 days
+
+const memoryPortraitCache = new Map<string, string | null>();
+const inflightPortraitRequests = new Map<string, Promise<string | null>>();
+
+interface StoredPortraitEntry {
+  url: string | null;
+  ts: number;
+}
+
+function readStoredPortrait(slug: string): { hit: boolean; url: string | null } {
+  if (typeof localStorage === 'undefined') return { hit: false, url: null };
+  try {
+    const raw = localStorage.getItem(WIKI_PORTRAIT_STORAGE_KEY);
+    if (!raw) return { hit: false, url: null };
+    const parsed = JSON.parse(raw) as Record<string, StoredPortraitEntry>;
+    const entry = parsed[slug];
+    if (!entry || typeof entry.ts !== 'number') return { hit: false, url: null };
+    if (Date.now() - entry.ts > WIKI_PORTRAIT_TTL_MS) return { hit: false, url: null };
+    return { hit: true, url: typeof entry.url === 'string' ? entry.url : null };
+  } catch {
+    return { hit: false, url: null };
+  }
+}
+
+function writeStoredPortrait(slug: string, url: string | null): void {
+  if (typeof localStorage === 'undefined') return;
+  try {
+    const raw = localStorage.getItem(WIKI_PORTRAIT_STORAGE_KEY);
+    const parsed: Record<string, StoredPortraitEntry> = raw ? JSON.parse(raw) : {};
+    parsed[slug] = { url, ts: Date.now() };
+    localStorage.setItem(WIKI_PORTRAIT_STORAGE_KEY, JSON.stringify(parsed));
+  } catch {
+    // Ignore quota / privacy mode storage errors
+  }
+}
+
+export function clearWikipediaPortraitCache(): void {
+  memoryPortraitCache.clear();
+  inflightPortraitRequests.clear();
+  if (typeof localStorage !== 'undefined') {
+    try {
+      localStorage.removeItem(WIKI_PORTRAIT_STORAGE_KEY);
+    } catch {
+      // Ignore storage errors
+    }
+  }
+}
+
+export async function fetchWikipediaPortrait(slug: string): Promise<string | null> {
+  if (memoryPortraitCache.has(slug)) {
+    return memoryPortraitCache.get(slug) ?? null;
+  }
+
+  const stored = readStoredPortrait(slug);
+  if (stored.hit && stored.url) {
+    memoryPortraitCache.set(slug, stored.url);
+    return stored.url;
+  }
+
+  const existingPromise = inflightPortraitRequests.get(slug);
+  if (existingPromise) return existingPromise;
+
+  const request = (async () => {
+    try {
+      const endpoint = `https://en.wikipedia.org/api/rest_v1/page/summary/${encodeURIComponent(slug)}`;
+      const res = await fetch(endpoint, { headers: { Accept: 'application/json' } });
+      if (!res.ok) {
+        memoryPortraitCache.set(slug, null);
+        return null;
+      }
+      const payload = (await res.json()) as {
+        thumbnail?: { source?: string };
+        originalimage?: { source?: string };
+      };
+      const resolvedUrl = payload?.thumbnail?.source || payload?.originalimage?.source || null;
+      memoryPortraitCache.set(slug, resolvedUrl);
+      if (resolvedUrl) {
+        writeStoredPortrait(slug, resolvedUrl);
+      }
+      return resolvedUrl;
+    } catch {
+      memoryPortraitCache.set(slug, null);
+      return null;
+    } finally {
+      inflightPortraitRequests.delete(slug);
+    }
+  })();
+
+  inflightPortraitRequests.set(slug, request);
+  return request;
+}
+
+// ---------------------------------------------------------------------------
+// ZERO-BROKEN-IMAGE SCIENTIST PORTRAIT CARD (Wikipedia API + Monogram Fallback)
 // ---------------------------------------------------------------------------
 const ScientistPortraitCard: React.FC<{ scientist: ScientistProfile }> = ({ scientist }) => {
+  const [portraitUrl, setPortraitUrl] = useState<string | null>(
+    () => memoryPortraitCache.get(scientist.wikipediaSlug) ?? null
+  );
   const [imgFailed, setImgFailed] = useState(false);
 
   useEffect(() => {
+    let cancelled = false;
     setImgFailed(false);
-  }, [scientist.imageUrl]);
+
+    const cached = memoryPortraitCache.get(scientist.wikipediaSlug);
+    if (cached !== undefined) {
+      setPortraitUrl(cached);
+      return;
+    }
+
+    setPortraitUrl(null);
+    fetchWikipediaPortrait(scientist.wikipediaSlug).then((url) => {
+      if (!cancelled) {
+        setPortraitUrl(url);
+      }
+    });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [scientist.wikipediaSlug]);
 
   return (
     <div className="flex items-center gap-3 rounded-xl bg-slate-900/75 border border-white/10 p-2.5">
       <div
-        className="w-14 h-14 rounded-xl overflow-hidden shrink-0 border flex items-center justify-center bg-slate-950"
+        className="w-14 h-14 rounded-xl overflow-hidden shrink-0 border border-white/15 shadow-md flex items-center justify-center bg-slate-950"
         style={{ borderColor: `${scientist.accentHex}55` }}
       >
-        {!imgFailed ? (
+        {portraitUrl && !imgFailed ? (
           <img
-            src={scientist.imageUrl}
+            src={portraitUrl}
             alt={scientist.name}
             referrerPolicy="no-referrer"
             loading="lazy"
             onError={() => setImgFailed(true)}
-            className="w-full h-full object-cover object-top"
+            className="w-14 h-14 object-cover object-top"
           />
         ) : (
           <svg viewBox="0 0 64 64" className="w-full h-full" aria-label={scientist.name}>
@@ -593,165 +717,7 @@ const ScientistPortraitCard: React.FC<{ scientist: ScientistProfile }> = ({ scie
 // BESPOKE INTERACTIVE VISUAL REFERENCE DIAGRAMS / TABLES
 // ---------------------------------------------------------------------------
 
-const OpticsVisualRef: React.FC = () => {
-  const rows = [
-    {
-      posisi: 'Ruang III (s > 2f / > R)',
-      bayangan: 'Ruang II (f < s′ < 2f)',
-      sifat: 'Nyata, Terbalik, Diperkecil',
-      contoh: 'Kamera, Mata manusia',
-    },
-    {
-      posisi: 'Tepat di 2f (s = 2f = R)',
-      bayangan: 'Tepat di 2f (s′ = 2f)',
-      sifat: 'Nyata, Terbalik, Sama Besar',
-      contoh: 'Mesin fotokopi 1:1',
-    },
-    {
-      posisi: 'Ruang II (f < s < 2f)',
-      bayangan: 'Ruang III (s′ > 2f)',
-      sifat: 'Nyata, Terbalik, Diperbesar',
-      contoh: 'Proyektor bioskop, Mikroskop',
-    },
-    {
-      posisi: 'Tepat di Fokus (s = f)',
-      bayangan: 'Tak Hingga (s′ = ∞)',
-      sifat: 'Sinar sejajar (tidak berpotongan)',
-      contoh: 'Lampu sorot / Mercusuar',
-    },
-    {
-      posisi: 'Ruang I (s < f)',
-      bayangan: 'Ruang IV (di belakang cermin / depan lensa)',
-      sifat: 'Maya, Tegak, Diperbesar',
-      contoh: 'Lup (Kaca pembesar), Cermin rias',
-    },
-    {
-      posisi: 'Cermin Cembung / Lensa Cekung (Semua s)',
-      bayangan: 'Ruang IV (0 < |s′| < |f|)',
-      sifat: 'Selalu Maya, Tegak, Diperkecil',
-      contoh: 'Spion kendaraan, Kacamata miopi',
-    },
-  ];
 
-  return (
-    <div className="grid grid-cols-1 xl:grid-cols-12 gap-4 items-start">
-      <div className="xl:col-span-7 overflow-x-auto">
-        <table className="w-full text-left border-collapse text-[11.5px]">
-          <thead>
-            <tr className="border-b border-white/12 text-[#7DD3FC] font-mono">
-              <th className="py-2 pr-3">Posisi Benda</th>
-              <th className="py-2 pr-3">Letak Bayangan</th>
-              <th className="py-2 pr-3">Sifat Bayangan</th>
-              <th className="py-2">Aplikasi</th>
-            </tr>
-          </thead>
-          <tbody className="divide-y divide-white/8 text-[#CBD5E1]">
-            {rows.map((r) => (
-              <tr key={r.posisi} className="hover:bg-white/[0.03]">
-                <td className="py-2 pr-3 font-semibold text-[#F4F1EA]">{r.posisi}</td>
-                <td className="py-2 pr-3 font-mono text-[11px]">{r.bayangan}</td>
-                <td className="py-2 pr-3 text-[#34D399]">{r.sifat}</td>
-                <td className="py-2 text-[#94A3B8]">{r.contoh}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
-
-      {/* Special Rays Diagram (Lensa Cembung / Sinar Istimewa) */}
-      <div className="xl:col-span-5 rounded-xl bg-slate-950/80 border border-white/10 p-3">
-        <div className="text-[11px] font-mono text-[#7DD3FC] mb-1.5">
-          Diagram 3 Sinar Istimewa (Lensa Cembung)
-        </div>
-        <svg viewBox="0 0 340 155" className="w-full h-auto">
-          {/* Optical axis */}
-          <line x1="10" y1="82" x2="330" y2="82" stroke="#475569" strokeDasharray="4 3" strokeWidth="1" />
-          {/* Convex lens */}
-          <path
-            d="M170 20 Q186 82 170 144 Q154 82 170 20 Z"
-            fill="#38BDF8"
-            fillOpacity="0.22"
-            stroke="#38BDF8"
-            strokeWidth="1.8"
-          />
-          {/* Focal markers 2F, F, F', 2F' */}
-          {[
-            { x: 60, lbl: '2F' },
-            { x: 115, lbl: 'F' },
-            { x: 225, lbl: "F'" },
-            { x: 280, lbl: "2F'" },
-          ].map((pt) => (
-            <g key={pt.lbl}>
-              <circle cx={pt.x} cy="82" r="3" fill="#F59E0B" />
-              <text x={pt.x} y="97" textAnchor="middle" fill="#94A3B8" fontSize="10" fontFamily="monospace">
-                {pt.lbl}
-              </text>
-            </g>
-          ))}
-          {/* Object arrow at x=78 (Ruang III) */}
-          <line x1="78" y1="82" x2="78" y2="42" stroke="#F8FAFC" strokeWidth="2.4" />
-          <polygon points="78,36 74,44 82,44" fill="#F8FAFC" />
-          <text x="78" y="31" textAnchor="middle" fill="#F8FAFC" fontSize="9.5">Benda</text>
-
-          {/* Ray 1: parallel -> through F' */}
-          <polyline points="78,42 170,42 262,108" fill="none" stroke="#38BDF8" strokeWidth="1.7" />
-          {/* Ray 2: through optical center O */}
-          <line x1="78" y1="42" x2="262" y2="122" stroke="#34D399" strokeWidth="1.7" />
-          {/* Ray 3: through F -> parallel */}
-          <polyline points="78,42 170,112 275,112" fill="none" stroke="#F59E0B" strokeWidth="1.5" strokeDasharray="3 2" />
-
-          {/* Real inverted image at x~255 */}
-          <line x1="252" y1="82" x2="252" y2="112" stroke="#FB7185" strokeWidth="2.4" />
-          <polygon points="252,118 248,110 256,110" fill="#FB7185" />
-          <text x="252" y="132" textAnchor="middle" fill="#FB7185" fontSize="9.5">Bayangan</text>
-        </svg>
-      </div>
-    </div>
-  );
-};
-
-const GravityVisualRef: React.FC = () => (
-  <svg viewBox="0 0 680 185" className="w-full h-auto rounded-xl bg-slate-950/70 border border-white/10 p-2">
-    {/* Origin Star */}
-    <circle cx="62" cy="92" r="24" fill="#FDE047" fillOpacity="0.9" />
-    <circle cx="62" cy="92" r="32" fill="#F59E0B" fillOpacity="0.22" />
-    <text x="62" y="142" textAnchor="middle" fill="#F8FAFC" fontSize="11" fontWeight="700">Bintang Deret</text>
-    <text x="62" y="156" textAnchor="middle" fill="#94A3B8" fontSize="10">Utama (M☉)</text>
-
-    {/* Branch 1: < 8 M☉ */}
-    <path d="M96 82 C145 45, 175 36, 225 36" fill="none" stroke="#2DD4BF" strokeWidth="2.2" />
-    <rect x="225" y="18" width="165" height="36" rx="8" fill="#0F172A" stroke="#2DD4BF" strokeOpacity="0.65" />
-    <text x="307" y="34" textAnchor="middle" fill="#5EEAD4" fontSize="11" fontWeight="700">&lt; 8 M☉ · Nebula Planet</text>
-    <text x="307" y="48" textAnchor="middle" fill="#CBD5E1" fontSize="9.5">Selubung gas terlepas halus</text>
-    <line x1="390" y1="36" x2="445" y2="36" stroke="#2DD4BF" strokeWidth="2" />
-    <circle cx="468" cy="36" r="10" fill="#E0F2FE" />
-    <circle cx="468" cy="36" r="16" fill="#38BDF8" fillOpacity="0.28" />
-    <text x="496" y="34" fill="#F8FAFC" fontSize="11.5" fontWeight="700">Katai Putih (White Dwarf)</text>
-    <text x="496" y="48" fill="#94A3B8" fontSize="10">Inti karbon-oksigen superpadat</text>
-
-    {/* Branch 2: 8–20 M☉ */}
-    <path d="M96 92 L225 92" fill="none" stroke="#38BDF8" strokeWidth="2.2" />
-    <rect x="225" y="74" width="165" height="36" rx="8" fill="#0F172A" stroke="#38BDF8" strokeOpacity="0.7" />
-    <text x="307" y="90" textAnchor="middle" fill="#7DD3FC" fontSize="11" fontWeight="700">8 – 20 M☉ · SUPERNOVA</text>
-    <text x="307" y="104" textAnchor="middle" fill="#CBD5E1" fontSize="9.5">Ledakan inti besi (Tipe II)</text>
-    <line x1="390" y1="92" x2="445" y2="92" stroke="#38BDF8" strokeWidth="2" />
-    <line x1="454" y1="74" x2="482" y2="110" stroke="#67E8F9" strokeWidth="2.4" />
-    <circle cx="468" cy="92" r="8" fill="#ECFEFF" />
-    <text x="496" y="90" fill="#F8FAFC" fontSize="11.5" fontWeight="700">Bintang Neutron (Pulsar)</text>
-    <text x="496" y="104" fill="#94A3B8" fontSize="10">Rotasi ekstrem + jet kutub relativistik</text>
-
-    {/* Branch 3: > 20 M☉ */}
-    <path d="M96 102 C145 140, 175 148, 225 148" fill="none" stroke="#F97316" strokeWidth="2.2" />
-    <rect x="225" y="130" width="165" height="36" rx="8" fill="#0F172A" stroke="#F97316" strokeOpacity="0.75" />
-    <text x="307" y="146" textAnchor="middle" fill="#FDBA74" fontSize="11" fontWeight="700">&gt; 20 M☉ · HIPERNOVA</text>
-    <text x="307" y="160" textAnchor="middle" fill="#CBD5E1" fontSize="9.5">Keruntuhan gravitasi total</text>
-    <line x1="390" y1="148" x2="445" y2="148" stroke="#F97316" strokeWidth="2" />
-    <circle cx="468" cy="148" r="14" fill="#F97316" fillOpacity="0.4" />
-    <circle cx="468" cy="148" r="9.5" fill="#020617" stroke="#FDE68A" strokeWidth="1.6" />
-    <text x="496" y="146" fill="#F8FAFC" fontSize="11.5" fontWeight="700">Lubang Hitam (Black Hole)</text>
-    <text x="496" y="160" fill="#94A3B8" fontSize="10">Cakrawala peristiwa + piringan akresi</text>
-  </svg>
-);
 
 const WavesVisualRef: React.FC = () => {
   const regimes = [
@@ -967,9 +933,15 @@ const ThermodynamicsVisualRef: React.FC = () => {
 // ---------------------------------------------------------------------------
 export interface PhysicsTheoryPanelProps {
   moduleId: PhysicsModuleId;
+  warpParams?: WarpSimParams;
+  onWarpParamsChange?: (patch: Partial<WarpSimParams>) => void;
 }
 
-export const PhysicsTheoryPanel: React.FC<PhysicsTheoryPanelProps> = ({ moduleId }) => {
+export const PhysicsTheoryPanel: React.FC<PhysicsTheoryPanelProps> = ({
+  moduleId,
+  warpParams,
+  onWarpParamsChange,
+}) => {
   const data = THEORY_DATA[moduleId];
 
   return (
@@ -1091,9 +1063,14 @@ export const PhysicsTheoryPanel: React.FC<PhysicsTheoryPanelProps> = ({ moduleId
         </div>
 
         {moduleId === 'wind-tunnel' && <AerodynamicsTheorySection />}
-        {moduleId === 'optics' && <OpticsVisualRef />}
-        {moduleId === 'gravity' && <GravityVisualRef />}
-        {moduleId === 'waves' && <WavesVisualRef />}
+        {moduleId === 'optics' && <OpticsTheorySection />}
+        {moduleId === 'gravity' && (
+          <GravityTheorySection
+            warpParams={warpParams}
+            onWarpParamsChange={onWarpParamsChange}
+          />
+        )}
+        {moduleId === 'waves' && <WaveTheorySection />}
         {moduleId === 'electromagnetism' && <ElectromagnetismVisualRef />}
         {moduleId === 'mechanics' && <MechanicsVisualRef />}
         {moduleId === 'thermodynamics' && <ThermodynamicsVisualRef />}

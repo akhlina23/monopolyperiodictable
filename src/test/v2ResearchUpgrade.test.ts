@@ -171,8 +171,61 @@ import {
   disposeObject3D,
   getWindTunnel3DAssemblyAudit,
 } from '../components/physics-lab/windTunnel3DModels';
-import { buildBvhRk4FlowField } from '../components/physics-lab/windTunnel3DFlow';
+import {
+  SliceFieldMode3D,
+  SlicePlaneAxis3D,
+  StreamlineRakeMode3D,
+  buildBvhRk4FlowField,
+} from '../components/physics-lab/windTunnel3DFlow';
 import { computeAerodynamicsCalculator } from '../components/physics-lab/AerodynamicsTheorySection';
+import {
+  THEORY_DATA,
+  clearWikipediaPortraitCache,
+  fetchWikipediaPortrait,
+} from '../components/physics-lab/PhysicsTheoryPanel';
+import {
+  computeGeometricOpticsState,
+  computeVisionDefectCorrection,
+} from '../components/physics-lab/OpticsTheorySection';
+import {
+  MAZE_DIFFICULTY_META,
+  MazeDifficulty,
+  generateLaserMazeLevel,
+  reflectDirection,
+  traceLaserMaze,
+  withSolvedMirrors,
+} from '../components/physics-lab/laserMazeEngine';
+import {
+  computeAiShotExpression,
+  createArenaMatch,
+  getActiveUnit,
+  isPointInObstacleSolid,
+  parseMathExpression,
+  simulateFunctionShot,
+} from '../components/math-lab/functionWarsEngine';
+import {
+  SPECIAL_FUNCTION_TACTICS,
+  buildAmplitudeFormula,
+  buildDirectionSlopeFormula,
+  buildFrequencyFormula,
+} from '../components/math-lab/FunctionWarsGuideDeck';
+import {
+  GRAVITY_REFERENCES,
+  computeGravitationalTimeDilation,
+} from '../components/physics-lab/GravityTheorySection';
+import {
+  COSMOLOGY_MODELS,
+  DEFAULT_WARP_PARAMS,
+  PROXIMA_CENTAURI_LY,
+  WARP_ENERGY_HISTORY,
+  WHAT_IS_SPACE_ERAS,
+  computeLorentzFactor,
+  computeWarpTelemetry,
+  evaluateAlcubierreEnergyDensity,
+  evaluateAlcubierreExpansionTheta,
+  evaluateAlcubierreShape,
+  evaluateAlcubierreShapeDerivative,
+} from '../components/physics-lab/warpCosmologyPhysics';
 import * as THREE from 'three';
 import {
   OPTICS_PRESETS,
@@ -195,9 +248,26 @@ import {
   triggerStellarDeath,
 } from '../components/physics-lab/gravityPhysics';
 import {
+  WAVE_MODES,
   WaveTank2DSolver,
   computeDopplerTelemetry,
+  computeStandingWaveProfile,
 } from '../components/physics-lab/wavePhysics';
+import {
+  DEFAULT_OCEAN_PARAMS,
+  OCEAN_PRESETS,
+  OCEAN_WAVE_MODES,
+  computeAiryDispersion,
+  computeOceanTelemetry,
+  computeRayleighExceedance,
+  computeRayleighWavePdf,
+  computeShoalingFactor,
+  computeWaveCalculator,
+  sampleAiryParticleOrbits,
+  sampleOceanSurface,
+} from '../components/physics-lab/oceanWavePhysics';
+import { getOceanPreset3DAssemblyAudit } from '../components/physics-lab/oceanPresets3D';
+import { WAVE_SCIENTIFIC_REFERENCES } from '../components/physics-lab/WaveTheorySection';
 import {
   computeFaradayInduction,
   computeLorentzTelemetry,
@@ -2291,6 +2361,583 @@ describe('Three Interactive 3D Chemistry Labs (Titration, Phase Chamber & Radiom
     expect(hist).toHaveLength(16);
     expect(hist.some((v) => v > 0)).toBe(true);
     expect(evaluateMaxwellBoltzmannPdf(500, 400)).toBeGreaterThan(0);
+  });
+
+  it('builds FluidX3D thin GLSL tubular filaments across all 4 seeding rakes, Q-criterion vortices, and Inductiva 2D-in-3D CFD slice planes', () => {
+    const f1Model = buildPreset3DModel('f1');
+    f1Model.updateMatrixWorld(true);
+    const modelBox = new THREE.Box3().setFromObject(f1Model);
+    const targetMeshes: THREE.Mesh[] = [];
+    f1Model.traverse((c) => {
+      if ((c as THREE.Mesh).isMesh) targetMeshes.push(c as THREE.Mesh);
+    });
+
+    const rakes: StreamlineRakeMode3D[] = ['full', 'front_wing', 'roof_canopy', 'underbody'];
+    for (const rakeMode of rakes) {
+      const flow = buildBvhRk4FlowField({
+        targetMeshes,
+        modelBox,
+        pitchDeg: 0,
+        yawDeg: 0,
+        isGroundVehicle: true,
+        hasWingedVortices: true,
+        groundEffect: 0.82,
+        streamlineColorMode: 'velocity',
+        rakeMode,
+        initialSliceAxis: 'centerline_z',
+        initialSlicePosition: 0,
+        initialSliceFieldMode: 'pressure',
+        windSpeedMs: 75,
+      });
+
+      expect(flow.triangleCount).toBeGreaterThan(100);
+      expect(flow.filamentCount).toBeGreaterThanOrEqual(50);
+      if (rakeMode === 'full') {
+        expect(flow.filamentCount).toBe(78);
+      }
+      expect(flow.vortexCount).toBeGreaterThanOrEqual(6);
+      expect(flow.filamentMaterial.isShaderMaterial).toBe(true);
+      expect(flow.vortexMaterial.isShaderMaterial).toBe(true);
+      expect(flow.minClearanceToMesh).toBeGreaterThan(0);
+
+      // Verify custom GLSL attributes exist on TubeGeometry filaments
+      const firstGeo = flow.ribbons[0].mesh.geometry;
+      expect(firstGeo.attributes.aSpeedNorm).toBeDefined();
+      expect(firstGeo.attributes.aPressureCp).toBeDefined();
+      expect(firstGeo.attributes.aThermalNorm).toBeDefined();
+      expect(firstGeo.attributes.aPhase).toBeDefined();
+
+      // Verify interactive 2D-in-3D CFD Slice Plane scrubs smoothly across all axes and field modes
+      const axes: SlicePlaneAxis3D[] = ['centerline_z', 'wake_x', 'horizontal_y', 'off'];
+      const fields: SliceFieldMode3D[] = ['pressure', 'velocity', 'thermal'];
+      for (const axis of axes) {
+        const fieldMode = fields[axes.indexOf(axis) % fields.length];
+        expect(() => flow.slicePlane.updateSlice(axis, 0.25, fieldMode, 75)).not.toThrow();
+        expect(flow.slicePlane.group.visible).toBe(axis !== 'off');
+      }
+
+      // Check RGBA DataTexture contains active visible CFD field texels
+      flow.slicePlane.updateSlice('centerline_z', 0, 'pressure', 75);
+      const imgData = flow.slicePlane.texture.image.data as Uint8Array;
+      let nonZeroAlpha = 0;
+      for (let i = 3; i < imgData.length; i += 4) {
+        if (imgData[i] > 20) nonZeroAlpha++;
+      }
+      expect(nonZeroAlpha).toBeGreaterThan(500);
+
+      expect(() => flow.dispose()).not.toThrow();
+    }
+
+    disposeObject3D(f1Model);
+  });
+
+  it('maps all 14 scientists across all 7 Physics Lab modules to exact English Wikipedia slugs and caches Wikipedia REST API portrait fetches', async () => {
+    const modules = Object.values(THEORY_DATA);
+    expect(modules).toHaveLength(7);
+
+    const allScientists = modules.flatMap((m) => m.scientists);
+    expect(allScientists).toHaveLength(16);
+
+    const expectedSlugs = new Set([
+      'Daniel_Bernoulli',
+      'Osborne_Reynolds',
+      'Willebrord_Snellius',
+      'Isaac_Newton',
+      'Albert_Einstein',
+      'Johannes_Kepler',
+      'Christian_Doppler',
+      'Thomas_Young_(scientist)',
+      'John_Scott_Russell',
+      'Jules_Dumont_d%27Urville',
+      'Hendrik_Lorentz',
+      'Michael_Faraday',
+      'Galileo_Galilei',
+      'Ludwig_Boltzmann',
+      'James_Clerk_Maxwell',
+      'Edward_Norton_Lorenz',
+    ]);
+
+    const actualSlugs = new Set(allScientists.map((s) => s.wikipediaSlug));
+    expect(actualSlugs).toEqual(expectedSlugs);
+
+    // Verify cached Wikipedia REST API portrait fetcher with mocked fetch (zero network dependency)
+    clearWikipediaPortraitCache();
+    let fetchCalls = 0;
+    const origFetch = globalThis.fetch;
+    globalThis.fetch = (async (url: string | URL | Request) => {
+      fetchCalls += 1;
+      const urlStr = String(url);
+      if (urlStr.includes('Thomas_Young')) {
+        return {
+          ok: true,
+          json: async () => ({
+            thumbnail: { source: 'https://upload.wikimedia.org/mock/thomas_young.jpg' },
+          }),
+        } as Response;
+      }
+      return { ok: false, json: async () => ({}) } as Response;
+    }) as typeof fetch;
+
+    try {
+      const first = await fetchWikipediaPortrait('Thomas_Young_(scientist)');
+      const second = await fetchWikipediaPortrait('Thomas_Young_(scientist)');
+      expect(first).toBe('https://upload.wikimedia.org/mock/thomas_young.jpg');
+      expect(second).toBe(first);
+      expect(fetchCalls).toBe(1); // Cached after first fetch
+
+      const offlineFallback = await fetchWikipediaPortrait('Missing_Slug_Test');
+      expect(offlineFallback).toBeNull();
+    } finally {
+      globalThis.fetch = origFetch;
+      clearWikipediaPortraitCache();
+    }
+  });
+
+  it('computes accurate Geometric Optics (4 devices, Dalil Esbach, focal singularity) and Eyeglass Defect corrections (Miopi & Hipermetropi)', () => {
+    // Convex lens: f = +10 cm, s = 30 cm (Ruang III) -> s' = +15 cm (Ruang II), Nyata, Terbalik, Diperkecil (M = 0.5)
+    const convexR3 = computeGeometricOpticsState('convex_lens', 10, 30, 6);
+    expect(convexR3.focalLengthCm).toBe(10);
+    expect(convexR3.imageDistCm).toBeCloseTo(15, 5);
+    expect(convexR3.magnificationAbs).toBeCloseTo(0.5, 5);
+    expect(convexR3.imageHeightCm).toBeCloseTo(-3, 5);
+    expect(convexR3.powerDioptri).toBeCloseTo(10, 5);
+    expect(convexR3.isReal).toBe(true);
+    expect(convexR3.isUpright).toBe(false);
+    expect(convexR3.esbachSumNote).toContain('5');
+
+    // Concave mirror at focal point (s = f = 12 cm) -> image at infinity
+    const atFocus = computeGeometricOpticsState('concave_mirror', 12, 12, 4);
+    expect(atFocus.isAtInfinity).toBe(true);
+    expect(atFocus.imageDistCm).toBeNull();
+
+    // Concave mirror Ruang I (s = 6 cm < f = 12 cm) -> s' = -12 cm, Maya, Tegak, Diperbesar (M = 2x)
+    const concaveR1 = computeGeometricOpticsState('concave_mirror', 12, 6, 4);
+    expect(concaveR1.imageDistCm).toBeCloseTo(-12, 5);
+    expect(concaveR1.isReal).toBe(false);
+    expect(concaveR1.isUpright).toBe(true);
+    expect(concaveR1.magnificationAbs).toBeCloseTo(2, 5);
+
+    // Convex mirror & Concave lens always produce Maya, Tegak, Diperkecil (s' < 0, |M| < 1)
+    const convexMirror = computeGeometricOpticsState('convex_mirror', 15, 30, 5);
+    expect(convexMirror.imageDistCm).toBeCloseTo(-10, 5);
+    expect(convexMirror.isReal).toBe(false);
+    expect(convexMirror.isUpright).toBe(true);
+    expect(convexMirror.sizeLabel).toBe('Diperkecil');
+
+    const concaveLens = computeGeometricOpticsState('concave_lens', 20, 20, 4);
+    expect(concaveLens.imageDistCm).toBeCloseTo(-10, 5);
+    expect(concaveLens.powerDioptri).toBeCloseTo(-5, 5);
+    expect(concaveLens.isReal).toBe(false);
+
+    // Eyeglass Defect Solver: Miopi PR = 200 cm -> P = -0.50 D, f = -200 cm
+    const miopi = computeVisionDefectCorrection({ defect: 'miopi', punctumRemotumCm: 200 });
+    expect(miopi.powerDioptri).toBeCloseTo(-0.5, 5);
+    expect(miopi.focalLengthCm).toBeCloseTo(-200, 5);
+
+    // Eyeglass Defect Solver: Hipermetropi PP = 50 cm, s_n = 25 cm -> P = 4 - 2 = +2.00 D, f = +50 cm
+    const hiper = computeVisionDefectCorrection({
+      defect: 'hipermetropi',
+      punctumProximumCm: 50,
+      normalReadingCm: 25,
+    });
+    expect(hiper.powerDioptri).toBeCloseTo(2.0, 5);
+    expect(hiper.focalLengthCm).toBeCloseTo(50, 5);
+  });
+
+  it('generates 100% solvable procedural Laser Maze levels across all 3 difficulty tiers and both Arrange and Guess play modes', () => {
+    // Reflection law sanity checks
+    expect(reflectDirection('E', '/')).toBe('N');
+    expect(reflectDirection('N', '/')).toBe('E');
+    expect(reflectDirection('W', '/')).toBe('S');
+    expect(reflectDirection('S', '/')).toBe('W');
+    expect(reflectDirection('E', '\\')).toBe('S');
+    expect(reflectDirection('S', '\\')).toBe('E');
+    expect(reflectDirection('W', '\\')).toBe('N');
+    expect(reflectDirection('N', '\\')).toBe('W');
+
+    const tiers: MazeDifficulty[] = ['easy', 'medium', 'hard'];
+    for (const diff of tiers) {
+      const spec = MAZE_DIFFICULTY_META[diff];
+
+      for (let seedOffset = 1; seedOffset <= 5; seedOffset++) {
+        // 1. Arrange Mode: starts scrambled (not yet solved), and restoring solution orientations hits Target Crystal
+        const arrangeLevel = generateLaserMazeLevel(diff, 'arrange', 1000 + seedOffset * 97);
+        expect(arrangeLevel.cols).toBe(spec.cols);
+        expect(arrangeLevel.rows).toBe(spec.rows);
+        expect(arrangeLevel.target).not.toBeNull();
+
+        const initialTrace = traceLaserMaze(arrangeLevel);
+        expect(initialTrace.hitTarget).toBe(false);
+
+        const solvedTrace = traceLaserMaze(withSolvedMirrors(arrangeLevel));
+        expect(solvedTrace.hitTarget).toBe(true);
+        expect(solvedTrace.bounceCount).toBeGreaterThanOrEqual(3);
+
+        // 2. Guess Mode: 4 distinct A/B/C/D ports, locked mirrors trace straight to correctExitPort
+        const guessLevel = generateLaserMazeLevel(diff, 'guess', 5000 + seedOffset * 131);
+        expect(guessLevel.cols).toBe(spec.cols);
+        expect(guessLevel.rows).toBe(spec.rows);
+        expect(guessLevel.exitPorts).toHaveLength(4);
+        expect(guessLevel.exitPorts.map((p) => p.label)).toEqual(['A', 'B', 'C', 'D']);
+        expect(guessLevel.correctExitPort).not.toBeNull();
+
+        const guessTrace = traceLaserMaze(guessLevel);
+        expect(guessTrace.hitExitPort).toBe(guessLevel.correctExitPort);
+        expect(guessTrace.bounceCount).toBeGreaterThanOrEqual(3);
+      }
+    }
+  });
+
+  it('parses Function Wars math expressions safely with implicit multiplication, precedence, trig/log/tanh/abs/sqrt, and syntax errors', () => {
+    const p1 = parseMathExpression('2x + 3');
+    expect(p1.ok).toBe(true);
+    if (p1.ok) expect(p1.fn(4)).toBeCloseTo(11, 8);
+
+    // Unary minus & right-associative exponentiation: -x^2 at x=3 => -9; 2^3^2 => 512
+    const pPow = parseMathExpression('-x^2');
+    expect(pPow.ok).toBe(true);
+    if (pPow.ok) expect(pPow.fn(3)).toBeCloseTo(-9, 8);
+
+    const pRightPow = parseMathExpression('2^3^2');
+    expect(pRightPow.ok).toBe(true);
+    if (pRightPow.ok) expect(pRightPow.fn(0)).toBeCloseTo(512, 8);
+
+    // Implicit multiplication with functions, parentheses, and constants
+    const pImplicit = parseMathExpression('2sin(pi/2) + (x+1)(x-1) + log(100) + abs(-3) + sqrt(9) + tanh(0)');
+    expect(pImplicit.ok).toBe(true);
+    if (pImplicit.ok) expect(pImplicit.fn(3)).toBeCloseTo(2 + 8 + 2 + 3 + 3 + 0, 6);
+
+    // Invalid expressions return structured errors without throwing
+    expect(parseMathExpression('').ok).toBe(false);
+    expect(parseMathExpression('sin(x').ok).toBe(false);
+    expect(parseMathExpression('alert(1)').ok).toBe(false);
+  });
+
+  it('anchors Function Wars shots to shooter (x0, y0), carves destructible blast craters for tunneling, awards multi-target combos, and generates valid 3v3 AI curves', () => {
+    const shooter = {
+      id: 'p1-0',
+      team: 'p1' as const,
+      name: 'Calculon',
+      x: -15,
+      y: -4,
+      radius: 1.0,
+      alive: true,
+      facing: 1 as const,
+      color: '#38BDF8',
+    };
+
+    // Coordinate anchoring: even when f(0) != 0 (e.g. cos(x) has f(0)=1), y(x0) MUST equal y0
+    const cosExpr = parseMathExpression('2*cos(x/2)');
+    expect(cosExpr.ok).toBe(true);
+    if (cosExpr.ok) {
+      const sim = simulateFunctionShot({
+        shooter,
+        fn: cosExpr.fn,
+        obstacles: [],
+        craters: [],
+        targets: [],
+        units: [shooter],
+      });
+      expect(sim.points[0].x).toBeCloseTo(shooter.x, 6);
+      expect(sim.points[0].y).toBeCloseTo(shooter.y, 6);
+    }
+
+    // Destructible obstacle + blast crater tunneling
+    const wallObs = [{ id: 'w1', kind: 'circle' as const, x: -5, y: -4, radius: 2.0 }];
+    const flatFn = (x: number) => 0 * x;
+    const blockedShot = simulateFunctionShot({
+      shooter,
+      fn: flatFn,
+      obstacles: wallObs,
+      craters: [],
+      targets: [],
+      units: [shooter],
+    });
+    expect(blockedShot.obstacleImpact).not.toBeNull();
+    expect(isPointInObstacleSolid(-5, -4, wallObs, [])).toBe(true);
+
+    // Carving craters along the obstacle allows the exact same flat shot to pass right through!
+    const carvedCraters = [{ x: -5, y: -4, radius: 2.6 }];
+    expect(isPointInObstacleSolid(-5, -4, wallObs, carvedCraters)).toBe(false);
+    const tunneledShot = simulateFunctionShot({
+      shooter,
+      fn: flatFn,
+      obstacles: wallObs,
+      craters: carvedCraters,
+      targets: [
+        { id: 't1', shape: 'circle', x: 5, y: -4, radius: 1.1, points: 100, alive: true, color: '#FB7185' },
+        { id: 't2', shape: 'star', x: 14, y: -4, radius: 1.1, points: 200, alive: true, color: '#FACC15' },
+      ],
+      units: [shooter],
+    });
+    expect(tunneledShot.obstacleImpact).toBeNull();
+    expect(tunneledShot.hitEvents).toHaveLength(2);
+    expect(tunneledShot.comboMultiplier).toBe(2);
+    expect(tunneledShot.totalPointsAwarded).toBe((100 + 200) * 2);
+
+    // Procedural 3v3 Vs AI & Hotseat arenas + AI solver + Global Search discovery
+    const aiMatch = createArenaMatch('vs-ai', 4242);
+    expect(aiMatch.units.filter((u) => u.team === 'p1')).toHaveLength(3);
+    expect(aiMatch.units.filter((u) => u.team === 'ai')).toHaveLength(3);
+    expect(aiMatch.obstacles.length).toBeGreaterThanOrEqual(5);
+
+    const aiUnit = aiMatch.units.find((u) => u.team === 'ai')!;
+    const aiExpr = computeAiShotExpression(aiUnit, aiMatch.units, aiMatch.obstacles, aiMatch.craters, 99);
+    expect(parseMathExpression(aiExpr).ok).toBe(true);
+    expect(getActiveUnit(aiMatch)?.team).toBe('p1');
+
+    const soloMatch = createArenaMatch('solo', 777);
+    expect(soloMatch.targets.length).toBe(6);
+
+    const searchHits = searchScienceHub('Function Wars');
+    expect(searchHits.some((h) => h.tab === 'math')).toBe(true);
+  });
+
+  it('builds valid parseable curves for every Function Wars Strategy Deck parameter slider and special tactic', () => {
+    const generated = [
+      buildAmplitudeFormula(3.0),
+      buildAmplitudeFormula(1.0),
+      buildFrequencyFormula('stretch', 2.0),
+      buildFrequencyFormula('compress', 2.0),
+      buildDirectionSlopeFormula('sin', true, 0.3),
+      buildDirectionSlopeFormula('parabola', true, -0.2),
+      ...SPECIAL_FUNCTION_TACTICS.map((t) => t.primaryExpr),
+      ...SPECIAL_FUNCTION_TACTICS.filter((t) => Boolean(t.secondaryExpr)).map((t) => t.secondaryExpr!),
+    ];
+
+    expect(generated).toContain('3*sin(x)');
+    expect(generated).toContain('3*sin(x/2)');
+    expect(generated).toContain('sin(2*x)');
+    expect(generated).toContain('-0.02*x^2 + 0.5*x');
+    expect(generated).toContain('4*tanh(x/4)');
+    expect(generated).toContain('-abs(x - 10) + 10');
+    expect(generated).toContain('2*sqrt(abs(x))');
+    expect(generated).toContain('3*log(abs(x)+1)');
+
+    for (const expr of generated) {
+      const parsed = parseMathExpression(expr);
+      expect(parsed.ok).toBe(true);
+      if (parsed.ok) {
+        expect(Number.isFinite(parsed.fn(0))).toBe(true);
+        expect(Number.isFinite(parsed.fn(5))).toBe(true);
+      }
+    }
+  });
+
+  it('computes accurate NIST Mount Blue Sky, GPS, and Schwarzschild Gravitational Time Dilation and exposes all 8 Relativity & Warp Drive references', () => {
+    // Boulder (~1,655 m) vs Mount Blue Sky (~4,326 m) -> Δh = 2,671 m -> Δf/f ≈ 2.91e-13 (~25.2 ns/day)
+    const nist = computeGravitationalTimeDilation({
+      presetId: 'nist_blue_sky',
+      elevationDeltaM: 2671,
+    });
+    expect(nist.regime).toBe('weak_field');
+    expect(nist.fractionalShift).toBeGreaterThan(2.5e-13);
+    expect(nist.fractionalShift).toBeLessThan(3.3e-13);
+    expect(nist.dailyOffsetNs).toBeGreaterThan(24);
+    expect(nist.dailyOffsetNs).toBeLessThan(27);
+    expect(nist.nistDetectabilityFactor).toBeGreaterThan(2e5);
+
+    // GPS net +38.64 μs/day
+    const gps = computeGravitationalTimeDilation({ presetId: 'gps_orbit' });
+    expect(gps.dailyOffsetUs).toBeCloseTo(38.64, 1);
+
+    // Strong-field Schwarzschild near Black Hole photon sphere (r = 1.5 Rs -> dτ/dt = √(1/3) ≈ 0.5774)
+    const bh = computeGravitationalTimeDilation({ presetId: 'black_hole', rsRatio: 1.5 });
+    expect(bh.regime).toBe('strong_field');
+    expect(bh.clockRateRatio).toBeCloseTo(Math.sqrt(1 / 3), 4);
+    expect(bh.oneHourFarObserverMinutes).toBeCloseTo(60 * Math.sqrt(1 / 3), 2);
+
+    // All 18 curated citations (6 YouTube videos + 12 peer-reviewed papers)
+    expect(GRAVITY_REFERENCES).toHaveLength(18);
+    expect(GRAVITY_REFERENCES.filter((r) => r.kind === 'video')).toHaveLength(6);
+    expect(GRAVITY_REFERENCES.filter((r) => r.kind === 'paper')).toHaveLength(12);
+    expect(GRAVITY_REFERENCES.some((r) => r.url === 'https://www.youtube.com/watch?v=88dQQCY4CVU')).toBe(true);
+    expect(GRAVITY_REFERENCES.some((r) => r.url === 'https://www.youtube.com/watch?v=8StgrfJUGf4')).toBe(true);
+    expect(GRAVITY_REFERENCES.some((r) => r.url === 'https://www.youtube.com/watch?v=qUtPm1eR7hQ')).toBe(true);
+    expect(GRAVITY_REFERENCES.some((r) => r.url === 'https://www.youtube.com/watch?v=eyZEqSPeMwg')).toBe(true);
+    expect(GRAVITY_REFERENCES.some((r) => r.url === 'https://www.youtube.com/watch?v=NIk_0AW5hFU')).toBe(true);
+    expect(GRAVITY_REFERENCES.some((r) => r.url === 'https://www.youtube.com/watch?v=BlfeDPMLQ8I')).toBe(true);
+
+    // Top Gravity scientist strip retains Einstein & Johannes Kepler
+    expect(THEORY_DATA.gravity.scientists.map((s) => s.name)).toEqual([
+      'Albert Einstein',
+      'Johannes Kepler',
+    ]);
+  });
+
+  it('evaluates Alcubierre top-hat shaping, contraction/expansion scalar θ, equatorial shear energy density, Lorentz factor, and all 6 cosmology models', () => {
+    // f(r_s) ≈ 1 inside bubble (r=0), ≈ 0.5 at wall (r=R), ≈ 0 far outside
+    expect(evaluateAlcubierreShape(0, 3.0, 2.0)).toBeCloseTo(1.0, 3);
+    expect(evaluateAlcubierreShape(3.0, 3.0, 2.0)).toBeCloseTo(0.5, 2);
+    expect(evaluateAlcubierreShape(8.0, 3.0, 2.0)).toBeLessThan(1e-4);
+
+    // df/dr_s is strictly negative at the wall r=R
+    expect(evaluateAlcubierreShapeDerivative(3.0, 3.0, 2.0)).toBeLessThan(-0.5);
+
+    // Expansion scalar θ: negative (contraction) ahead (+x), positive (expansion) behind (-x)
+    const thetaAhead = evaluateAlcubierreExpansionTheta(3.0, 0, 0, 2.5, 3.0, 2.0);
+    const thetaBehind = evaluateAlcubierreExpansionTheta(-3.0, 0, 0, 2.5, 3.0, 2.0);
+    expect(thetaAhead).toBeLessThan(0);
+    expect(thetaBehind).toBeGreaterThan(0);
+    expect(thetaAhead).toBeCloseTo(-thetaBehind, 6);
+
+    // Equatorial shear energy density ρ: zero on travel axis (y=z=0), strictly negative on equatorial ring (y=R)
+    expect(evaluateAlcubierreEnergyDensity(3.0, 0, 0, 2.5, 3.0, 2.0)).toBeCloseTo(0, 10);
+    expect(evaluateAlcubierreEnergyDensity(0, 3.0, 0, 2.5, 3.0, 2.0)).toBeLessThan(0);
+
+    // Lorentz factor γ(0) = 1, γ(0.8660254) ≈ 2
+    expect(computeLorentzFactor(0)).toBeCloseTo(1.0, 6);
+    expect(computeLorentzFactor(Math.sqrt(3) / 2)).toBeCloseTo(2.0, 4);
+
+    // Telemetry checks across Alcubierre FTL, Sub-Luminal Physical Warp, and Collapse modes
+    const ftlTel = computeWarpTelemetry({ ...DEFAULT_WARP_PARAMS, warpMode: 'alcubierre', speedC: 4.2465 });
+    expect(ftlTel.energySign).toBe('negative');
+    expect(ftlTel.causalityStatus).toBe('ctc_risk');
+    expect(ftlTel.proximaCentauriYears).toBeCloseTo(PROXIMA_CENTAURI_LY / 4.2465, 4);
+
+    const subTel = computeWarpTelemetry({ ...DEFAULT_WARP_PARAMS, warpMode: 'subluminal', speedC: 5.0 });
+    expect(subTel.effectiveSpeedC).toBeLessThanOrEqual(0.95);
+    expect(subTel.energySign).toBe('positive');
+    expect(subTel.causalityStatus).toBe('safe');
+
+    const collapseTel = computeWarpTelemetry({ ...DEFAULT_WARP_PARAMS, warpMode: 'collapse' });
+    expect(collapseTel.energySign).toBe('collapsing');
+    expect(collapseTel.causalityStatus).toBe('gw_burst');
+
+    // Verify all 6 cosmology models, 5 warp energy milestones, and 5 "What Is Space?" eras
+    expect(COSMOLOGY_MODELS.map((m) => m.id)).toEqual([
+      'flat',
+      'closed',
+      'open',
+      'torus',
+      'holographic',
+      'multiverse',
+    ]);
+    expect(WARP_ENERGY_HISTORY).toHaveLength(5);
+    expect(WHAT_IS_SPACE_ERAS).toHaveLength(5);
+  });
+
+  it('verifies All-in-One Wave & Ocean Hydrodynamics Lab physics, 3D presets, Rayleigh distribution, Wave Calculator, and references', () => {
+    // 1. Category A expanded classical waves: 4 modes including Standing Wave Harmonics
+    expect(WAVE_MODES.map((m) => m.id)).toEqual([
+      'double_slit',
+      'two_point',
+      'doppler',
+      'standing',
+    ]);
+
+    const solver = new WaveTank2DSolver('double_slit');
+    solver.configure({ slitHalfSpacing: 12, slitHalfWidth: 3 });
+    for (let i = 0; i < 115; i++) {
+      solver.step(420, 0, 0.12, 0.72, 0.5, 2);
+    }
+    const screen = solver.getScreenIntensityNormalized();
+    expect(screen.length).toBe(solver.height);
+    expect(Math.max(...screen)).toBeGreaterThan(0.5);
+
+    // Standing Wave Harmonics (n=3 fixed vs free end)
+    const fixed3 = computeStandingWaveProfile(3, 'fixed', 0, 120);
+    expect(fixed3.nodesU).toHaveLength(4);
+    expect(fixed3.antinodesU).toHaveLength(3);
+    const free3 = computeStandingWaveProfile(3, 'free', 0, 120);
+    expect(free3.nodesU).toHaveLength(3);
+    expect(free3.antinodesU).toHaveLength(3);
+    expect(free3.antinodesU[2]).toBeCloseTo(1.0, 5);
+
+    // 2. Category B: 5 Ocean Modes & 4 Marine Presets
+    expect(OCEAN_WAVE_MODES).toHaveLength(5);
+    expect(OCEAN_PRESETS).toHaveLength(4);
+
+    // Airy dispersion: deeper water -> faster phase speed for long waves
+    const deepDisp = computeAiryDispersion(100, 120);
+    const shallowDisp = computeAiryDispersion(100, 6);
+    expect(deepDisp.phaseSpeedMs).toBeGreaterThan(shallowDisp.phaseSpeedMs);
+    expect(deepDisp.regime).toBe('deep');
+
+    // Green's Law coastal shoaling factor amplifies wave height as depth drops
+    expect(computeShoalingFactor(5, 120)).toBeGreaterThan(2.0);
+
+    // Airy particle orbits: circular in deep water, flattened ellipse in shallow water
+    const deepOrbits = sampleAiryParticleOrbits(1.2, { ...DEFAULT_OCEAN_PARAMS, waterDepthM: 120 });
+    const shallowOrbits = sampleAiryParticleOrbits(1.2, { ...DEFAULT_OCEAN_PARAMS, waterDepthM: 6 });
+    expect(deepOrbits[0].circularity).toBeGreaterThan(0.95);
+    expect(shallowOrbits[0].circularity).toBeLessThan(0.55);
+
+    // Crossing Seas ±45° Draupner Rogue Wave trigger exceeds Hmax / Hs >= 2.0
+    const rogueTel = computeOceanTelemetry(
+      2.4,
+      {
+        ...DEFAULT_OCEAN_PARAMS,
+        mode: 'crossing_seas',
+        significantHeightM: 11.8,
+        windEnergyPct: 85,
+        crossingAngleDeg: 45,
+        roguePulseAgeSec: 3.0,
+      },
+      'oil_rig'
+    );
+    expect(rogueTel.isRogueWave).toBe(true);
+    expect(rogueTel.abnormalityIndex).toBeGreaterThanOrEqual(2.0);
+    expect(rogueTel.energyDensityKjM2).toBeGreaterThan(200);
+
+    // Rogue Hole inversion creates deep negative trough
+    const holeSample = sampleOceanSurface(
+      0,
+      0,
+      2.4,
+      {
+        ...DEFAULT_OCEAN_PARAMS,
+        mode: 'crossing_seas',
+        significantHeightM: 12,
+        rogueHoleMode: true,
+        roguePulseAgeSec: 3.0,
+      },
+      'oil_rig'
+    );
+    expect(holeSample.y).toBeLessThan(-8);
+
+    // 3. Rayleigh PDF & Exceedance Probability + Wave Calculator
+    expect(computeRayleighWavePdf(6, 12)).toBeGreaterThan(computeRayleighWavePdf(24, 12));
+    expect(computeRayleighExceedance(24, 12)).toBeCloseTo(Math.exp(-8), 6);
+
+    const calc = computeWaveCalculator({
+      wavelengthM: 60,
+      frequencyHz: 0.2,
+      mediumSpeedMs: 343,
+      sourceSpeedMs: 514.5,
+      observerSpeedMs: 0,
+      approaching: true,
+      waveHeightMaxM: 25.6,
+      significantHeightM: 11.9,
+    });
+    expect(calc.waveSpeedMs).toBeCloseTo(12.0, 2);
+    expect(calc.machNumber).toBeCloseTo(1.5, 2);
+    expect(calc.machConeAngleDeg).toBeCloseTo(41.8, 0);
+    expect(calc.isRogueWave).toBe(true);
+    expect(calc.abnormalityIndex).toBeGreaterThanOrEqual(2.1);
+
+    // 4. All 4 Procedural 3D Ocean Presets pass multi-part & grounding audit
+    (['oil_rig', 'sampan', 'cargo_ship', 'island_lighthouse'] as const).forEach((presetId) => {
+      const audit = getOceanPreset3DAssemblyAudit(presetId);
+      expect(audit.partsCount).toBeGreaterThanOrEqual(8);
+      expect(audit.isAnchoredDeepOrWaterline).toBe(true);
+      expect(audit.hasHumanAnchor).toBe(true);
+    });
+
+    // 5. Theory Deck Scientists, 5 Citations (incl. Veritasium WbM7GP7QoEM), & Global Search
+    expect(THEORY_DATA.waves.scientists.map((s) => s.name)).toEqual([
+      'Christian Doppler',
+      'Thomas Young',
+      'John Scott Russell',
+      "Jules Dumont d'Urville",
+    ]);
+    expect(WAVE_SCIENTIFIC_REFERENCES).toHaveLength(5);
+    expect(
+      WAVE_SCIENTIFIC_REFERENCES.some((r) => r.url === 'https://www.youtube.com/watch?v=WbM7GP7QoEM')
+    ).toBe(true);
+
+    const searchHits = searchScienceHub('rogue wave');
+    expect(searchHits.some((h) => h.id === 'phys-waves')).toBe(true);
   });
 });
 

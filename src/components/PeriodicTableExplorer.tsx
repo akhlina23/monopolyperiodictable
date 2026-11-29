@@ -1,4 +1,5 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   BoardColorMode,
   ChemicalElement,
@@ -280,8 +281,18 @@ export const PeriodicTableExplorer: React.FC<PeriodicTableExplorerProps> = ({
   const [nuclearInitialSubTab, setNuclearInitialSubTab] = useState<'fusion' | 'pltn'>('fusion');
   const [isLabToolsMenuOpen, setIsLabToolsMenuOpen] = useState(false);
   const labToolsMenuRef = useRef<HTMLDivElement | null>(null);
+  const labToolsPortalRef = useRef<HTMLDivElement | null>(null);
+  const [labToolsPos, setLabToolsPos] = useState<{ top: number; left: number } | null>(null);
+
+  const [isHeatmapMenuOpen, setIsHeatmapMenuOpen] = useState(false);
+  const heatmapMenuRef = useRef<HTMLDivElement | null>(null);
+  const heatmapPortalRef = useRef<HTMLDivElement | null>(null);
+  const [heatmapPos, setHeatmapPos] = useState<{ top: number; left: number } | null>(null);
+
   const [isVirtualLabsMenuOpen, setIsVirtualLabsMenuOpen] = useState(false);
   const virtualLabsMenuRef = useRef<HTMLDivElement | null>(null);
+  const virtualLabsPortalRef = useRef<HTMLDivElement | null>(null);
+  const [virtualLabsPos, setVirtualLabsPos] = useState<{ top: number; left: number } | null>(null);
 
   // Consume deep-link launch intents from the Nexus Science Hub search or Quick Launch strip
   useEffect(() => {
@@ -356,30 +367,87 @@ export const PeriodicTableExplorer: React.FC<PeriodicTableExplorerProps> = ({
   const [blindFeedback, setBlindFeedback] = useState<BlindChallengeFeedback | null>(null);
   const [lastUnlockedZ, setLastUnlockedZ] = useState<number | null>(null);
 
-  // Close grouped Lab Tools and Lab Virtual 3D dropdowns on outside click or Escape
+  const computeAnchoredPortalPos = useCallback(
+    (anchorEl: HTMLElement | null, menuWidth: number, menuMaxHeight = 420): { top: number; left: number } | null => {
+      if (!anchorEl) return null;
+      const rect = anchorEl.getBoundingClientRect();
+      const vw = window.innerWidth;
+      const vh = window.innerHeight;
+      const margin = 12;
+      // Align right edge with trigger when near right half, clamped cleanly inside viewport
+      const preferredLeft = rect.right - menuWidth;
+      const left = Math.max(margin, Math.min(vw - menuWidth - margin, preferredLeft));
+      const spaceBelow = vh - rect.bottom - margin;
+      const top =
+        spaceBelow < 180 && rect.top > spaceBelow
+          ? Math.max(margin, rect.top - Math.min(menuMaxHeight, rect.top - margin) - 6)
+          : Math.min(vh - 120, rect.bottom + 6);
+      return { top, left };
+    },
+    []
+  );
+
+  // Sync portal dropdown positions on open, scroll (capture), and resize + outside-click & Escape dismissal
   useEffect(() => {
-    if (!isLabToolsMenuOpen && !isVirtualLabsMenuOpen) return;
+    if (!isLabToolsMenuOpen && !isHeatmapMenuOpen && !isVirtualLabsMenuOpen) return;
+
+    const updatePositions = () => {
+      if (isLabToolsMenuOpen) {
+        setLabToolsPos(computeAnchoredPortalPos(labToolsMenuRef.current, 268, 460));
+      }
+      if (isHeatmapMenuOpen) {
+        setHeatmapPos(computeAnchoredPortalPos(heatmapMenuRef.current, 232, 260));
+      }
+      if (isVirtualLabsMenuOpen) {
+        setVirtualLabsPos(computeAnchoredPortalPos(virtualLabsMenuRef.current, 268, 260));
+      }
+    };
+
+    updatePositions();
+
     const handlePointerDown = (e: MouseEvent) => {
-      if (labToolsMenuRef.current && !labToolsMenuRef.current.contains(e.target as Node)) {
+      const target = e.target as Node;
+      if (
+        isLabToolsMenuOpen &&
+        !labToolsMenuRef.current?.contains(target) &&
+        !labToolsPortalRef.current?.contains(target)
+      ) {
         setIsLabToolsMenuOpen(false);
       }
-      if (virtualLabsMenuRef.current && !virtualLabsMenuRef.current.contains(e.target as Node)) {
+      if (
+        isHeatmapMenuOpen &&
+        !heatmapMenuRef.current?.contains(target) &&
+        !heatmapPortalRef.current?.contains(target)
+      ) {
+        setIsHeatmapMenuOpen(false);
+      }
+      if (
+        isVirtualLabsMenuOpen &&
+        !virtualLabsMenuRef.current?.contains(target) &&
+        !virtualLabsPortalRef.current?.contains(target)
+      ) {
         setIsVirtualLabsMenuOpen(false);
       }
     };
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         setIsLabToolsMenuOpen(false);
+        setIsHeatmapMenuOpen(false);
         setIsVirtualLabsMenuOpen(false);
       }
     };
+
     window.addEventListener('mousedown', handlePointerDown);
     window.addEventListener('keydown', handleKeyDown);
+    window.addEventListener('resize', updatePositions);
+    window.addEventListener('scroll', updatePositions, true);
     return () => {
       window.removeEventListener('mousedown', handlePointerDown);
       window.removeEventListener('keydown', handleKeyDown);
+      window.removeEventListener('resize', updatePositions);
+      window.removeEventListener('scroll', updatePositions, true);
     };
-  }, [isLabToolsMenuOpen, isVirtualLabsMenuOpen]);
+  }, [isLabToolsMenuOpen, isHeatmapMenuOpen, isVirtualLabsMenuOpen, computeAnchoredPortalPos]);
 
   // Clear emerald unlock pulse highlight after brief animation
   useEffect(() => {
@@ -841,7 +909,7 @@ export const PeriodicTableExplorer: React.FC<PeriodicTableExplorerProps> = ({
     >
       <div className="relative z-10 flex-1 flex flex-col gap-3 min-h-0">
       {/* Top Ptable Header Bar: Tabs + Search + Temperature Simulation */}
-      <div className="bg-slate-950/65 backdrop-blur-md border border-white/12 rounded-xl p-2.5 flex flex-wrap items-center justify-between gap-2.5">
+      <div className="relative z-30 bg-slate-950/65 backdrop-blur-md border border-white/12 rounded-xl p-2.5 flex flex-wrap items-center justify-between gap-2.5">
         {/* 5 Navigation Tabs */}
         <div className="flex items-center bg-[#09090D] p-1 rounded-lg border border-white/10 gap-1 flex-wrap">
           {[
@@ -1022,20 +1090,84 @@ export const PeriodicTableExplorer: React.FC<PeriodicTableExplorerProps> = ({
             </button>
           </div>
 
-          <div className="flex items-center gap-1 bg-[#09090D] px-2 py-1 rounded-lg border border-white/10">
-            <BarChart3 className="w-3.5 h-3.5 text-[#32C48D]" />
-            <select
+          {/* Portal-Backed Heatmap Selector */}
+          <div ref={heatmapMenuRef} className="relative">
+            <button
+              type="button"
               aria-label="Property trend heatmap"
-              value={heatmapMetric}
-              onChange={(e) => setHeatmapMetric(e.target.value as HeatmapMetric)}
-              className="bg-transparent text-[11px] font-semibold text-[#F4F1EA] focus:outline-none cursor-pointer"
+              aria-haspopup="menu"
+              aria-expanded={isHeatmapMenuOpen}
+              onClick={() => {
+                setIsLabToolsMenuOpen(false);
+                setIsVirtualLabsMenuOpen(false);
+                setIsHeatmapMenuOpen((v) => !v);
+              }}
+              className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border text-[11px] font-semibold cursor-pointer transition-colors whitespace-nowrap ${
+                isHeatmapMenuOpen || heatmapMetric !== 'none'
+                  ? 'bg-[#0D1E19] border-[#32C48D]/70 text-[#F4F1EA]'
+                  : 'bg-[#09090D] hover:bg-[#141824] border-white/10 hover:border-white/25 text-[#F4F1EA]'
+              }`}
             >
-              <option value="none" className="bg-[#171820]">Heatmap: Off</option>
-              <option value="electronegativity" className="bg-[#171820]">Trend: Electronegativity</option>
-              <option value="meltingPointC" className="bg-[#171820]">Trend: Melting Point</option>
-              <option value="ionizationEnergyEv" className="bg-[#171820]">Trend: Ionization Energy</option>
-              <option value="atomicRadiusPm" className="bg-[#171820]">Trend: Atomic Radius</option>
-            </select>
+              <BarChart3 className="w-3.5 h-3.5 text-[#32C48D] shrink-0" />
+              <span>
+                {heatmapMetric === 'none'
+                  ? 'Heatmap: Off'
+                  : heatmapMetric === 'electronegativity'
+                    ? 'Trend: Electronegativity'
+                    : heatmapMetric === 'meltingPointC'
+                      ? 'Trend: Melting Point'
+                      : heatmapMetric === 'ionizationEnergyEv'
+                        ? 'Trend: Ionization Energy'
+                        : 'Trend: Atomic Radius'}
+              </span>
+              <ChevronDown
+                className={`w-3 h-3 text-[#94A3B8] transition-transform duration-150 ${
+                  isHeatmapMenuOpen ? 'rotate-180' : ''
+                }`}
+              />
+            </button>
+
+            {isHeatmapMenuOpen &&
+              heatmapPos &&
+              typeof document !== 'undefined' &&
+              createPortal(
+                <div
+                  ref={heatmapPortalRef}
+                  role="menu"
+                  aria-label="Property trend heatmap menu"
+                  style={{ top: `${heatmapPos.top}px`, left: `${heatmapPos.left}px`, width: '232px' }}
+                  className="fixed z-[9999] rounded-xl bg-[#0D101B] border border-white/18 shadow-[0_22px_48px_rgba(0,0,0,0.72)] p-1.5 space-y-0.5 text-[#F4F1EA]"
+                >
+                  {(
+                    [
+                      { value: 'none', label: 'Heatmap: Off', sub: 'Warna kategori / wujud standar' },
+                      { value: 'electronegativity', label: 'Trend: Electronegativity', sub: 'Skala Pauling (Fr → F)' },
+                      { value: 'meltingPointC', label: 'Trend: Melting Point', sub: 'Titik leleh (°C)' },
+                      { value: 'ionizationEnergyEv', label: 'Trend: Ionization Energy', sub: 'Energi ionisasi pertama (eV)' },
+                      { value: 'atomicRadiusPm', label: 'Trend: Atomic Radius', sub: 'Jari-jari atom empiris (pm)' },
+                    ] as Array<{ value: HeatmapMetric; label: string; sub: string }>
+                  ).map((opt) => (
+                    <button
+                      key={opt.value}
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setHeatmapMetric(opt.value);
+                        setIsHeatmapMenuOpen(false);
+                      }}
+                      className={`w-full px-2.5 py-2 rounded-lg text-left cursor-pointer transition-colors ${
+                        heatmapMetric === opt.value
+                          ? 'bg-[#32C48D]/20 border border-[#32C48D]/50 text-white'
+                          : 'hover:bg-white/8 text-[#E2E8F0]'
+                      }`}
+                    >
+                      <div className="text-xs font-bold">{opt.label}</div>
+                      <div className="text-[10px] text-[#94A3B8]">{opt.sub}</div>
+                    </button>
+                  ))}
+                </div>,
+                document.body
+              )}
           </div>
 
           {/* Grouped Research Lab Chemistry Tools Dropdown + Standalone Tantangan SPU Toggle */}
@@ -1045,7 +1177,11 @@ export const PeriodicTableExplorer: React.FC<PeriodicTableExplorerProps> = ({
                 type="button"
                 aria-haspopup="menu"
                 aria-expanded={isLabToolsMenuOpen}
-                onClick={() => setIsLabToolsMenuOpen((v) => !v)}
+                onClick={() => {
+                  setIsHeatmapMenuOpen(false);
+                  setIsVirtualLabsMenuOpen(false);
+                  setIsLabToolsMenuOpen((v) => !v);
+                }}
                 className={`px-2.5 py-1.5 rounded-lg border text-[11px] font-bold flex items-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap shrink-0 ${
                   isLabToolsMenuOpen || activeToolModal !== 'none'
                     ? 'bg-[#1D1B35] border-[#A78BFA] text-white'
@@ -1062,216 +1198,224 @@ export const PeriodicTableExplorer: React.FC<PeriodicTableExplorerProps> = ({
                 />
               </button>
 
-              {isLabToolsMenuOpen && (
-                <div
-                  role="menu"
-                  aria-label="Menu Lab Tools Kimia"
-                  className="absolute right-0 mt-1.5 w-64 rounded-xl bg-[#0D101B] border border-white/15 shadow-2xl p-1.5 z-40 space-y-0.5"
-                >
-                  <button
-                    type="button"
-                    role="menuitem"
-                    onClick={() => {
-                      setIsLabToolsMenuOpen(false);
-                      setActiveToolModal('flame');
-                    }}
-                    className="w-full px-2.5 py-2 rounded-lg hover:bg-[#1A1314] text-left flex items-center gap-2.5 cursor-pointer transition-colors"
+              {isLabToolsMenuOpen &&
+                labToolsPos &&
+                typeof document !== 'undefined' &&
+                createPortal(
+                  <div
+                    ref={labToolsPortalRef}
+                    role="menu"
+                    aria-label="Menu Lab Tools Kimia"
+                    style={{ top: `${labToolsPos.top}px`, left: `${labToolsPos.left}px`, width: '268px' }}
+                    className="fixed z-[9999] max-h-[76vh] overflow-y-auto rounded-xl bg-[#0D101B] border border-white/18 shadow-[0_24px_56px_rgba(0,0,0,0.78)] p-1.5 space-y-0.5 text-[#F4F1EA]"
                   >
-                    <Flame className="w-4 h-4 text-[#FF8733] shrink-0" />
-                    <div className="min-w-0">
-                      <div className="text-xs font-bold text-[#F4F1EA]">Uji Nyala Api</div>
-                      <div className="text-[10px] text-[#94A3B8] truncate">
-                        18 unsur uji nyala &amp; emisi Bunsen
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setIsLabToolsMenuOpen(false);
+                        setActiveToolModal('flame');
+                      }}
+                      className="w-full px-2.5 py-2 rounded-lg hover:bg-[#1A1314] text-left flex items-center gap-2.5 cursor-pointer transition-colors"
+                    >
+                      <Flame className="w-4 h-4 text-[#FF8733] shrink-0" />
+                      <div className="min-w-0">
+                        <div className="text-xs font-bold text-[#F4F1EA]">Uji Nyala Api</div>
+                        <div className="text-[10px] text-[#94A3B8] truncate">
+                          18 unsur uji nyala &amp; emisi Bunsen
+                        </div>
                       </div>
-                    </div>
-                  </button>
+                    </button>
 
-                  <button
-                    type="button"
-                    role="menuitem"
-                    onClick={() => {
-                      setIsLabToolsMenuOpen(false);
-                      setActiveToolModal('spectrum');
-                    }}
-                    className="w-full px-2.5 py-2 rounded-lg hover:bg-[#17122B] text-left flex items-center gap-2.5 cursor-pointer transition-colors"
-                  >
-                    <Waves className="w-4 h-4 text-[#A78BFA] shrink-0" />
-                    <div className="min-w-0">
-                      <div className="text-xs font-bold text-[#F4F1EA]">Spektrum Atom</div>
-                      <div className="text-[10px] text-[#94A3B8] truncate">
-                        22 unsur · Emisi &amp; Absorpsi 380–750 nm
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setIsLabToolsMenuOpen(false);
+                        setActiveToolModal('spectrum');
+                      }}
+                      className="w-full px-2.5 py-2 rounded-lg hover:bg-[#17122B] text-left flex items-center gap-2.5 cursor-pointer transition-colors"
+                    >
+                      <Waves className="w-4 h-4 text-[#A78BFA] shrink-0" />
+                      <div className="min-w-0">
+                        <div className="text-xs font-bold text-[#F4F1EA]">Spektrum Atom</div>
+                        <div className="text-[10px] text-[#94A3B8] truncate">
+                          22 unsur · Emisi &amp; Absorpsi 380–750 nm
+                        </div>
                       </div>
-                    </div>
-                  </button>
+                    </button>
 
-                  <button
-                    type="button"
-                    role="menuitem"
-                    onClick={() => openMolarMassCalculator(null)}
-                    className="w-full px-2.5 py-2 rounded-lg hover:bg-[#101D2B] text-left flex items-center gap-2.5 cursor-pointer transition-colors"
-                  >
-                    <Calculator className="w-4 h-4 text-[#38BDF8] shrink-0" />
-                    <div className="min-w-0">
-                      <div className="text-xs font-bold text-[#F4F1EA]">Kalkulator Mr</div>
-                      <div className="text-[10px] text-[#94A3B8] truncate">
-                        Massa molar, % komposisi &amp; konverter mol
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => openMolarMassCalculator(null)}
+                      className="w-full px-2.5 py-2 rounded-lg hover:bg-[#101D2B] text-left flex items-center gap-2.5 cursor-pointer transition-colors"
+                    >
+                      <Calculator className="w-4 h-4 text-[#38BDF8] shrink-0" />
+                      <div className="min-w-0">
+                        <div className="text-xs font-bold text-[#F4F1EA]">Kalkulator Mr</div>
+                        <div className="text-[10px] text-[#94A3B8] truncate">
+                          Massa molar, % komposisi &amp; konverter mol
+                        </div>
                       </div>
-                    </div>
-                  </button>
+                    </button>
 
-                  <button
-                    type="button"
-                    role="menuitem"
-                    onClick={() => {
-                      setIsLabToolsMenuOpen(false);
-                      setActiveToolModal('bond');
-                    }}
-                    className="w-full px-2.5 py-2 rounded-lg hover:bg-[#101928] text-left flex items-center gap-2.5 cursor-pointer transition-colors"
-                  >
-                    <Link2 className="w-4 h-4 text-[#60A5FA] shrink-0" />
-                    <div className="min-w-0">
-                      <div className="text-xs font-bold text-[#F4F1EA]">Simulasi Ikatan</div>
-                      <div className="text-[10px] text-[#94A3B8] truncate">
-                        Prediksi ikatan ionik, kovalen &amp; Lewis
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setIsLabToolsMenuOpen(false);
+                        setActiveToolModal('bond');
+                      }}
+                      className="w-full px-2.5 py-2 rounded-lg hover:bg-[#101928] text-left flex items-center gap-2.5 cursor-pointer transition-colors"
+                    >
+                      <Link2 className="w-4 h-4 text-[#60A5FA] shrink-0" />
+                      <div className="min-w-0">
+                        <div className="text-xs font-bold text-[#F4F1EA]">Simulasi Ikatan</div>
+                        <div className="text-[10px] text-[#94A3B8] truncate">
+                          Prediksi ikatan ionik, kovalen &amp; Lewis
+                        </div>
                       </div>
-                    </div>
-                  </button>
+                    </button>
 
-                  <button
-                    type="button"
-                    role="menuitem"
-                    onClick={() => {
-                      setIsLabToolsMenuOpen(false);
-                      setActiveToolModal('compare');
-                    }}
-                    className="w-full px-2.5 py-2 rounded-lg hover:bg-[#0F1E1A] text-left flex items-center gap-2.5 cursor-pointer transition-colors"
-                  >
-                    <Scale className="w-4 h-4 text-[#32C48D] shrink-0" />
-                    <div className="min-w-0">
-                      <div className="text-xs font-bold text-[#F4F1EA]">Bandingkan Unsur</div>
-                      <div className="text-[10px] text-[#94A3B8] truncate">
-                        Komparasi sifat periodik dua unsur
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setIsLabToolsMenuOpen(false);
+                        setActiveToolModal('compare');
+                      }}
+                      className="w-full px-2.5 py-2 rounded-lg hover:bg-[#0F1E1A] text-left flex items-center gap-2.5 cursor-pointer transition-colors"
+                    >
+                      <Scale className="w-4 h-4 text-[#32C48D] shrink-0" />
+                      <div className="min-w-0">
+                        <div className="text-xs font-bold text-[#F4F1EA]">Bandingkan Unsur</div>
+                        <div className="text-[10px] text-[#94A3B8] truncate">
+                          Komparasi sifat periodik dua unsur
+                        </div>
                       </div>
-                    </div>
-                  </button>
+                    </button>
 
-                  <button
-                    type="button"
-                    role="menuitem"
-                    onClick={() => {
-                      setIsLabToolsMenuOpen(false);
-                      setActiveToolModal('everyday_reactions');
-                    }}
-                    className="w-full px-2.5 py-2 rounded-lg hover:bg-[#1E1510] text-left flex items-center gap-2.5 cursor-pointer transition-colors"
-                  >
-                    <FlaskConical className="w-4 h-4 text-[#FF8733] shrink-0" />
-                    <div className="min-w-0">
-                      <div className="text-xs font-bold text-[#F4F1EA]">Reaksi Sehari-hari</div>
-                      <div className="text-[10px] text-[#94A3B8] truncate">
-                        20 simulasi reaksi 3D &amp; 2D interaktif
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setIsLabToolsMenuOpen(false);
+                        setActiveToolModal('everyday_reactions');
+                      }}
+                      className="w-full px-2.5 py-2 rounded-lg hover:bg-[#1E1510] text-left flex items-center gap-2.5 cursor-pointer transition-colors"
+                    >
+                      <FlaskConical className="w-4 h-4 text-[#FF8733] shrink-0" />
+                      <div className="min-w-0">
+                        <div className="text-xs font-bold text-[#F4F1EA]">Reaksi Sehari-hari</div>
+                        <div className="text-[10px] text-[#94A3B8] truncate">
+                          20 simulasi reaksi 3D &amp; 2D interaktif
+                        </div>
                       </div>
-                    </div>
-                  </button>
+                    </button>
 
-                  <button
-                    type="button"
-                    role="menuitem"
-                    onClick={() => {
-                      setIsLabToolsMenuOpen(false);
-                      setActiveToolModal('nuclear_lab');
-                    }}
-                    className="w-full px-2.5 py-2 rounded-lg hover:bg-[#0E1E16] text-left flex items-center gap-2.5 cursor-pointer transition-colors"
-                  >
-                    <Radiation className="w-4 h-4 text-[#4ADE80] shrink-0" />
-                    <div className="min-w-0">
-                      <div className="text-xs font-bold text-[#F4F1EA]">Nuclear Lab</div>
-                      <div className="text-[10px] text-[#94A3B8] truncate">
-                        Simulasi Fusi Nuklir &amp; PLTN Interaktif
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setIsLabToolsMenuOpen(false);
+                        setActiveToolModal('nuclear_lab');
+                      }}
+                      className="w-full px-2.5 py-2 rounded-lg hover:bg-[#0E1E16] text-left flex items-center gap-2.5 cursor-pointer transition-colors"
+                    >
+                      <Radiation className="w-4 h-4 text-[#4ADE80] shrink-0" />
+                      <div className="min-w-0">
+                        <div className="text-xs font-bold text-[#F4F1EA]">Nuclear Lab</div>
+                        <div className="text-[10px] text-[#94A3B8] truncate">
+                          Simulasi Fusi Nuklir &amp; PLTN Interaktif
+                        </div>
                       </div>
-                    </div>
-                  </button>
+                    </button>
 
-                  <button
-                    type="button"
-                    role="menuitem"
-                    onClick={() => {
-                      setIsLabToolsMenuOpen(false);
-                      setActiveToolModal('mystery_lab');
-                    }}
-                    className="w-full px-2.5 py-2 rounded-lg hover:bg-[#0D1E2E] text-left flex items-center gap-2.5 cursor-pointer transition-colors"
-                  >
-                    <SearchCheck className="w-4 h-4 text-[#38BDF8] shrink-0" />
-                    <div className="min-w-0">
-                      <div className="text-xs font-bold text-[#F4F1EA]">Detektif Kimia</div>
-                      <div className="text-[10px] text-[#94A3B8] truncate">
-                        Identifikasi 18 sampel misterius via 5 uji lab
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setIsLabToolsMenuOpen(false);
+                        setActiveToolModal('mystery_lab');
+                      }}
+                      className="w-full px-2.5 py-2 rounded-lg hover:bg-[#0D1E2E] text-left flex items-center gap-2.5 cursor-pointer transition-colors"
+                    >
+                      <SearchCheck className="w-4 h-4 text-[#38BDF8] shrink-0" />
+                      <div className="min-w-0">
+                        <div className="text-xs font-bold text-[#F4F1EA]">Detektif Kimia</div>
+                        <div className="text-[10px] text-[#94A3B8] truncate">
+                          Identifikasi 18 sampel misterius via 5 uji lab
+                        </div>
                       </div>
-                    </div>
-                  </button>
+                    </button>
 
-                  <div className="my-1 border-t border-white/10" />
+                    <div className="my-1 border-t border-white/10" />
 
-                  <button
-                    type="button"
-                    role="menuitem"
-                    onClick={() => {
-                      setIsLabToolsMenuOpen(false);
-                      setActiveToolModal('titration_3d');
-                    }}
-                    className="w-full px-2.5 py-2 rounded-lg hover:bg-[#231122] text-left flex items-center gap-2.5 cursor-pointer transition-colors"
-                  >
-                    <TestTube2 className="w-4 h-4 text-[#F472B6] shrink-0" />
-                    <div className="min-w-0">
-                      <div className="text-xs font-bold text-[#F4F1EA]">Titrasi Asam-Basa 3D</div>
-                      <div className="text-[10px] text-[#94A3B8] truncate">
-                        Buret 3D presisi, kurva pH &amp; M₁V₁ = M₂V₂
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setIsLabToolsMenuOpen(false);
+                        setActiveToolModal('titration_3d');
+                      }}
+                      className="w-full px-2.5 py-2 rounded-lg hover:bg-[#231122] text-left flex items-center gap-2.5 cursor-pointer transition-colors"
+                    >
+                      <TestTube2 className="w-4 h-4 text-[#F472B6] shrink-0" />
+                      <div className="min-w-0">
+                        <div className="text-xs font-bold text-[#F4F1EA]">Titrasi Asam-Basa 3D</div>
+                        <div className="text-[10px] text-[#94A3B8] truncate">
+                          Buret 3D presisi, kurva pH &amp; M₁V₁ = M₂V₂
+                        </div>
                       </div>
-                    </div>
-                  </button>
+                    </button>
 
-                  <button
-                    type="button"
-                    role="menuitem"
-                    onClick={() => {
-                      setIsLabToolsMenuOpen(false);
-                      setActiveToolModal('phase_chamber');
-                    }}
-                    className="w-full px-2.5 py-2 rounded-lg hover:bg-[#19122B] text-left flex items-center gap-2.5 cursor-pointer transition-colors"
-                  >
-                    <Gauge className="w-4 h-4 text-[#A78BFA] shrink-0" />
-                    <div className="min-w-0">
-                      <div className="text-xs font-bold text-[#F4F1EA]">Ruang Fase Ekstrem</div>
-                      <div className="text-[10px] text-[#94A3B8] truncate">
-                        Diagram fase H₂O, CO₂, Fe &amp; ruang tekan 3D
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setIsLabToolsMenuOpen(false);
+                        setActiveToolModal('phase_chamber');
+                      }}
+                      className="w-full px-2.5 py-2 rounded-lg hover:bg-[#19122B] text-left flex items-center gap-2.5 cursor-pointer transition-colors"
+                    >
+                      <Gauge className="w-4 h-4 text-[#A78BFA] shrink-0" />
+                      <div className="min-w-0">
+                        <div className="text-xs font-bold text-[#F4F1EA]">Ruang Fase Ekstrem</div>
+                        <div className="text-[10px] text-[#94A3B8] truncate">
+                          Diagram fase H₂O, CO₂, Fe &amp; ruang tekan 3D
+                        </div>
                       </div>
-                    </div>
-                  </button>
+                    </button>
 
-                  <button
-                    type="button"
-                    role="menuitem"
-                    onClick={() => {
-                      setIsLabToolsMenuOpen(false);
-                      setActiveToolModal('radiometric_lab');
-                    }}
-                    className="w-full px-2.5 py-2 rounded-lg hover:bg-[#0D2129] text-left flex items-center gap-2.5 cursor-pointer transition-colors"
-                  >
-                    <Radio className="w-4 h-4 text-[#22D3EE] shrink-0" />
-                    <div className="min-w-0">
-                      <div className="text-xs font-bold text-[#F4F1EA]">Lab Waktu Paruh &amp; Fosil</div>
-                      <div className="text-[10px] text-[#94A3B8] truncate">
-                        Geiger Counter, ¹⁴C / ²³⁸U &amp; klaster 100 atom 3D
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setIsLabToolsMenuOpen(false);
+                        setActiveToolModal('radiometric_lab');
+                      }}
+                      className="w-full px-2.5 py-2 rounded-lg hover:bg-[#0D2129] text-left flex items-center gap-2.5 cursor-pointer transition-colors"
+                    >
+                      <Radio className="w-4 h-4 text-[#22D3EE] shrink-0" />
+                      <div className="min-w-0">
+                        <div className="text-xs font-bold text-[#F4F1EA]">Lab Waktu Paruh &amp; Fosil</div>
+                        <div className="text-[10px] text-[#94A3B8] truncate">
+                          Geiger Counter, ¹⁴C / ²³⁸U &amp; klaster 100 atom 3D
+                        </div>
                       </div>
-                    </div>
-                  </button>
-                </div>
-              )}
+                    </button>
+                  </div>,
+                  document.body
+                )}
             </div>
 
             <button
               type="button"
               onClick={() => {
                 setIsLabToolsMenuOpen(false);
+                setIsHeatmapMenuOpen(false);
+                setIsVirtualLabsMenuOpen(false);
                 setActiveToolModal('everyday_reactions');
               }}
               className={`px-2.5 py-1.5 rounded-lg border text-[11px] font-bold flex items-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap shrink-0 ${
@@ -1289,6 +1433,8 @@ export const PeriodicTableExplorer: React.FC<PeriodicTableExplorerProps> = ({
               type="button"
               onClick={() => {
                 setIsLabToolsMenuOpen(false);
+                setIsHeatmapMenuOpen(false);
+                setIsVirtualLabsMenuOpen(false);
                 setActiveToolModal('nuclear_lab');
               }}
               className={`px-2.5 py-1.5 rounded-lg border text-[11px] font-bold flex items-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap shrink-0 ${
@@ -1306,6 +1452,8 @@ export const PeriodicTableExplorer: React.FC<PeriodicTableExplorerProps> = ({
               type="button"
               onClick={() => {
                 setIsLabToolsMenuOpen(false);
+                setIsHeatmapMenuOpen(false);
+                setIsVirtualLabsMenuOpen(false);
                 setActiveToolModal('mystery_lab');
               }}
               className={`px-2.5 py-1.5 rounded-lg border text-[11px] font-bold flex items-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap shrink-0 ${
@@ -1319,13 +1467,14 @@ export const PeriodicTableExplorer: React.FC<PeriodicTableExplorerProps> = ({
               <span>Detektif Kimia</span>
             </button>
 
-            {/* Compact Virtual Labs 3D Quick-Switcher */}
+            {/* Compact Virtual Labs 3D Quick-Switcher (Portal-Backed) */}
             <div ref={virtualLabsMenuRef} className="relative shrink-0">
               <button
                 type="button"
                 aria-expanded={isVirtualLabsMenuOpen}
                 onClick={() => {
                   setIsLabToolsMenuOpen(false);
+                  setIsHeatmapMenuOpen(false);
                   setIsVirtualLabsMenuOpen((v) => !v);
                 }}
                 className={`px-2.5 py-1.5 rounded-lg border text-[11px] font-bold flex items-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap shrink-0 ${
@@ -1345,66 +1494,76 @@ export const PeriodicTableExplorer: React.FC<PeriodicTableExplorerProps> = ({
                 />
               </button>
 
-              {isVirtualLabsMenuOpen && (
-                <div
-                  role="menu"
-                  className="absolute right-0 top-full mt-1.5 w-64 rounded-xl bg-[#0D101D] border border-white/15 shadow-2xl p-1.5 z-40 space-y-1"
-                >
-                  <button
-                    type="button"
-                    role="menuitem"
-                    onClick={() => {
-                      setIsVirtualLabsMenuOpen(false);
-                      setActiveToolModal('titration_3d');
+              {isVirtualLabsMenuOpen &&
+                virtualLabsPos &&
+                typeof document !== 'undefined' &&
+                createPortal(
+                  <div
+                    ref={virtualLabsPortalRef}
+                    role="menu"
+                    style={{
+                      top: `${virtualLabsPos.top}px`,
+                      left: `${virtualLabsPos.left}px`,
+                      width: '268px',
                     }}
-                    className="w-full px-2.5 py-2 rounded-lg hover:bg-[#231122] text-left flex items-center gap-2.5 cursor-pointer transition-colors"
+                    className="fixed z-[9999] rounded-xl bg-[#0D101D] border border-white/18 shadow-[0_24px_56px_rgba(0,0,0,0.78)] p-1.5 space-y-1 text-[#F4F1EA]"
                   >
-                    <TestTube2 className="w-4 h-4 text-[#F472B6] shrink-0" />
-                    <div className="min-w-0">
-                      <div className="text-xs font-bold text-[#F4F1EA]">Titrasi Asam-Basa 3D</div>
-                      <div className="text-[10px] text-[#94A3B8] truncate">
-                        Buret 3D, stopcock presisi &amp; kurva pH
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setIsVirtualLabsMenuOpen(false);
+                        setActiveToolModal('titration_3d');
+                      }}
+                      className="w-full px-2.5 py-2 rounded-lg hover:bg-[#231122] text-left flex items-center gap-2.5 cursor-pointer transition-colors"
+                    >
+                      <TestTube2 className="w-4 h-4 text-[#F472B6] shrink-0" />
+                      <div className="min-w-0">
+                        <div className="text-xs font-bold text-[#F4F1EA]">Titrasi Asam-Basa 3D</div>
+                        <div className="text-[10px] text-[#94A3B8] truncate">
+                          Buret 3D, stopcock presisi &amp; kurva pH
+                        </div>
                       </div>
-                    </div>
-                  </button>
+                    </button>
 
-                  <button
-                    type="button"
-                    role="menuitem"
-                    onClick={() => {
-                      setIsVirtualLabsMenuOpen(false);
-                      setActiveToolModal('phase_chamber');
-                    }}
-                    className="w-full px-2.5 py-2 rounded-lg hover:bg-[#19122B] text-left flex items-center gap-2.5 cursor-pointer transition-colors"
-                  >
-                    <Gauge className="w-4 h-4 text-[#A78BFA] shrink-0" />
-                    <div className="min-w-0">
-                      <div className="text-xs font-bold text-[#F4F1EA]">Ruang Fase Ekstrem</div>
-                      <div className="text-[10px] text-[#94A3B8] truncate">
-                        Titik tripel, es kering &amp; fluida superkritis
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setIsVirtualLabsMenuOpen(false);
+                        setActiveToolModal('phase_chamber');
+                      }}
+                      className="w-full px-2.5 py-2 rounded-lg hover:bg-[#19122B] text-left flex items-center gap-2.5 cursor-pointer transition-colors"
+                    >
+                      <Gauge className="w-4 h-4 text-[#A78BFA] shrink-0" />
+                      <div className="min-w-0">
+                        <div className="text-xs font-bold text-[#F4F1EA]">Ruang Fase Ekstrem</div>
+                        <div className="text-[10px] text-[#94A3B8] truncate">
+                          Titik tripel, es kering &amp; fluida superkritis
+                        </div>
                       </div>
-                    </div>
-                  </button>
+                    </button>
 
-                  <button
-                    type="button"
-                    role="menuitem"
-                    onClick={() => {
-                      setIsVirtualLabsMenuOpen(false);
-                      setActiveToolModal('radiometric_lab');
-                    }}
-                    className="w-full px-2.5 py-2 rounded-lg hover:bg-[#0D2129] text-left flex items-center gap-2.5 cursor-pointer transition-colors"
-                  >
-                    <Radio className="w-4 h-4 text-[#22D3EE] shrink-0" />
-                    <div className="min-w-0">
-                      <div className="text-xs font-bold text-[#F4F1EA]">Lab Waktu Paruh &amp; Fosil</div>
-                      <div className="text-[10px] text-[#94A3B8] truncate">
-                        Geiger Counter audio &amp; peluruhan ¹⁴C / ²³⁸U
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setIsVirtualLabsMenuOpen(false);
+                        setActiveToolModal('radiometric_lab');
+                      }}
+                      className="w-full px-2.5 py-2 rounded-lg hover:bg-[#0D2129] text-left flex items-center gap-2.5 cursor-pointer transition-colors"
+                    >
+                      <Radio className="w-4 h-4 text-[#22D3EE] shrink-0" />
+                      <div className="min-w-0">
+                        <div className="text-xs font-bold text-[#F4F1EA]">Lab Waktu Paruh &amp; Fosil</div>
+                        <div className="text-[10px] text-[#94A3B8] truncate">
+                          Geiger Counter audio &amp; peluruhan ¹⁴C / ²³⁸U
+                        </div>
                       </div>
-                    </div>
-                  </button>
-                </div>
-              )}
+                    </button>
+                  </div>,
+                  document.body
+                )}
             </div>
 
             <button
@@ -1427,7 +1586,7 @@ export const PeriodicTableExplorer: React.FC<PeriodicTableExplorerProps> = ({
 
       {/* Main Tab Body */}
       {activeTab === 'properties' && (
-        <div className="flex-1 flex flex-col gap-3 min-h-0">
+        <div className="relative z-10 flex-1 flex flex-col gap-3 min-h-0">
           {isBlindChallengeActive && (
             <BlindPeriodicChallengeHud
               scope={blindScope}

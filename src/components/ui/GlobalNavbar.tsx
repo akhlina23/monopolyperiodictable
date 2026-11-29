@@ -8,6 +8,7 @@ import {
   Palette,
   Settings,
   Shield,
+  Sigma,
   Volume2,
   VolumeX,
   Wind,
@@ -36,6 +37,7 @@ const NAV_TABS: Array<{
   { id: 'home', label: 'Home', shortLabel: 'Home', icon: Home },
   { id: 'chemistry', label: 'Chemistry Lab', shortLabel: 'Kimia', icon: FlaskConical },
   { id: 'physics', label: 'Physics Lab', shortLabel: 'Fisika', icon: Wind },
+  { id: 'math', label: 'Function Wars', shortLabel: 'Math', icon: Sigma },
   { id: 'monopoly', label: 'Monopoly', shortLabel: 'Monopoly', icon: Box },
 ];
 

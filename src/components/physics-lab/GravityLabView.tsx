@@ -3,9 +3,11 @@ import {
   Box,
   Compass,
   Flame,
+  Globe2,
   Orbit,
   Pause,
   Play,
+  Rocket,
   RotateCcw,
   Route,
   Shield,
@@ -30,16 +32,45 @@ import {
 } from './gravityPhysics';
 import { GravityLab2D, type GravitySpawnConfig } from './GravityLab2D';
 import { GravityLab3D } from './GravityLab3D';
+import { SpaceWarpDrive3D } from './SpaceWarpDrive3D';
+import { CosmologyUniverse3D } from './CosmologyUniverse3D';
+import {
+  DEFAULT_WARP_PARAMS,
+  GravityLabSubMode,
+  WarpSimParams,
+} from './warpCosmologyPhysics';
 
 export interface GravityLabViewProps {
   viewMode: '2d' | '3d';
   onViewModeChange: (mode: '2d' | '3d') => void;
+  subMode?: GravityLabSubMode;
+  onSubModeChange?: (mode: GravityLabSubMode) => void;
+  warpParams?: WarpSimParams;
+  onWarpParamsChange?: (patch: Partial<WarpSimParams>) => void;
 }
 
 export const GravityLabView: React.FC<GravityLabViewProps> = ({
   viewMode,
   onViewModeChange,
+  subMode,
+  onSubModeChange,
+  warpParams,
+  onWarpParamsChange,
 }) => {
+  const [localSubMode, setLocalSubMode] = useState<GravityLabSubMode>('orbit');
+  const [localWarpParams, setLocalWarpParams] = useState<WarpSimParams>(DEFAULT_WARP_PARAMS);
+  const activeSubMode = subMode ?? localSubMode;
+  const activeWarpParams = warpParams ?? localWarpParams;
+
+  const handleSubModeChange = (next: GravityLabSubMode) => {
+    if (onSubModeChange) onSubModeChange(next);
+    else setLocalSubMode(next);
+  };
+
+  const handleWarpParamsChange = (patch: Partial<WarpSimParams>) => {
+    if (onWarpParamsChange) onWarpParamsChange(patch);
+    else setLocalWarpParams((prev) => ({ ...prev, ...patch }));
+  };
   const initialPreset = useMemo(() => createGravityPreset('solar_system'), []);
 
   const bodiesRef = useRef<CelestialBody[]>(initialPreset.bodies);
@@ -197,52 +228,117 @@ export const GravityLabView: React.FC<GravityLabViewProps> = ({
     return b?.kind === 'star';
   });
 
+  const isWebGLActive = activeSubMode !== 'orbit' || viewMode === '3d';
+
   return (
     <section
       className={`rounded-2xl border border-white/12 p-4 sm:p-5 space-y-4 ${
-        viewMode === '3d' ? 'bg-slate-950/82' : 'bg-slate-950/60 backdrop-blur-md'
+        isWebGLActive ? 'bg-slate-950/84' : 'bg-slate-950/60 backdrop-blur-md'
       }`}
     >
-      {/* Header & 2D / 3D Toggle */}
+      {/* Header + 3 Interactive Sub-Modes Switcher + 2D/3D Toggle (in Orbit mode) */}
       <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-white/10">
         <div>
           <h2 className="font-display text-lg font-bold text-[#F4F1EA]">
             Gravity &amp; Spacetime Lab
           </h2>
           <p className="text-xs text-[#94A3B8]">
-            {viewMode === '2d'
-              ? 'Sandbox N-Body 2D diperluas (±22) dengan batas pantul elastis, akresi lubang hitam, tumbukan berenergi & evolusi supernova.'
-              : 'Visualisasi 3D jaring ruang-waktu (±22) bertekstur planet realistis, pulsar jet, piringan akresi bertumbuh & gelombang kejut 3D.'}
+            {activeSubMode === 'warp'
+              ? 'Simulator 3D Gelembung Warp Alcubierre, Natário, Physical Warp Sub-Luminal & Gelombang Gravitasi Runtuhnya Gelembung (Clough 2024).'
+              : activeSubMode === 'cosmology'
+                ? 'Penjelajah 3D 6 Model Geometri Alam Semesta: Datar ΛCDM, Bola Tertutup, Pelana Hiperbolik, 3-Torus, Holografik AdS/CFT & Multiverse.'
+                : viewMode === '2d'
+                  ? 'Sandbox N-Body 2D diperluas (±22) dengan batas pantul elastis, akresi lubang hitam, tumbukan berenergi & evolusi supernova.'
+                  : 'Visualisasi 3D jaring ruang-waktu (±22) bertekstur planet realistis, pulsar jet, piringan akresi bertumbuh & gelombang kejut 3D.'}
           </p>
         </div>
 
-        <div className="inline-flex rounded-xl bg-slate-950/90 border border-white/12 p-1 text-xs font-semibold">
-          <button
-            type="button"
-            onClick={() => onViewModeChange('2d')}
-            className={`px-3.5 py-1.5 rounded-lg flex items-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap ${
-              viewMode === '2d'
-                ? 'bg-[#2563EB] text-white shadow-[0_4px_14px_rgba(37,99,235,0.45)]'
-                : 'text-[#94A3B8] hover:text-white'
-            }`}
-          >
-            <Orbit className="w-3.5 h-3.5" />
-            <span>2D Mode</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => onViewModeChange('3d')}
-            className={`px-3.5 py-1.5 rounded-lg flex items-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap ${
-              viewMode === '3d'
-                ? 'bg-[#F59E0B] text-slate-950 font-bold shadow-[0_4px_14px_rgba(245,158,11,0.4)]'
-                : 'text-[#94A3B8] hover:text-white'
-            }`}
-          >
-            <Box className="w-3.5 h-3.5" />
-            <span>3D Mode</span>
-          </button>
+        <div className="flex flex-wrap items-center gap-2">
+          {/* 3-Mode Top Switcher */}
+          <div className="inline-flex flex-wrap rounded-xl bg-slate-950/90 border border-white/12 p-1 text-xs font-semibold gap-1">
+            <button
+              type="button"
+              onClick={() => handleSubModeChange('orbit')}
+              className={`px-3 py-1.5 rounded-lg flex items-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap ${
+                activeSubMode === 'orbit'
+                  ? 'bg-[#F59E0B] text-slate-950 font-bold shadow-[0_4px_14px_rgba(245,158,11,0.35)]'
+                  : 'text-[#94A3B8] hover:text-white'
+              }`}
+            >
+              <Orbit className="w-3.5 h-3.5" />
+              <span>Orbit &amp; Black Hole</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => handleSubModeChange('warp')}
+              className={`px-3 py-1.5 rounded-lg flex items-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap ${
+                activeSubMode === 'warp'
+                  ? 'bg-[#38BDF8] text-slate-950 font-bold shadow-[0_4px_14px_rgba(56,189,248,0.38)]'
+                  : 'text-[#94A3B8] hover:text-white'
+              }`}
+            >
+              <Rocket className="w-3.5 h-3.5" />
+              <span>3D Space Warp Drive</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => handleSubModeChange('cosmology')}
+              className={`px-3 py-1.5 rounded-lg flex items-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap ${
+                activeSubMode === 'cosmology'
+                  ? 'bg-[#A78BFA] text-slate-950 font-bold shadow-[0_4px_14px_rgba(167,139,250,0.38)]'
+                  : 'text-[#94A3B8] hover:text-white'
+              }`}
+            >
+              <Globe2 className="w-3.5 h-3.5" />
+              <span>3D Model Alam Semesta</span>
+            </button>
+          </div>
+
+          {activeSubMode === 'orbit' && (
+            <div className="inline-flex rounded-xl bg-slate-950/90 border border-white/12 p-1 text-xs font-semibold">
+              <button
+                type="button"
+                onClick={() => onViewModeChange('2d')}
+                className={`px-3 py-1.5 rounded-lg flex items-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap ${
+                  viewMode === '2d'
+                    ? 'bg-[#2563EB] text-white shadow-[0_4px_14px_rgba(37,99,235,0.45)]'
+                    : 'text-[#94A3B8] hover:text-white'
+                }`}
+              >
+                <Orbit className="w-3.5 h-3.5" />
+                <span>2D</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => onViewModeChange('3d')}
+                className={`px-3 py-1.5 rounded-lg flex items-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap ${
+                  viewMode === '3d'
+                    ? 'bg-[#F59E0B] text-slate-950 font-bold shadow-[0_4px_14px_rgba(245,158,11,0.4)]'
+                    : 'text-[#94A3B8] hover:text-white'
+                }`}
+              >
+                <Box className="w-3.5 h-3.5" />
+                <span>3D</span>
+              </button>
+            </div>
+          )}
         </div>
       </div>
+
+      {/* Sub-Mode 2: 3D Space Warp Drive Simulator */}
+      {activeSubMode === 'warp' && (
+        <SpaceWarpDrive3D
+          params={activeWarpParams}
+          onParamsChange={handleWarpParamsChange}
+        />
+      )}
+
+      {/* Sub-Mode 3: 3D Model Alam Semesta (Cosmology) */}
+      {activeSubMode === 'cosmology' && <CosmologyUniverse3D />}
+
+      {/* Sub-Mode 1: Orbit & Black Hole Sandbox */}
+      {activeSubMode === 'orbit' && (
+        <>
 
       {/* Presets & Simulation Controls Row */}
       <div className="flex flex-wrap items-center justify-between gap-2.5">
@@ -579,6 +675,8 @@ export const GravityLabView: React.FC<GravityLabViewProps> = ({
           </div>
         </div>
       </div>
+        </>
+      )}
     </section>
   );
 };
