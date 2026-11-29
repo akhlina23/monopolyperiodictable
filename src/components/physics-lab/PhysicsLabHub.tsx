@@ -1,11 +1,11 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import {
-  ArrowRight,
   Box,
+  Crosshair,
   Eye,
+  Flame,
   Magnet,
   Orbit,
-  Sparkles,
   Waves,
   Wind,
 } from 'lucide-react';
@@ -15,6 +15,11 @@ import { WindTunnel2D } from './WindTunnel2D';
 import { WindTunnel3D } from './WindTunnel3D';
 import { OpticsLabView } from './OpticsLabView';
 import { GravityLabView } from './GravityLabView';
+import { WaveTankLabView } from './WaveTankLabView';
+import { ElectromagnetismLabView } from './ElectromagnetismLabView';
+import { MechanicsLabView } from './MechanicsLabView';
+import { ThermodynamicsLabView } from './ThermodynamicsLabView';
+import { PhysicsTheoryPanel } from './PhysicsTheoryPanel';
 
 export interface PhysicsLabHubProps {
   initialModuleId?: PhysicsModuleId;
@@ -23,66 +28,78 @@ export interface PhysicsLabHubProps {
   onHeavy3DChange?: (isHeavy3D: boolean) => void;
 }
 
-interface UpcomingPhysicsSpec {
-  id: Exclude<PhysicsModuleId, 'wind-tunnel' | 'optics' | 'gravity'>;
+interface ActivePhysicsModuleMeta {
+  id: PhysicsModuleId;
   title: string;
-  shortTitle: string;
-  tagline: string;
-  equation: string;
-  equationLabel: string;
+  subtitle: string;
   accentHex: string;
+  activeCardClass: string;
   icon: React.ComponentType<{ className?: string; style?: React.CSSProperties }>;
-  plannedControls: string[];
-  plannedTelemetry: string[];
-  conceptSummary: string;
 }
 
-const UPCOMING_PHYSICS_MODULES: UpcomingPhysicsSpec[] = [
+const ACTIVE_PHYSICS_MODULES: ActivePhysicsModuleMeta[] = [
+  {
+    id: 'wind-tunnel',
+    title: 'Aerodynamics & Wind Tunnel',
+    subtitle: '2D CFD Fluid · 3D WebGL',
+    accentHex: '#38BDF8',
+    activeCardClass:
+      'bg-[#2563EB]/24 border-[#38BDF8]/70 shadow-[0_8px_24px_rgba(37,99,235,0.28)]',
+    icon: Wind,
+  },
+  {
+    id: 'optics',
+    title: 'Optics & Laser Bench',
+    subtitle: 'Dispersi Prisma · Lensa · TIR',
+    accentHex: '#38BDF8',
+    activeCardClass:
+      'bg-[#0284C7]/24 border-[#38BDF8]/75 shadow-[0_8px_24px_rgba(56,189,248,0.28)]',
+    icon: Eye,
+  },
+  {
+    id: 'gravity',
+    title: 'Gravity & Spacetime',
+    subtitle: 'Orbit N-Body · Ruang-Waktu',
+    accentHex: '#F59E0B',
+    activeCardClass:
+      'bg-[#D97706]/24 border-[#F59E0B]/75 shadow-[0_8px_24px_rgba(245,158,11,0.28)]',
+    icon: Orbit,
+  },
   {
     id: 'waves',
     title: 'Wave Tank & Doppler',
-    shortTitle: 'Wave & Doppler',
-    tagline: 'Tangki riak 2D untuk interferensi celah ganda Young, difraksi & gelombang kejut Mach.',
-    equation: 'f′ = f · (v ± v_o) / (v ∓ v_s)   ·   d sin θ = mλ',
-    equationLabel: 'Efek Doppler & Interferensi Celah Ganda',
+    subtitle: 'Celah Ganda · Sonic Boom',
     accentHex: '#2DD4BF',
+    activeCardClass:
+      'bg-[#0D9488]/24 border-[#2DD4BF]/75 shadow-[0_8px_24px_rgba(45,212,191,0.28)]',
     icon: Waves,
-    plannedControls: [
-      'Frekuensi Sumber (Hz) & Kecepatan Sumber (Mach 0 – 1.8)',
-      'Mode Sumber Tunggal, Ganda & Celah Difraksi',
-      'Peredaman Medium & Dinding Pantul',
-      'Mikrofon Probe Gelombang (Osiloskop Live)',
-    ],
-    plannedTelemetry: [
-      'Frekuensi Terdengar (f′) & Pergeseran Doppler (Δf)',
-      'Angka Mach (M) & Sudut Kerucut Mach',
-      'Pola Intensitas Konstruktif vs Destruktif',
-    ],
-    conceptSummary:
-      'Simulasi persamaan gelombang 2D secara langsung untuk melihat lingkaran interferensi, bayangan difraksi, hingga terbentuknya ledakan sonik saat sumber melampaui kecepatan suara.',
   },
   {
     id: 'electromagnetism',
-    title: 'Electromagnetism & Lorentz',
-    shortTitle: 'EM & Lorentz',
-    tagline: 'Lintasan partikel bermuatan dalam medan B/E, solenoida & induksi Faraday.',
-    equation: 'F = q(E + v × B)   ·   ε = −N (dΦ_B / dt)',
-    equationLabel: 'Gaya Lorentz & Hukum Induksi Faraday',
+    title: 'EM & Lorentz Force',
+    subtitle: 'Siklotron · Solenoida · Faraday',
     accentHex: '#A855F7',
+    activeCardClass:
+      'bg-[#7E22CE]/24 border-[#A855F7]/75 shadow-[0_8px_24px_rgba(168,85,247,0.28)]',
     icon: Magnet,
-    plannedControls: [
-      'Kuat Medan Magnet B (Tesla) & Medan Listrik E (V/m)',
-      'Jenis Partikel (Elektron, Proton, Partikel Alfa)',
-      'Kecepatan Awal & Sudut Tembak Partikel',
-      'Mode Spektrometer Massa & Siklotron',
-    ],
-    plannedTelemetry: [
-      'Radius Larmor / Siklotron (r = mv / qB)',
-      'Besar Gaya Lorentz (N) & Arah Kaidah Tangan Kanan',
-      'GGL Induksi Faraday (Volt) & Fluks Magnetik (Wb)',
-    ],
-    conceptSummary:
-      'Memvisualisasikan pembelokan partikel bermuatan berbentuk heliks dalam ruang medan magnet 3D serta demonstrasi kaidah tangan kanan dan induksi arus listrik.',
+  },
+  {
+    id: 'mechanics',
+    title: 'Mechanics & Chaos',
+    subtitle: 'Balistik Planet · Double Pendulum',
+    accentHex: '#EC4899',
+    activeCardClass:
+      'bg-[#BE185D]/24 border-[#F472B6]/75 shadow-[0_8px_24px_rgba(236,72,153,0.28)]',
+    icon: Crosshair,
+  },
+  {
+    id: 'thermodynamics',
+    title: 'Thermodynamics & Gas',
+    subtitle: 'PV=nRT · Piston 3D · Maxwell',
+    accentHex: '#FB923C',
+    activeCardClass:
+      'bg-[#C2410C]/24 border-[#FB923C]/75 shadow-[0_8px_24px_rgba(251,146,60,0.28)]',
+    icon: Flame,
   },
 ];
 
@@ -96,6 +113,10 @@ export const PhysicsLabHub: React.FC<PhysicsLabHubProps> = ({
   const [windTunnelMode, setWindTunnelMode] = useState<'2d' | '3d'>(initialWindTunnelMode);
   const [opticsMode, setOpticsMode] = useState<'2d' | '3d'>('2d');
   const [gravityMode, setGravityMode] = useState<'2d' | '3d'>('3d');
+  const [wavesMode, setWavesMode] = useState<'2d' | '3d'>('2d');
+  const [emMode, setEmMode] = useState<'2d' | '3d'>('2d');
+  const [mechanicsMode, setMechanicsMode] = useState<'2d' | '3d'>('2d');
+  const [thermoMode, setThermoMode] = useState<'2d' | '3d'>('2d');
 
   // Shared Wind Tunnel environment state bridging 2D CFD grid and 3D WebGL chamber
   const [windSpeedMs, setWindSpeedMs] = useState<number>(45);
@@ -122,10 +143,24 @@ export const PhysicsLabHub: React.FC<PhysicsLabHubProps> = ({
     const isAny3DActive =
       (activeModule === 'wind-tunnel' && windTunnelMode === '3d') ||
       (activeModule === 'optics' && opticsMode === '3d') ||
-      (activeModule === 'gravity' && gravityMode === '3d');
+      (activeModule === 'gravity' && gravityMode === '3d') ||
+      (activeModule === 'waves' && wavesMode === '3d') ||
+      (activeModule === 'electromagnetism' && emMode === '3d') ||
+      (activeModule === 'mechanics' && mechanicsMode === '3d') ||
+      (activeModule === 'thermodynamics' && thermoMode === '3d');
     onHeavy3DChange?.(isAny3DActive);
     return () => onHeavy3DChange?.(false);
-  }, [activeModule, windTunnelMode, opticsMode, gravityMode, onHeavy3DChange]);
+  }, [
+    activeModule,
+    windTunnelMode,
+    opticsMode,
+    gravityMode,
+    wavesMode,
+    emMode,
+    mechanicsMode,
+    thermoMode,
+    onHeavy3DChange,
+  ]);
 
   const handleContourSnapshotChange = useCallback((contour: Point2D[], label: string) => {
     setLatest2DContour(contour);
@@ -143,11 +178,9 @@ export const PhysicsLabHub: React.FC<PhysicsLabHubProps> = ({
     setWindTunnelMode('3d');
   }, []);
 
-  const selectedUpcoming = UPCOMING_PHYSICS_MODULES.find((m) => m.id === activeModule) ?? null;
-
   return (
     <div className="max-w-[1480px] mx-auto w-full px-3 sm:px-5 pt-2 pb-8 space-y-4">
-      {/* Top Translucent Glass Physics Lab Header + Module Selector Strip */}
+      {/* Top Translucent Glass Physics Lab Header + 7-Module Selector Strip */}
       <section className="rounded-2xl bg-slate-950/60 backdrop-blur-md border border-white/12 p-4 sm:p-5 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="space-y-1">
@@ -162,82 +195,15 @@ export const PhysicsLabHub: React.FC<PhysicsLabHubProps> = ({
           </div>
 
           <div className="text-xs text-[#CBD5E1] font-mono tabular-nums flex items-center gap-2">
-            <span className="text-[#32C48D] font-semibold">3 Modul Aktif</span>
+            <span className="text-[#32C48D] font-semibold">7 Modul Aktif</span>
             <span aria-hidden="true">·</span>
-            <span className="text-[#94A3B8]">2 Modul Berikutnya</span>
+            <span className="text-[#94A3B8]">Semua Mendukung 2D &amp; 3D</span>
           </div>
         </div>
 
-        {/* Module Navigation Grid */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2.5">
-          {/* Active Module 1: Aerodynamics & Wind Tunnel */}
-          <button
-            type="button"
-            onClick={() => setActiveModule('wind-tunnel')}
-            className={`text-left p-3 rounded-xl border cursor-pointer transition-all duration-150 ${
-              activeModule === 'wind-tunnel'
-                ? 'bg-[#2563EB]/24 border-[#38BDF8]/70 shadow-[0_8px_24px_rgba(37,99,235,0.28)]'
-                : 'bg-slate-900/55 border-white/10 hover:border-[#38BDF8]/40 hover:bg-slate-900/75'
-            }`}
-          >
-            <div className="flex items-center justify-between gap-2">
-              <Wind className="w-4 h-4 text-[#38BDF8] shrink-0" />
-              <span className="text-[10px] font-mono font-bold text-[#32C48D]">Aktif · 2D/3D</span>
-            </div>
-            <div className="mt-2 font-display text-sm font-bold text-[#F4F1EA] leading-snug">
-              Aerodynamics &amp; Wind Tunnel
-            </div>
-            <div className="mt-0.5 text-[11px] text-[#94A3B8]">
-              2D CFD Fluid Grid · 3D WebGL Live
-            </div>
-          </button>
-
-          {/* Active Module 2: Optics & Laser Bench */}
-          <button
-            type="button"
-            onClick={() => setActiveModule('optics')}
-            className={`text-left p-3 rounded-xl border cursor-pointer transition-all duration-150 ${
-              activeModule === 'optics'
-                ? 'bg-[#0284C7]/24 border-[#38BDF8]/75 shadow-[0_8px_24px_rgba(56,189,248,0.28)]'
-                : 'bg-slate-900/55 border-white/10 hover:border-[#38BDF8]/40 hover:bg-slate-900/75'
-            }`}
-          >
-            <div className="flex items-center justify-between gap-2">
-              <Eye className="w-4 h-4 text-[#38BDF8] shrink-0" />
-              <span className="text-[10px] font-mono font-bold text-[#32C48D]">Aktif · 2D/3D</span>
-            </div>
-            <div className="mt-2 font-display text-sm font-bold text-[#F4F1EA] leading-snug">
-              Optics &amp; Laser Bench
-            </div>
-            <div className="mt-0.5 text-[11px] text-[#94A3B8]">
-              Dispersi Prisma · Lensa · TIR 3D
-            </div>
-          </button>
-
-          {/* Active Module 3: Gravity & Spacetime Lab */}
-          <button
-            type="button"
-            onClick={() => setActiveModule('gravity')}
-            className={`text-left p-3 rounded-xl border cursor-pointer transition-all duration-150 ${
-              activeModule === 'gravity'
-                ? 'bg-[#D97706]/24 border-[#F59E0B]/75 shadow-[0_8px_24px_rgba(245,158,11,0.28)]'
-                : 'bg-slate-900/55 border-white/10 hover:border-[#F59E0B]/45 hover:bg-slate-900/75'
-            }`}
-          >
-            <div className="flex items-center justify-between gap-2">
-              <Orbit className="w-4 h-4 text-[#F59E0B] shrink-0" />
-              <span className="text-[10px] font-mono font-bold text-[#32C48D]">Aktif · 2D/3D</span>
-            </div>
-            <div className="mt-2 font-display text-sm font-bold text-[#F4F1EA] leading-snug">
-              Gravity &amp; Spacetime Lab
-            </div>
-            <div className="mt-0.5 text-[11px] text-[#94A3B8]">
-              Orbit N-Body · Grid Ruang-Waktu 3D
-            </div>
-          </button>
-
-          {/* 2 Remaining Upcoming Module Tabs */}
-          {UPCOMING_PHYSICS_MODULES.map((mod) => {
+        {/* 7 Active Module Navigation Grid */}
+        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-7 gap-2">
+          {ACTIVE_PHYSICS_MODULES.map((mod) => {
             const Icon = mod.icon;
             const isSelected = activeModule === mod.id;
             return (
@@ -245,27 +211,27 @@ export const PhysicsLabHub: React.FC<PhysicsLabHubProps> = ({
                 key={mod.id}
                 type="button"
                 onClick={() => setActiveModule(mod.id)}
-                className={`text-left p-3 rounded-xl border cursor-pointer transition-all duration-150 ${
+                className={`text-left p-2.5 rounded-xl border cursor-pointer transition-all duration-150 ${
                   isSelected
-                    ? 'bg-slate-900/90 border-white/35 shadow-[0_8px_24px_rgba(2,6,23,0.45)]'
-                    : 'bg-slate-900/45 border-white/10 hover:border-white/25 hover:bg-slate-900/70'
+                    ? mod.activeCardClass
+                    : 'bg-slate-900/55 border-white/10 hover:border-white/30 hover:bg-slate-900/75'
                 }`}
               >
-                <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center justify-between gap-1.5">
                   <Icon className="w-4 h-4 shrink-0" style={{ color: mod.accentHex }} />
-                  <span className="text-[10px] font-mono text-[#94A3B8]">Segera Hadir</span>
+                  <span className="text-[10px] font-mono font-bold text-[#32C48D]">2D/3D</span>
                 </div>
-                <div className="mt-2 font-display text-sm font-bold text-[#F4F1EA] leading-snug">
+                <div className="mt-1.5 font-display text-xs font-bold text-[#F4F1EA] leading-snug">
                   {mod.title}
                 </div>
-                <div className="mt-0.5 text-[11px] text-[#94A3B8] truncate">{mod.shortTitle}</div>
+                <div className="mt-0.5 text-[10px] text-[#94A3B8] truncate">{mod.subtitle}</div>
               </button>
             );
           })}
         </div>
       </section>
 
-      {/* ACTIVE MODULE STAGE: Flagship 2D & 3D CFD Aerodynamics & Wind Tunnel */}
+      {/* ACTIVE MODULE 1: Flagship 2D & 3D CFD Aerodynamics & Wind Tunnel */}
       {activeModule === 'wind-tunnel' && (
         <section
           className={`rounded-2xl border border-white/12 p-4 sm:p-5 space-y-4 ${
@@ -342,88 +308,39 @@ export const PhysicsLabHub: React.FC<PhysicsLabHubProps> = ({
         </section>
       )}
 
-      {/* ACTIVE MODULE STAGE: 2D & 3D Optics & Laser Bench */}
+      {/* ACTIVE MODULE 2: 2D & 3D Optics & Laser Bench */}
       {activeModule === 'optics' && (
         <OpticsLabView viewMode={opticsMode} onViewModeChange={setOpticsMode} />
       )}
 
-      {/* ACTIVE MODULE STAGE: 2D & 3D Gravity & Spacetime Lab */}
+      {/* ACTIVE MODULE 3: 2D & 3D Gravity & Spacetime Lab */}
       {activeModule === 'gravity' && (
         <GravityLabView viewMode={gravityMode} onViewModeChange={setGravityMode} />
       )}
 
-      {/* UPCOMING PHYSICS MODULE SPECIFICATION VIEW */}
-      {selectedUpcoming && (
-        <section className="rounded-2xl bg-slate-950/60 backdrop-blur-md border border-white/12 p-5 sm:p-6 space-y-5">
-          <div className="flex flex-wrap items-start justify-between gap-4 pb-4 border-b border-white/10">
-            <div className="space-y-1.5 max-w-2xl">
-              <div className="flex items-center gap-2 text-xs font-mono" style={{ color: selectedUpcoming.accentHex }}>
-                <Sparkles className="w-3.5 h-3.5" />
-                <span>Modul Fisika Siap Dikembangkan</span>
-              </div>
-              <h2 className="font-display text-xl sm:text-2xl font-bold text-[#F4F1EA]">
-                {selectedUpcoming.title}
-              </h2>
-              <p className="text-sm text-[#CBD5E1] leading-relaxed">{selectedUpcoming.tagline}</p>
-            </div>
-
-            <button
-              type="button"
-              onClick={() => {
-                setActiveModule('wind-tunnel');
-                setWindTunnelMode('2d');
-              }}
-              className="px-4 py-2 rounded-xl bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer transition-colors shrink-0"
-            >
-              <span>Buka Wind Tunnel 2D</span>
-              <ArrowRight className="w-3.5 h-3.5" />
-            </button>
-          </div>
-
-          <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
-            <div className="rounded-xl bg-slate-900/65 border border-white/10 p-4 space-y-2">
-              <div className="text-[11px] font-mono text-[#94A3B8]">{selectedUpcoming.equationLabel}</div>
-              <div
-                className="font-mono text-sm sm:text-base font-bold py-2 px-3 rounded-lg bg-slate-950/80 border border-white/8"
-                style={{ color: selectedUpcoming.accentHex }}
-              >
-                {selectedUpcoming.equation}
-              </div>
-              <p className="text-xs text-[#CBD5E1] leading-relaxed pt-1">
-                {selectedUpcoming.conceptSummary}
-              </p>
-            </div>
-
-            <div className="rounded-xl bg-slate-900/65 border border-white/10 p-4 space-y-2.5">
-              <h3 className="text-xs font-display font-bold text-[#F4F1EA]">
-                Kontrol Interaktif Terencana
-              </h3>
-              <ul className="space-y-1.5 text-xs text-[#CBD5E1]">
-                {selectedUpcoming.plannedControls.map((ctrl) => (
-                  <li key={ctrl} className="flex items-start gap-2">
-                    <span className="text-[#38BDF8] font-mono">·</span>
-                    <span>{ctrl}</span>
-                  </li>
-                ))}
-              </ul>
-            </div>
-
-            <div className="rounded-xl bg-slate-900/65 border border-white/10 p-4 space-y-2.5">
-              <h3 className="text-xs font-display font-bold text-[#F4F1EA]">
-                Telemetri &amp; Pengukuran
-              </h3>
-              <ul className="space-y-1.5 text-xs text-[#CBD5E1]">
-                {selectedUpcoming.plannedTelemetry.map((item) => (
-                  <li key={item} className="flex items-start gap-2">
-                    <span className="text-[#F59E0B] font-mono">·</span>
-                    <span>{item}</span>
-                  </li>
-                ))}
-              </ul>
-            </div>
-          </div>
-        </section>
+      {/* ACTIVE MODULE 4: 2D & 3D Wave Tank & Doppler Lab */}
+      {activeModule === 'waves' && (
+        <WaveTankLabView viewMode={wavesMode} onViewModeChange={setWavesMode} />
       )}
+
+      {/* ACTIVE MODULE 5: 2D & 3D Electromagnetism & Lorentz Force Lab */}
+      {activeModule === 'electromagnetism' && (
+        <ElectromagnetismLabView viewMode={emMode} onViewModeChange={setEmMode} />
+      )}
+
+      {/* ACTIVE MODULE 6: 2D & 3D Mechanics, Ballistics & Chaos Lab */}
+      {activeModule === 'mechanics' && (
+        <MechanicsLabView viewMode={mechanicsMode} onViewModeChange={setMechanicsMode} />
+      )}
+
+      {/* ACTIVE MODULE 7: 2D & 3D Thermodynamics & Ideal Gas Piston Lab */}
+      {activeModule === 'thermodynamics' && (
+        <ThermodynamicsLabView viewMode={thermoMode} onViewModeChange={setThermoMode} />
+      )}
+
+      {/* Rich Educational Reference Deck for Every Active Physics Lab Module */}
+      <PhysicsTheoryPanel moduleId={activeModule} />
     </div>
   );
 };
+

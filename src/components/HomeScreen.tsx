@@ -289,19 +289,19 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ savedSession, onNavigate
                   <Wind className="w-5 h-5 text-[#FBBF24]" />
                 </div>
                 <span className="font-mono text-[11px] text-[#FCD34D] tabular-nums">
-                  5 Modul Fisika
+                  7 Modul Fisika
                 </span>
               </div>
 
               <div className="space-y-1.5">
                 <h2 className="font-display text-xl font-bold text-[#F4F1EA]">Physics Lab</h2>
                 <p className="text-xs sm:text-sm text-[#CBD5E1] leading-relaxed">
-                  Aerodynamics 2D &amp; 3D Wind Tunnel, Optics, Gravity, Waves &amp; Electromagnetism.
+                  Wind Tunnel CFD, Optics, Gravity, Wave Tank, Electromagnetism, Mechanics &amp; Chaos, dan Thermodynamics.
                 </p>
               </div>
 
               <div className="text-[11px] font-mono text-[#94A3B8] pt-1">
-                Airfoil NACA Live · Lift &amp; Drag · Stall
+                7 Simulasi Aktif · 2D Canvas &amp; 3D WebGL
               </div>
             </div>
 

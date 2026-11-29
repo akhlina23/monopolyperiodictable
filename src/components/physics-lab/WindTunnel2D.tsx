@@ -81,13 +81,14 @@ export const WindTunnel2D: React.FC<WindTunnel2DProps> = ({
   const [pitchDeg, setPitchDeg] = useState<number>(0);
   const [visualLayer, setVisualLayer] = useState<VisualLayer2D>('streamlines');
   const [showPressureGlowOverlay, setShowPressureGlowOverlay] = useState<boolean>(true);
+  const [spacexCutaway, setSpacexCutaway] = useState<boolean>(true);
   const [drawTool, setDrawTool] = useState<DrawTool2D>('brush');
   const [brushRadius, setBrushRadius] = useState<number>(4);
   const [isRunning, setIsRunning] = useState<boolean>(true);
   const [polygonDraft, setPolygonDraft] = useState<Point2D[]>([]);
   const [cursorGridPos, setCursorGridPos] = useState<Point2D | null>(null);
   const [uploadStatus, setUploadStatus] = useState<string | null>(null);
-  const [objectLabel, setObjectLabel] = useState<string>('Mobil F1');
+  const [objectLabel, setObjectLabel] = useState<string>('Formula 1 (Ground Effect)');
 
   // Initialize default preset to F1 so Ground Effect & winged Pressure/Vortices are immediately showcased
   const didInitRef = useRef(false);
@@ -108,6 +109,7 @@ export const WindTunnel2D: React.FC<WindTunnel2DProps> = ({
   const rideHeightRef = useRef(rideHeightMm);
   const visualLayerRef = useRef(visualLayer);
   const pressureOverlayRef = useRef(showPressureGlowOverlay);
+  const spacexCutawayRef = useRef(spacexCutaway);
   const isRunningRef = useRef(isRunning);
   const polygonDraftRef = useRef(polygonDraft);
   const cursorGridRef = useRef(cursorGridPos);
@@ -146,6 +148,10 @@ export const WindTunnel2D: React.FC<WindTunnel2DProps> = ({
   }, [showPressureGlowOverlay]);
 
   useEffect(() => {
+    spacexCutawayRef.current = spacexCutaway;
+  }, [spacexCutaway]);
+
+  useEffect(() => {
     isRunningRef.current = isRunning;
   }, [isRunning]);
 
@@ -168,7 +174,7 @@ export const WindTunnel2D: React.FC<WindTunnel2DProps> = ({
   );
 
   useEffect(() => {
-    syncContourSnapshot('Mobil F1');
+    syncContourSnapshot('Formula 1 (Ground Effect)');
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -373,14 +379,22 @@ export const WindTunnel2D: React.FC<WindTunnel2DProps> = ({
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
 
-    // Offscreen scalar field raster canvas (180x90)
+    // 2x upsampled offscreen scalar field canvas (360x180) with bilinear interpolation + smoothing
+    // to eliminate blocky/pixelated wake noise completely
+    const upW = solver.nx * 2;
+    const upH = solver.ny * 2;
     const fieldCanvas = document.createElement('canvas');
-    fieldCanvas.width = solver.nx;
-    fieldCanvas.height = solver.ny;
+    fieldCanvas.width = upW;
+    fieldCanvas.height = upH;
     const fieldCtx = fieldCanvas.getContext('2d');
-    const fieldImg = fieldCtx ? fieldCtx.createImageData(solver.nx, solver.ny) : null;
+    const fieldImg = fieldCtx ? fieldCtx.createImageData(upW, upH) : null;
 
-    // Separate offscreen silhouette canvas for smooth anti-aliased solid body rendering (zero jagged white dots)
+    // Reusable 1-pass smoothed scalar buffers (avoids GC allocations in RAF loop)
+    const smoothSpeed = new Float32Array(solver.size);
+    const smoothPress = new Float32Array(solver.size);
+    const smoothAux = new Float32Array(solver.size);
+
+    // Separate offscreen silhouette canvas for smooth anti-aliased custom/uploaded solid rendering
     const maskCanvas = document.createElement('canvas');
     maskCanvas.width = solver.nx;
     maskCanvas.height = solver.ny;
@@ -432,7 +446,7 @@ export const WindTunnel2D: React.FC<WindTunnel2DProps> = ({
       const groundEffect = solver.getGroundEffectFactor();
       const roadPxY = solver.roadRowY * scaleY;
 
-      // 1. Rasterize background CFD field (Velocity, Pressure kPa/Cp, Thermal, Smoke, or Vorticity)
+      // 1. Bilinearly smoothed & 2x upsampled background CFD field (zero jagged wake pixelation)
       if (fieldCtx && fieldImg) {
         const data = fieldImg.data;
         const u = solver.u;
@@ -444,13 +458,66 @@ export const WindTunnel2D: React.FC<WindTunnel2DProps> = ({
         const solid = solver.solid;
         const pressureOverlayOn = pressureOverlayRef.current;
 
+        // 1a. Gentle 5-point fluid-only spatial smoothing filter on scalar fields
         for (let y = 0; y < ny; y++) {
           const row = y * nx;
-          const belowRoad = isVehicle && y >= solver.roadRowY;
+          const yUp = y > 0 ? y - 1 : 0;
+          const yDn = y < ny - 1 ? y + 1 : ny - 1;
           for (let x = 0; x < nx; x++) {
             const i = row + x;
-            const off = i * 4;
-            if (solid[i] || belowRoad) {
+            if (solid[i]) {
+              smoothSpeed[i] = 0;
+              smoothPress[i] = 0;
+              smoothAux[i] = 0;
+              continue;
+            }
+            const xL = x > 0 ? x - 1 : 0;
+            const xR = x < nx - 1 ? x + 1 : nx - 1;
+            const iL = row + xL;
+            const iR = row + xR;
+            const iU = yUp * nx + x;
+            const iD = yDn * nx + x;
+
+            let wSum = 2.0;
+            let spdSum = Math.hypot(u[i], v[i]) * 2.0;
+            let pSum = p[i] * 2.0;
+            let aSum =
+              (layer === 'thermal' ? temp[i] : layer === 'smoke' ? smoke[i] : curl[i]) * 2.0;
+
+            const neighbors = [iL, iR, iU, iD];
+            for (let n = 0; n < 4; n++) {
+              const ni = neighbors[n];
+              if (!solid[ni]) {
+                wSum += 1.0;
+                spdSum += Math.hypot(u[ni], v[ni]);
+                pSum += p[ni];
+                aSum +=
+                  layer === 'thermal' ? temp[ni] : layer === 'smoke' ? smoke[ni] : curl[ni];
+              }
+            }
+            smoothSpeed[i] = spdSum / wSum;
+            smoothPress[i] = pSum / wSum;
+            smoothAux[i] = aSum / wSum;
+          }
+        }
+
+        // 1b. Bilinear 2x upsample directly into 360x180 RGBA buffer
+        for (let uy = 0; uy < upH; uy++) {
+          const fy = uy * 0.5;
+          const y0 = Math.min(ny - 2, Math.floor(fy));
+          const ty = fy - y0;
+          const belowRoad = isVehicle && fy >= solver.roadRowY;
+          const uRow = uy * upW;
+          const r0 = y0 * nx;
+          const r1 = (y0 + 1) * nx;
+
+          for (let ux = 0; ux < upW; ux++) {
+            const fx = ux * 0.5;
+            const x0 = Math.min(nx - 2, Math.floor(fx));
+            const tx = fx - x0;
+            const off = (uRow + ux) * 4;
+
+            if (belowRoad) {
               data[off] = 0;
               data[off + 1] = 0;
               data[off + 2] = 0;
@@ -458,23 +525,55 @@ export const WindTunnel2D: React.FC<WindTunnel2DProps> = ({
               continue;
             }
 
-            const spd = Math.hypot(u[i], v[i]);
+            const i00 = r0 + x0;
+            const i10 = i00 + 1;
+            const i01 = r1 + x0;
+            const i11 = i01 + 1;
+
+            if (solid[i00] && solid[i10] && solid[i01] && solid[i11]) {
+              data[off] = 0;
+              data[off + 1] = 0;
+              data[off + 2] = 0;
+              data[off + 3] = 0;
+              continue;
+            }
+
+            const w00 = (1 - tx) * (1 - ty);
+            const w10 = tx * (1 - ty);
+            const w01 = (1 - tx) * ty;
+            const w11 = tx * ty;
+
+            const spd =
+              smoothSpeed[i00] * w00 +
+              smoothSpeed[i10] * w10 +
+              smoothSpeed[i01] * w01 +
+              smoothSpeed[i11] * w11;
+            const pVal =
+              smoothPress[i00] * w00 +
+              smoothPress[i10] * w10 +
+              smoothPress[i01] * w01 +
+              smoothPress[i11] * w11;
+            const auxVal =
+              smoothAux[i00] * w00 +
+              smoothAux[i10] * w10 +
+              smoothAux[i01] * w01 +
+              smoothAux[i11] * w11;
+
             const spdNorm = Math.max(0, Math.min(1, (spd - 0.1) / 1.55));
-            const pNorm = Math.max(-1, Math.min(1, p[i] * 3.8));
+            const pNorm = Math.max(-1, Math.min(1, pVal * 4.2));
 
             if (layer === 'streamlines') {
               if (pressureOverlayOn) {
-                // Blend vivid Pressure Stagnation (Red) + Ground Effect Venturi Suction (Glowing Blue/Violet)
                 const pMag = Math.abs(pNorm);
-                if (pMag > 0.14) {
+                if (pMag > 0.12) {
                   const prgb = sampleCfdPressureRgb(pNorm);
                   data[off] = prgb.r;
                   data[off + 1] = prgb.g;
                   data[off + 2] = prgb.b;
-                  data[off + 3] = Math.round(Math.min(0.68, pMag * 0.72) * 255);
+                  data[off + 3] = Math.round(Math.min(0.7, pMag * 0.74) * 255);
                 } else {
                   const rgb = sampleCfdVelocityRgb(spdNorm);
-                  const wakeBoost = spd < 0.58 ? 0.28 : spd > 1.2 ? 0.3 : 0.08;
+                  const wakeBoost = spd < 0.58 ? 0.25 : spd > 1.2 ? 0.28 : 0.08;
                   data[off] = rgb.r;
                   data[off + 1] = rgb.g;
                   data[off + 2] = rgb.b;
@@ -482,7 +581,7 @@ export const WindTunnel2D: React.FC<WindTunnel2DProps> = ({
                 }
               } else {
                 const rgb = sampleCfdVelocityRgb(spdNorm);
-                const wakeBoost = spd < 0.58 ? 0.34 : spd > 1.2 ? 0.36 : 0.12;
+                const wakeBoost = spd < 0.58 ? 0.32 : spd > 1.2 ? 0.34 : 0.1;
                 data[off] = rgb.r;
                 data[off + 1] = rgb.g;
                 data[off + 2] = rgb.b;
@@ -495,33 +594,33 @@ export const WindTunnel2D: React.FC<WindTunnel2DProps> = ({
               data[off + 2] = rgb.b;
               data[off + 3] = 232;
             } else if (layer === 'thermal') {
-              const tVal = Math.max(0, Math.min(1, Math.pow(temp[i], 0.72)));
+              const tVal = Math.max(0, Math.min(1, Math.pow(Math.max(0, auxVal), 0.72)));
               const rgb = sampleCfdThermalRgb(tVal);
               data[off] = rgb.r;
               data[off + 1] = rgb.g;
               data[off + 2] = rgb.b;
               data[off + 3] = Math.round((0.36 + tVal * 0.64) * 255);
             } else if (layer === 'smoke') {
-              const sm = Math.max(0, Math.min(1, smoke[i]));
+              const sm = Math.max(0, Math.min(1, auxVal));
               const rgb = sampleCfdVelocityRgb(spdNorm);
               data[off] = Math.round(rgb.r * 0.65 + 225 * 0.35);
               data[off + 1] = Math.round(rgb.g * 0.65 + 235 * 0.35);
               data[off + 2] = Math.round(rgb.b * 0.65 + 250 * 0.35);
               data[off + 3] = Math.round(Math.pow(sm, 0.7) * 235);
             } else {
-              // vorticity
-              const cNorm = Math.max(-1, Math.min(1, curl[i] * 3.4));
+              const cNorm = Math.max(-1, Math.min(1, auxVal * 3.4));
               const rgb = sampleCfdVorticityRgb(cNorm);
               data[off] = rgb.r;
               data[off + 1] = rgb.g;
               data[off + 2] = rgb.b;
-              data[off + 3] = 235;
+              data[off + 3] = 232;
             }
           }
         }
 
         fieldCtx.putImageData(fieldImg, 0, 0);
         ctx.imageSmoothingEnabled = true;
+        ctx.imageSmoothingQuality = 'high';
         ctx.drawImage(fieldCanvas, 0, 0, width, height);
       }
 
@@ -657,14 +756,128 @@ export const WindTunnel2D: React.FC<WindTunnel2DProps> = ({
         }
       }
 
-      // 6. Crisp Anti-Aliased Solid Obstacle Silhouette (smooth filled body + soft vector contour, NO jagged white dots!)
-      if (maskCtx && maskImg && solver.solidCount > 0) {
+      // 6. Crisp Anti-Aliased Solid Obstacle Silhouette:
+      // Vector polygons for the 8 presets (zero jagged edges!) + smooth rasterized fallback for custom/uploaded shapes
+      const vectorPreset = solver.getTransformedPresetGraphics();
+      if (vectorPreset && solver.solidCount > 0) {
+        ctx.save();
+        const edgeGlow =
+          layer === 'thermal'
+            ? 'rgba(251, 146, 60, 0.72)'
+            : layer === 'pressure'
+            ? 'rgba(248, 250, 252, 0.68)'
+            : 'rgba(125, 211, 252, 0.62)';
+
+        const topPx = solver.obsMinY * scaleY;
+        const botPx = solver.obsMaxY * scaleY;
+        const bodyGrad = ctx.createLinearGradient(0, topPx, 0, botPx);
+        if (solver.activePreset === 'spacex') {
+          bodyGrad.addColorStop(0, '#E2E8F0');
+          bodyGrad.addColorStop(0.55, '#CBD5E1');
+          bodyGrad.addColorStop(1, '#64748B');
+        } else if (solver.activePreset === 'f22') {
+          bodyGrad.addColorStop(0, '#64748B');
+          bodyGrad.addColorStop(0.5, '#334155');
+          bodyGrad.addColorStop(1, '#1E293B');
+        } else if (solver.activePreset === 'f1' || solver.activePreset === 'lemans') {
+          bodyGrad.addColorStop(0, '#3B82F6');
+          bodyGrad.addColorStop(0.42, '#1E293B');
+          bodyGrad.addColorStop(1, '#0F172A');
+        } else if (solver.activePreset === 'corvette' || solver.activePreset === 'nascar') {
+          bodyGrad.addColorStop(0, '#F59E0B');
+          bodyGrad.addColorStop(0.48, '#1E293B');
+          bodyGrad.addColorStop(1, '#0F172A');
+        } else {
+          bodyGrad.addColorStop(0, '#475569');
+          bodyGrad.addColorStop(0.5, '#1E293B');
+          bodyGrad.addColorStop(1, '#0F172A');
+        }
+
+        ctx.shadowColor = edgeGlow;
+        ctx.shadowBlur = 7;
+        ctx.fillStyle = bodyGrad;
+        ctx.strokeStyle = 'rgba(226, 232, 240, 0.75)';
+        ctx.lineWidth = 1.35;
+        ctx.lineJoin = 'round';
+
+        for (const poly of vectorPreset.bodyPolygons) {
+          if (poly.length < 3) continue;
+          ctx.beginPath();
+          ctx.moveTo(poly[0].x * scaleX, poly[0].y * scaleY);
+          for (let i = 1; i < poly.length; i++) {
+            ctx.lineTo(poly[i].x * scaleX, poly[i].y * scaleY);
+          }
+          ctx.closePath();
+          ctx.fill();
+          ctx.stroke();
+        }
+        ctx.shadowBlur = 0;
+
+        // Cockpit / Canopy / Interstage accent polygons
+        for (const poly of vectorPreset.accentPolygons) {
+          if (poly.length < 3) continue;
+          ctx.beginPath();
+          ctx.moveTo(poly[0].x * scaleX, poly[0].y * scaleY);
+          for (let i = 1; i < poly.length; i++) {
+            ctx.lineTo(poly[i].x * scaleX, poly[i].y * scaleY);
+          }
+          ctx.closePath();
+          ctx.fillStyle =
+            solver.activePreset === 'spacex'
+              ? '#0F172A'
+              : solver.activePreset === 'missile'
+              ? '#EA580C'
+              : 'rgba(56, 189, 248, 0.35)';
+          ctx.fill();
+          ctx.strokeStyle = 'rgba(186, 230, 253, 0.65)';
+          ctx.lineWidth = 1;
+          ctx.stroke();
+        }
+
+        // SpaceX Cutaway Fairing Internal Gold Satellite Detail (when enabled)
+        if (solver.activePreset === 'spacex' && spacexCutawayRef.current) {
+          const cxBay = (solver.obsMinX + 16) * scaleX;
+          const cyBay = ((solver.obsMinY + solver.obsMaxY) * 0.5) * scaleY;
+          ctx.fillStyle = 'rgba(15, 23, 42, 0.9)';
+          ctx.fillRect(cxBay - 24, cyBay - 12, 42, 24);
+          // Gold MLI Satellite bus + solar wings + dish
+          ctx.fillStyle = '#F59E0B';
+          ctx.fillRect(cxBay - 8, cyBay - 7, 16, 14);
+          ctx.fillStyle = '#2563EB';
+          ctx.fillRect(cxBay - 20, cyBay - 9, 10, 4);
+          ctx.fillRect(cxBay - 20, cyBay + 5, 10, 4);
+          ctx.strokeStyle = '#FDE68A';
+          ctx.lineWidth = 1.4;
+          ctx.beginPath();
+          ctx.arc(cxBay + 12, cyBay, 5, -Math.PI * 0.45, Math.PI * 0.45);
+          ctx.stroke();
+        }
+
+        // Crisp wheels for the 5 ground vehicles (zero wheels/stands for floating aerospace)
+        for (const w of vectorPreset.wheels) {
+          const wx = w.x * scaleX;
+          const wy = w.y * scaleY;
+          const wr = w.r * ((scaleX + scaleY) * 0.5);
+          ctx.beginPath();
+          ctx.arc(wx, wy, wr, 0, Math.PI * 2);
+          ctx.fillStyle = '#090D16';
+          ctx.fill();
+          ctx.lineWidth = 1.6;
+          ctx.strokeStyle = '#94A3B8';
+          ctx.stroke();
+          ctx.beginPath();
+          ctx.arc(wx, wy, wr * 0.48, 0, Math.PI * 2);
+          ctx.fillStyle = '#334155';
+          ctx.fill();
+        }
+
+        ctx.restore();
+      } else if (maskCtx && maskImg && solver.solidCount > 0) {
         const mData = maskImg.data;
         const solid = solver.solid;
         for (let i = 0; i < solver.size; i++) {
           const off = i * 4;
           if (solid[i]) {
-            // Subtle metallic slate interior gradient
             const yFrac = Math.floor(i / nx) / ny;
             mData[off] = Math.round(32 - yFrac * 12);
             mData[off + 1] = Math.round(45 - yFrac * 14);
@@ -681,7 +894,7 @@ export const WindTunnel2D: React.FC<WindTunnel2DProps> = ({
 
         ctx.save();
         ctx.imageSmoothingEnabled = true;
-        // Subtle aerodynamic edge glow around the solid body without pixel-dot artifacts
+        ctx.imageSmoothingQuality = 'high';
         ctx.shadowColor =
           layer === 'thermal'
             ? 'rgba(251, 146, 60, 0.65)'
@@ -762,7 +975,9 @@ export const WindTunnel2D: React.FC<WindTunnel2DProps> = ({
       : 'velocity';
 
   const isGroundVehicle =
-    activePreset === 'sedan' || activePreset === 'f1' || activePreset === 'suv';
+    activePreset !== 'custom' &&
+    activePreset !== 'image' &&
+    (PRESET_2D_LIST.find((p) => p.id === activePreset)?.isGroundVehicle ?? false);
 
   return (
     <div className="space-y-4">
@@ -990,14 +1205,14 @@ export const WindTunnel2D: React.FC<WindTunnel2DProps> = ({
         {/* Right 4 Cols: 2D Presets, Flow, Ground Effect, Air Temperature & Visual Layers */}
         <div className="lg:col-span-4 rounded-xl bg-slate-900/70 border border-white/10 p-4 flex flex-col justify-between gap-3.5">
           <div className="space-y-3.5">
-            {/* 6 Vehicle & Aerodynamic Object Presets */}
+            {/* 8 Realistic Vehicle & Aerospace Presets */}
             <div className="space-y-1.5">
               <div className="flex items-center justify-between text-xs font-semibold text-[#F4F1EA]">
                 <span className="inline-flex items-center gap-1.5">
                   <Wind className="w-3.5 h-3.5 text-[#38BDF8]" />
-                  Preset Kendaraan &amp; Objek
+                  Preset Kendaraan &amp; Dirgantara
                 </span>
-                <span className="font-mono text-[10px] text-[#94A3B8]">6 Preset</span>
+                <span className="font-mono text-[10px] text-[#94A3B8]">8 Preset</span>
               </div>
               <div className="grid grid-cols-2 gap-1.5">
                 {PRESET_2D_LIST.map((preset) => {
@@ -1013,11 +1228,24 @@ export const WindTunnel2D: React.FC<WindTunnel2DProps> = ({
                           : 'bg-slate-950/65 border-white/10 text-[#CBD5E1] hover:border-white/25 hover:text-white'
                       }`}
                     >
-                      <div className="truncate">{preset.label}</div>
+                      <div className="truncate">{preset.shortLabel}</div>
                     </button>
                   );
                 })}
               </div>
+              {activePreset === 'spacex' && (
+                <button
+                  type="button"
+                  onClick={() => setSpacexCutaway((v) => !v)}
+                  className={`w-full px-2.5 py-1.5 rounded-lg border text-[11px] font-mono font-semibold cursor-pointer transition-colors ${
+                    spacexCutaway
+                      ? 'bg-amber-500/20 border-amber-400/60 text-amber-100'
+                      : 'bg-slate-950/70 border-white/10 text-[#94A3B8]'
+                  }`}
+                >
+                  {spacexCutaway ? 'Fairing Cutaway Satelit: TERBUKA' : 'Fairing Cutaway Satelit: TERTUTUP'}
+                </button>
+              )}
             </div>
 
             {/* Visual Layer Switcher (including Pressure kPa & Suhu / Thermal) */}

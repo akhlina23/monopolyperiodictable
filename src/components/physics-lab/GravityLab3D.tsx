@@ -4,29 +4,44 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { Camera, Crosshair, RotateCcw } from 'lucide-react';
 import {
+  ARENA_HALF_EXTENT,
+  ArenaBoundaryMode,
   CelestialBody,
   G_SIM,
+  GravityFxEvent,
   GravityTelemetry,
+  SANDBOX_SPAWNERS,
   computeGravityTelemetry,
   computeSpacetimeDepression,
   createLaunchedSatellite,
+  createSandboxBody,
   stepGravitySystem,
 } from './gravityPhysics';
+import {
+  createCelestialSurfaceTexture,
+  createPlanetaryRingTexture,
+} from './planetTextures';
+import type { GravitySpawnConfig } from './GravityLab2D';
 
 export interface GravityLab3DProps {
   bodiesRef: React.MutableRefObject<CelestialBody[]>;
+  fxEventsRef: React.MutableRefObject<GravityFxEvent[]>;
   trackedId: string | null;
   isPlaying: boolean;
   simSpeed: number;
   showTrails: boolean;
+  boundaryMode: ArenaBoundaryMode;
+  spawnConfig: GravitySpawnConfig | null;
   launchCounterRef: React.MutableRefObject<number>;
   onSelectTracked: (id: string) => void;
   onTelemetryUpdate: (telemetry: GravityTelemetry) => void;
   onBodyLaunched: (id: string) => void;
+  onRosterSync: () => void;
+  onStatusBanner: (msg: string) => void;
 }
 
-const GRID_SIZE = 28;
-const GRID_SEGMENTS = 54;
+const GRID_SIZE = ARENA_HALF_EXTENT * 2; // 44 units (~1.6x expanded)
+const GRID_SEGMENTS = 64;
 const MAX_TRAIL_POINTS = 260;
 
 const _raycaster = new THREE.Raycaster();
@@ -34,7 +49,6 @@ const _ndc = new THREE.Vector2();
 const _orbitPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
 const _hitPt = new THREE.Vector3();
 const _vA = new THREE.Vector3();
-const _vB = new THREE.Vector3();
 const _color = new THREE.Color();
 
 function detectSoftwareWebGL(): boolean {
@@ -67,9 +81,6 @@ function createGlowSpriteTexture(innerHex: string, midHex: string): THREE.Canvas
   return tex;
 }
 
-/**
- * Procedural swirling relativistic accretion disk texture for Black Hole mode.
- */
 function createAccretionDiskTexture(): THREE.CanvasTexture {
   const c = document.createElement('canvas');
   c.width = 512;
@@ -92,7 +103,6 @@ function createAccretionDiskTexture(): THREE.CanvasTexture {
   ctx.arc(cx, cy, 248, 0, Math.PI * 2);
   ctx.fill();
 
-  // Relativistic spiral plasma filaments
   for (let arm = 0; arm < 26; arm++) {
     const startAngle = (arm / 26) * Math.PI * 2;
     ctx.strokeStyle =
@@ -115,25 +125,11 @@ function createAccretionDiskTexture(): THREE.CanvasTexture {
   return tex;
 }
 
-function createPlanetBandTexture(baseHex: string): THREE.CanvasTexture {
-  const c = document.createElement('canvas');
-  c.width = 128;
-  c.height = 64;
-  const ctx = c.getContext('2d')!;
-  ctx.fillStyle = baseHex;
-  ctx.fillRect(0, 0, 128, 64);
-
-  for (let y = 0; y < 64; y += 6) {
-    ctx.fillStyle = y % 12 === 0 ? 'rgba(255,255,255,0.16)' : 'rgba(15,23,42,0.16)';
-    ctx.fillRect(0, y, 128, 3);
-  }
-  const tex = new THREE.CanvasTexture(c);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  return tex;
-}
-
 interface BodyVisual3D {
   group: THREE.Group;
+  baseRadius: number;
+  planetMesh?: THREE.Mesh;
+  pulsarJets?: THREE.Group;
   trailLine: THREE.Line;
   trailPositions: Float32Array;
   trailColors: Float32Array;
@@ -143,16 +139,30 @@ interface BodyVisual3D {
   dispose: () => void;
 }
 
+interface FxVisual3D {
+  group: THREE.Group;
+  ringMesh: THREE.Mesh;
+  ringMat: THREE.MeshBasicMaterial;
+  coreMesh?: THREE.Mesh;
+  coreMat?: THREE.MeshBasicMaterial;
+  dispose: () => void;
+}
+
 export const GravityLab3D: React.FC<GravityLab3DProps> = ({
   bodiesRef,
+  fxEventsRef,
   trackedId,
   isPlaying,
   simSpeed,
   showTrails,
+  boundaryMode,
+  spawnConfig,
   launchCounterRef,
   onSelectTracked,
   onTelemetryUpdate,
   onBodyLaunched,
+  onRosterSync,
+  onStatusBanner,
 }) => {
   const mountRef = useRef<HTMLDivElement | null>(null);
   const [interactionMode, setInteractionMode] = useState<'orbit' | 'launch'>('orbit');
@@ -163,20 +173,28 @@ export const GravityLab3D: React.FC<GravityLab3DProps> = ({
     isPlaying,
     simSpeed,
     showTrails,
+    boundaryMode,
+    spawnConfig,
     interactionMode,
     onSelectTracked,
     onTelemetryUpdate,
     onBodyLaunched,
+    onRosterSync,
+    onStatusBanner,
   });
   propsRef.current = {
     trackedId,
     isPlaying,
     simSpeed,
     showTrails,
+    boundaryMode,
+    spawnConfig,
     interactionMode,
     onSelectTracked,
     onTelemetryUpdate,
     onBodyLaunched,
+    onRosterSync,
+    onStatusBanner,
   };
 
   const controlsRef = useRef<OrbitControls | null>(null);
@@ -185,7 +203,6 @@ export const GravityLab3D: React.FC<GravityLab3DProps> = ({
     targetLook: THREE.Vector3 | null;
   }>({ targetPos: null, targetLook: null });
 
-  // Toggle OrbitControls enabled cleanly when switching between Camera Orbit and Satellite Launch
   useEffect(() => {
     if (controlsRef.current) {
       controlsRef.current.enabled = interactionMode === 'orbit';
@@ -217,22 +234,22 @@ export const GravityLab3D: React.FC<GravityLab3DProps> = ({
 
     const scene = new THREE.Scene();
     scene.background = new THREE.Color(0x02040a);
-    scene.fog = new THREE.FogExp2(0x02040a, 0.014);
+    scene.fog = new THREE.FogExp2(0x02040a, 0.0085);
 
     const pmrem = new THREE.PMREMGenerator(renderer);
     const envRT = pmrem.fromScene(new RoomEnvironment(), 0.04);
     scene.environment = envRT.texture;
     pmrem.dispose();
 
-    const camera = new THREE.PerspectiveCamera(45, initW / initH, 0.1, 180);
-    camera.position.set(0, 11.8, 17.5);
+    const camera = new THREE.PerspectiveCamera(45, initW / initH, 0.1, 240);
+    camera.position.set(0, 18.5, 27.5);
 
     const controls = new OrbitControls(camera, renderer.domElement);
-    controls.target.set(0, -1.2, 0);
+    controls.target.set(0, -1.0, 0);
     controls.enableDamping = !isSoftwareGl;
     controls.dampingFactor = 0.07;
-    controls.minDistance = 5.0;
-    controls.maxDistance = 42.0;
+    controls.minDistance = 6.0;
+    controls.maxDistance = 68.0;
     controls.maxPolarAngle = Math.PI * 0.495;
     controls.enabled = propsRef.current.interactionMode === 'orbit';
     controls.update();
@@ -244,18 +261,18 @@ export const GravityLab3D: React.FC<GravityLab3DProps> = ({
     };
     controls.addEventListener('start', onControlStart);
 
-    // Warm/cool space lighting + central dynamic star point light
-    const hemi = new THREE.HemisphereLight(0x93c5fd, 0x0f172a, 0.72);
+    // Space lighting + dynamic star light
+    const hemi = new THREE.HemisphereLight(0x93c5fd, 0x0f172a, 0.78);
     scene.add(hemi);
-    const starLight = new THREE.PointLight(0xfff3c4, 3.2, 48, 0.9);
-    starLight.position.set(0, 1.5, 0);
+    const starLight = new THREE.PointLight(0xfff3c4, 3.6, 80, 0.85);
+    starLight.position.set(0, 2.0, 0);
     scene.add(starLight);
-    const rimDir = new THREE.DirectionalLight(0x38bdf8, 0.85);
-    rimDir.position.set(-8, 12, -10);
+    const rimDir = new THREE.DirectionalLight(0x38bdf8, 0.9);
+    rimDir.position.set(-14, 18, -16);
     scene.add(rimDir);
 
-    // Deep-Space Starfield (800 stars)
-    const starCount = 800;
+    // Deep-Space Starfield (950 stars)
+    const starCount = 950;
     const starPos = new Float32Array(starCount * 3);
     const starCol = new Float32Array(starCount * 3);
     let seed = 9187;
@@ -266,7 +283,7 @@ export const GravityLab3D: React.FC<GravityLab3DProps> = ({
     for (let i = 0; i < starCount; i++) {
       const theta = rand() * Math.PI * 2;
       const phi = Math.acos(2 * rand() - 1);
-      const r = 48 + rand() * 44;
+      const r = 72 + rand() * 58;
       starPos[i * 3] = r * Math.sin(phi) * Math.cos(theta);
       starPos[i * 3 + 1] = r * Math.cos(phi);
       starPos[i * 3 + 2] = r * Math.sin(phi) * Math.sin(theta);
@@ -280,17 +297,16 @@ export const GravityLab3D: React.FC<GravityLab3DProps> = ({
     starsGeo.setAttribute('position', new THREE.BufferAttribute(starPos, 3));
     starsGeo.setAttribute('color', new THREE.BufferAttribute(starCol, 3));
     const starsMat = new THREE.PointsMaterial({
-      size: 0.24,
+      size: 0.28,
       vertexColors: true,
       transparent: true,
       opacity: 0.82,
       depthWrite: false,
     });
-    const starField = new THREE.Points(starsGeo, starsMat);
-    scene.add(starField);
+    scene.add(new THREE.Points(starsGeo, starsMat));
 
     // -----------------------------------------------------------------------
-    // REAL-TIME 3D DEFORMED SPACETIME FABRIC WIREFRAME GRID
+    // REAL-TIME 3D DEFORMED SPACETIME FABRIC WIREFRAME GRID (44 x 44)
     // -----------------------------------------------------------------------
     const gridGeo = new THREE.PlaneGeometry(GRID_SIZE, GRID_SIZE, GRID_SEGMENTS, GRID_SEGMENTS);
     gridGeo.rotateX(-Math.PI / 2);
@@ -302,17 +318,16 @@ export const GravityLab3D: React.FC<GravityLab3DProps> = ({
       vertexColors: true,
       wireframe: true,
       transparent: true,
-      opacity: 0.72,
+      opacity: 0.68,
     });
     const spacetimeWireMesh = new THREE.Mesh(gridGeo, wireMat);
     spacetimeWireMesh.position.y = -0.35;
     scene.add(spacetimeWireMesh);
 
-    // Subtle translucent potential membrane directly below the wireframe for depth read
     const membraneMat = new THREE.MeshBasicMaterial({
       vertexColors: true,
       transparent: true,
-      opacity: 0.14,
+      opacity: 0.13,
       side: THREE.DoubleSide,
       depthWrite: false,
     });
@@ -320,19 +335,103 @@ export const GravityLab3D: React.FC<GravityLab3DProps> = ({
     spacetimeMembrane.position.y = -0.38;
     scene.add(spacetimeMembrane);
 
-    // Shared procedural textures
+    // -----------------------------------------------------------------------
+    // LUMINOUS 3D ARENA CONTAINMENT PERIMETER BORDER (±22)
+    // -----------------------------------------------------------------------
+    const H = ARENA_HALF_EXTENT;
+    const borderPts = [
+      new THREE.Vector3(-H, 0.05, -H),
+      new THREE.Vector3(H, 0.05, -H),
+      new THREE.Vector3(H, 0.05, H),
+      new THREE.Vector3(-H, 0.05, H),
+    ];
+    const borderGeo = new THREE.BufferGeometry().setFromPoints(borderPts);
+    const borderMat = new THREE.LineBasicMaterial({
+      color: 0x22d3ee,
+      transparent: true,
+      opacity: 0.88,
+    });
+    const borderLoop = new THREE.LineLoop(borderGeo, borderMat);
+    scene.add(borderLoop);
+
+    const upperBorderGeo = new THREE.BufferGeometry().setFromPoints(
+      borderPts.map((p) => new THREE.Vector3(p.x, 1.1, p.z))
+    );
+    const upperBorderMat = new THREE.LineBasicMaterial({
+      color: 0x38bdf8,
+      transparent: true,
+      opacity: 0.28,
+    });
+    const upperBorderLoop = new THREE.LineLoop(upperBorderGeo, upperBorderMat);
+    scene.add(upperBorderLoop);
+
+    // Subtle glowing containment wall ribbon around perimeter
+    const wallGeo = new THREE.PlaneGeometry(GRID_SIZE, 1.1);
+    const wallMat = new THREE.MeshBasicMaterial({
+      color: 0x22d3ee,
+      transparent: true,
+      opacity: 0.06,
+      side: THREE.DoubleSide,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    const wallGroup = new THREE.Group();
+    const wallConfigs = [
+      { pos: [0, 0.52, -H] as const, rotY: 0 },
+      { pos: [0, 0.52, H] as const, rotY: 0 },
+      { pos: [-H, 0.52, 0] as const, rotY: Math.PI / 2 },
+      { pos: [H, 0.52, 0] as const, rotY: Math.PI / 2 },
+    ];
+    for (const wc of wallConfigs) {
+      const m = new THREE.Mesh(wallGeo, wallMat);
+      m.position.set(wc.pos[0], wc.pos[1], wc.pos[2]);
+      m.rotation.y = wc.rotY;
+      wallGroup.add(m);
+    }
+    scene.add(wallGroup);
+
+    // Shared procedural textures & cache for celestial surface textures
     const starGlowTex = createGlowSpriteTexture('rgba(255,250,220,0.95)', 'rgba(245,158,11,0.38)');
-    const blueGlowTex = createGlowSpriteTexture('rgba(224,242,254,0.95)', 'rgba(56,189,248,0.42)');
+    const blueGlowTex = createGlowSpriteTexture('rgba(224,242,254,0.95)', 'rgba(56,189,248,0.44)');
+    const cyanGlowTex = createGlowSpriteTexture('rgba(236,254,255,0.98)', 'rgba(34,211,238,0.46)');
     const accretionTex = createAccretionDiskTexture();
 
-    // Dynamic registry of 3D meshes & trails per CelestialBody.id
+    const surfaceTexCache = new Map<string, THREE.CanvasTexture>();
+    const ringTexCache = new Map<string, THREE.CanvasTexture>();
+    const getSurfaceTex = (b: CelestialBody) => {
+      const key = `${b.textureId ?? 'fallback'}:${b.colorHex}`;
+      let tex = surfaceTexCache.get(key);
+      if (!tex) {
+        tex = createCelestialSurfaceTexture(b.textureId, b.colorHex);
+        surfaceTexCache.set(key, tex);
+      }
+      return tex;
+    };
+    const getRingTex = (style?: 'saturn' | 'crystallis' | 'default') => {
+      const key = style ?? 'default';
+      let tex = ringTexCache.get(key);
+      if (!tex) {
+        tex = createPlanetaryRingTexture(style);
+        ringTexCache.set(key, tex);
+      }
+      return tex;
+    };
+
     const bodyVisuals = new Map<string, BodyVisual3D>();
+    const fxVisuals = new Map<string, FxVisual3D>();
     const bodiesGroup = new THREE.Group();
     const trailsGroup = new THREE.Group();
+    const fxGroup = new THREE.Group();
     scene.add(bodiesGroup);
     scene.add(trailsGroup);
+    scene.add(fxGroup);
 
-    // 3D Launch preview line & origin marker (for Launch mode)
+    // Shared FX geometries
+    const fxRingGeo = new THREE.RingGeometry(0.76, 1.0, 48);
+    fxRingGeo.rotateX(-Math.PI / 2);
+    const fxSphereGeo = new THREE.SphereGeometry(0.55, 20, 20);
+
+    // 3D Launch preview line & origin marker
     const launchLineGeo = new THREE.BufferGeometry().setFromPoints([
       new THREE.Vector3(),
       new THREE.Vector3(),
@@ -347,7 +446,7 @@ export const GravityLab3D: React.FC<GravityLab3DProps> = ({
     scene.add(launchPreviewLine);
 
     const launchOriginMarker = new THREE.Mesh(
-      new THREE.SphereGeometry(0.24, 16, 16),
+      new THREE.SphereGeometry(0.32, 16, 16),
       new THREE.MeshBasicMaterial({ color: 0x38bdf8 })
     );
     launchOriginMarker.visible = false;
@@ -355,25 +454,25 @@ export const GravityLab3D: React.FC<GravityLab3DProps> = ({
 
     function createVisualForBody(b: CelestialBody): BodyVisual3D {
       const group = new THREE.Group();
+      const baseRadius = Math.max(0.08, b.radius);
       const disposables: Array<{ dispose: () => void }> = [];
+      let planetMesh: THREE.Mesh | undefined;
+      let pulsarJets: THREE.Group | undefined;
       let accretionDisk: THREE.Mesh | undefined;
       let lensingRing: THREE.Mesh | undefined;
       let selectionRing: THREE.Mesh | undefined;
 
       if (b.kind === 'black_hole') {
-        // 1. Pitch-black Event Horizon sphere
-        const ehGeo = new THREE.SphereGeometry(b.radius, 32, 32);
+        const ehGeo = new THREE.SphereGeometry(baseRadius, 32, 32);
         const ehMat = new THREE.MeshBasicMaterial({ color: 0x000000 });
-        const ehMesh = new THREE.Mesh(ehGeo, ehMat);
-        group.add(ehMesh);
+        group.add(new THREE.Mesh(ehGeo, ehMat));
         disposables.push(ehGeo, ehMat);
 
-        // 2. Glowing golden-white Photon Ring
-        const photonGeo = new THREE.TorusGeometry(b.radius * 1.14, 0.045, 16, 64);
+        const photonGeo = new THREE.TorusGeometry(baseRadius * 1.14, baseRadius * 0.055, 16, 64);
         const photonMat = new THREE.MeshBasicMaterial({
           color: 0xfef3c7,
           transparent: true,
-          opacity: 0.95,
+          opacity: 0.96,
           blending: THREE.AdditiveBlending,
           depthWrite: false,
         });
@@ -382,8 +481,7 @@ export const GravityLab3D: React.FC<GravityLab3DProps> = ({
         group.add(photonMesh);
         disposables.push(photonGeo, photonMat);
 
-        // 3. Swirling Relativistic Accretion Disk
-        const diskGeo = new THREE.PlaneGeometry(b.radius * 7.4, b.radius * 7.4);
+        const diskGeo = new THREE.PlaneGeometry(baseRadius * 7.4, baseRadius * 7.4);
         const diskMat = new THREE.MeshBasicMaterial({
           map: accretionTex,
           transparent: true,
@@ -398,8 +496,7 @@ export const GravityLab3D: React.FC<GravityLab3DProps> = ({
         group.add(accretionDisk);
         disposables.push(diskGeo, diskMat);
 
-        // 4. Vertical Gravitational Lensing Halo Arch (Gargantua-style relativistic warp)
-        const lensGeo = new THREE.RingGeometry(b.radius * 1.12, b.radius * 2.55, 64);
+        const lensGeo = new THREE.RingGeometry(baseRadius * 1.12, baseRadius * 2.55, 64);
         const lensMat = new THREE.MeshBasicMaterial({
           color: 0xfb923c,
           transparent: true,
@@ -412,63 +509,131 @@ export const GravityLab3D: React.FC<GravityLab3DProps> = ({
         lensingRing.renderOrder = 4;
         group.add(lensingRing);
         disposables.push(lensGeo, lensMat);
-      } else if (b.kind === 'star') {
-        const geo = new THREE.SphereGeometry(b.radius, 32, 32);
+      } else if (b.kind === 'star' || b.kind === 'white_dwarf') {
+        const geo = new THREE.SphereGeometry(baseRadius, 32, 32);
+        const surfTex = getSurfaceTex(b);
         const mat = new THREE.MeshStandardMaterial({
-          color: b.colorHex,
+          map: surfTex,
+          color: '#ffffff',
           emissive: b.emissiveHex,
-          emissiveIntensity: 1.85,
-          roughness: 0.35,
-          metalness: 0.05,
+          emissiveIntensity: b.kind === 'white_dwarf' ? 2.2 : 1.55,
+          roughness: 0.32,
+          metalness: 0.04,
         });
-        const mesh = new THREE.Mesh(geo, mat);
-        group.add(mesh);
+        planetMesh = new THREE.Mesh(geo, mat);
+        group.add(planetMesh);
         disposables.push(geo, mat);
 
-        // Coronal Glow Aura Sprite
+        const isBlue = b.textureId === 'blue_giant' || b.kind === 'white_dwarf';
         const sprMat = new THREE.SpriteMaterial({
-          map: b.colorHex.toLowerCase().includes('60a5') ? blueGlowTex : starGlowTex,
+          map: b.kind === 'white_dwarf' ? cyanGlowTex : isBlue ? blueGlowTex : starGlowTex,
           transparent: true,
-          opacity: 0.85,
+          opacity: 0.88,
           blending: THREE.AdditiveBlending,
           depthWrite: false,
         });
         const sprite = new THREE.Sprite(sprMat);
-        sprite.scale.setScalar(b.radius * 4.4);
+        sprite.scale.setScalar(baseRadius * (b.kind === 'white_dwarf' ? 5.6 : 4.5));
         group.add(sprite);
         disposables.push(sprMat);
-      } else {
-        // Planet or Satellite with procedural texture + subtle atmosphere rim
-        const geo = new THREE.SphereGeometry(b.radius, 24, 24);
-        const tex = createPlanetBandTexture(b.colorHex);
+      } else if (b.kind === 'neutron_star') {
+        const geo = new THREE.SphereGeometry(baseRadius, 24, 24);
         const mat = new THREE.MeshStandardMaterial({
-          map: tex,
-          emissive: b.emissiveHex,
-          emissiveIntensity: 0.38,
-          roughness: 0.52,
-          metalness: 0.14,
+          color: 0xecfeff,
+          emissive: 0x22d3ee,
+          emissiveIntensity: 2.4,
+          roughness: 0.15,
+          metalness: 0.1,
         });
-        const mesh = new THREE.Mesh(geo, mat);
-        group.add(mesh);
-        disposables.push(geo, mat, tex);
+        planetMesh = new THREE.Mesh(geo, mat);
+        group.add(planetMesh);
+        disposables.push(geo, mat);
+
+        const sprMat = new THREE.SpriteMaterial({
+          map: cyanGlowTex,
+          transparent: true,
+          opacity: 0.9,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false,
+        });
+        const sprite = new THREE.Sprite(sprMat);
+        sprite.scale.setScalar(baseRadius * 5.2);
+        group.add(sprite);
+        disposables.push(sprMat);
+
+        // Twin Relativistic Pulsar Polar Jets
+        pulsarJets = new THREE.Group();
+        const jetLen = baseRadius * 11.5;
+        const jetGeo = new THREE.CylinderGeometry(baseRadius * 0.65, baseRadius * 0.14, jetLen, 16, 1, true);
+        const jetMat = new THREE.MeshBasicMaterial({
+          color: 0x67e8f9,
+          transparent: true,
+          opacity: 0.56,
+          blending: THREE.AdditiveBlending,
+          side: THREE.DoubleSide,
+          depthWrite: false,
+        });
+        const topJet = new THREE.Mesh(jetGeo, jetMat);
+        topJet.position.y = jetLen * 0.5;
+        const botJet = new THREE.Mesh(jetGeo, jetMat);
+        botJet.rotation.z = Math.PI;
+        botJet.position.y = -jetLen * 0.5;
+        pulsarJets.add(topJet, botJet);
+        pulsarJets.rotation.z = 0.42;
+        group.add(pulsarJets);
+        disposables.push(jetGeo, jetMat);
+      } else if (b.kind === 'debris') {
+        const geo = new THREE.SphereGeometry(baseRadius, 10, 10);
+        const mat = new THREE.MeshBasicMaterial({
+          color: b.colorHex,
+          transparent: true,
+          opacity: 0.92,
+          blending: THREE.AdditiveBlending,
+        });
+        group.add(new THREE.Mesh(geo, mat));
+        disposables.push(geo, mat);
+      } else {
+        const geo = new THREE.SphereGeometry(baseRadius, 28, 28);
+        const surfTex = getSurfaceTex(b);
+        const mat = new THREE.MeshStandardMaterial({
+          map: surfTex,
+          emissive: b.emissiveHex,
+          emissiveIntensity: b.textureId === 'pyros' || b.textureId === 'aqualon' ? 0.55 : 0.26,
+          roughness: 0.52,
+          metalness: 0.12,
+        });
+        planetMesh = new THREE.Mesh(geo, mat);
+        group.add(planetMesh);
+        disposables.push(geo, mat);
 
         if (b.hasRings) {
-          const rGeo = new THREE.RingGeometry(b.radius * 1.38, b.radius * 2.25, 48);
+          const rGeo = new THREE.RingGeometry(baseRadius * 1.38, baseRadius * 2.45, 64);
+          // Remap RingGeometry UVs radially so our 1D radial ring texture maps cleanly!
+          const pos = rGeo.attributes.position;
+          const uv = rGeo.attributes.uv;
+          const innerR = baseRadius * 1.38;
+          const outerR = baseRadius * 2.45;
+          for (let i = 0; i < pos.count; i++) {
+            const rx = pos.getX(i);
+            const ry = pos.getY(i);
+            const dist = Math.hypot(rx, ry);
+            const u = (dist - innerR) / Math.max(0.001, outerR - innerR);
+            uv.setXY(i, u, 0.5);
+          }
           const rMat = new THREE.MeshBasicMaterial({
-            color: 0xfde68a,
+            map: getRingTex(b.ringStyle),
             transparent: true,
-            opacity: 0.58,
+            opacity: 0.88,
             side: THREE.DoubleSide,
             depthWrite: false,
           });
           const ring = new THREE.Mesh(rGeo, rMat);
-          ring.rotation.x = -Math.PI / 2 + 0.32;
+          ring.rotation.x = -Math.PI / 2 + 0.34;
           group.add(ring);
           disposables.push(rGeo, rMat);
         }
 
-        // Selection ring indicator
-        const selGeo = new THREE.RingGeometry(b.radius * 1.45, b.radius * 1.72, 32);
+        const selGeo = new THREE.RingGeometry(baseRadius * 1.48, baseRadius * 1.75, 32);
         const selMat = new THREE.MeshBasicMaterial({
           color: 0x38bdf8,
           transparent: true,
@@ -494,7 +659,7 @@ export const GravityLab3D: React.FC<GravityLab3DProps> = ({
       const trailMat = new THREE.LineBasicMaterial({
         vertexColors: true,
         transparent: true,
-        opacity: 0.9,
+        opacity: b.kind === 'debris' ? 0.6 : 0.88,
         blending: THREE.AdditiveBlending,
         depthWrite: false,
       });
@@ -507,6 +672,9 @@ export const GravityLab3D: React.FC<GravityLab3DProps> = ({
 
       return {
         group,
+        baseRadius,
+        planetMesh,
+        pulsarJets,
         trailLine,
         trailPositions,
         trailColors,
@@ -521,7 +689,63 @@ export const GravityLab3D: React.FC<GravityLab3DProps> = ({
       };
     }
 
-    // 3D Click-and-drag launch handlers on the orbital plane (active when interactionMode === 'launch')
+    function createVisualForFx(ev: GravityFxEvent): FxVisual3D {
+      const group = new THREE.Group();
+      const ringMat = new THREE.MeshBasicMaterial({
+        color: ev.colorHex,
+        transparent: true,
+        opacity: 0.92,
+        blending: THREE.AdditiveBlending,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      });
+      const ringMesh = new THREE.Mesh(fxRingGeo, ringMat);
+      if (ev.kind === 'boundary_flash') {
+        ringMesh.rotation.x = Math.PI / 2;
+        if (ev.edge === 'left' || ev.edge === 'right') {
+          ringMesh.rotation.y = Math.PI / 2;
+        }
+      }
+      group.add(ringMesh);
+
+      let coreMesh: THREE.Mesh | undefined;
+      let coreMat: THREE.MeshBasicMaterial | undefined;
+      if (
+        ev.kind === 'supernova' ||
+        ev.kind === 'hypernova' ||
+        ev.kind === 'planetary_nebula' ||
+        ev.kind === 'black_hole_consume' ||
+        ev.kind === 'collision_shatter'
+      ) {
+        coreMat = new THREE.MeshBasicMaterial({
+          color: ev.colorHex,
+          transparent: true,
+          opacity: 0.42,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false,
+        });
+        coreMesh = new THREE.Mesh(fxSphereGeo, coreMat);
+        group.add(coreMesh);
+      }
+
+      group.position.set(ev.x, ev.y + 0.3, ev.z);
+      fxGroup.add(group);
+
+      return {
+        group,
+        ringMesh,
+        ringMat,
+        coreMesh,
+        coreMat,
+        dispose: () => {
+          fxGroup.remove(group);
+          ringMat.dispose();
+          coreMat?.dispose();
+        },
+      };
+    }
+
+    // 3D Click-and-drag launch handlers on the orbital plane
     let drag3D: { active: boolean; sx: number; sz: number; cx: number; cz: number } = {
       active: false,
       sx: 0,
@@ -536,7 +760,10 @@ export const GravityLab3D: React.FC<GravityLab3DProps> = ({
       _ndc.y = -((ev.clientY - rect.top) / rect.height) * 2 + 1;
       _raycaster.setFromCamera(_ndc, camera);
       const hit = _raycaster.ray.intersectPlane(_orbitPlane, _hitPt);
-      return hit ? _hitPt : null;
+      if (!hit) return null;
+      _hitPt.x = Math.max(-H + 0.8, Math.min(H - 0.8, _hitPt.x));
+      _hitPt.z = Math.max(-H + 0.8, Math.min(H - 0.8, _hitPt.z));
+      return _hitPt;
     };
 
     const onPointerDown = (ev: PointerEvent) => {
@@ -544,7 +771,7 @@ export const GravityLab3D: React.FC<GravityLab3DProps> = ({
       const pt = raycastPlane(ev);
       if (!pt) return;
       drag3D = { active: true, sx: pt.x, sz: pt.z, cx: pt.x, cz: pt.z };
-      launchOriginMarker.position.set(pt.x, 0.2, pt.z);
+      launchOriginMarker.position.set(pt.x, 0.25, pt.z);
       launchOriginMarker.visible = true;
       launchPreviewLine.visible = true;
       renderer.domElement.setPointerCapture(ev.pointerId);
@@ -557,8 +784,8 @@ export const GravityLab3D: React.FC<GravityLab3DProps> = ({
       drag3D.cx = pt.x;
       drag3D.cz = pt.z;
       const posAttr = launchLineGeo.attributes.position as THREE.BufferAttribute;
-      posAttr.setXYZ(0, drag3D.sx, 0.2, drag3D.sz);
-      posAttr.setXYZ(1, drag3D.cx, 0.2, drag3D.cz);
+      posAttr.setXYZ(0, drag3D.sx, 0.25, drag3D.sz);
+      posAttr.setXYZ(1, drag3D.cx, 0.25, drag3D.cz);
       posAttr.needsUpdate = true;
     };
 
@@ -569,23 +796,35 @@ export const GravityLab3D: React.FC<GravityLab3DProps> = ({
       launchPreviewLine.visible = false;
       renderer.domElement.releasePointerCapture(ev.pointerId);
 
-      let vx = (drag3D.cx - drag3D.sx) * 0.85;
-      let vz = (drag3D.cz - drag3D.sz) * 0.85;
-      if (Math.hypot(vx, vz) < 0.2) {
+      let vx = (drag3D.cx - drag3D.sx) * 0.75;
+      let vz = (drag3D.cz - drag3D.sz) * 0.75;
+      const activeSpawn = propsRef.current.spawnConfig;
+      if (Math.hypot(vx, vz) < 0.22) {
         const primaries = bodiesRef.current.filter(
-          (b) => b.kind === 'star' || b.kind === 'black_hole'
+          (b) =>
+            b.kind === 'star' ||
+            b.kind === 'black_hole' ||
+            b.kind === 'neutron_star' ||
+            b.kind === 'white_dwarf'
         );
-        const totalM = primaries.reduce((acc, b) => acc + b.mass, 0) || 1.0;
+        const totalM = primaries.reduce((acc, b) => acc + b.mass, 0);
         const r = Math.max(1.5, Math.hypot(drag3D.sx, drag3D.sz));
-        const vCirc = Math.sqrt((G_SIM * totalM) / r);
-        vx = (-drag3D.sz / r) * vCirc;
-        vz = (drag3D.sx / r) * vCirc;
+        if (totalM > 0.05 && activeSpawn?.kind !== 'star' && activeSpawn?.kind !== 'black_hole') {
+          const vCirc = Math.sqrt((G_SIM * totalM) / r);
+          vx = (-drag3D.sz / r) * vCirc;
+          vz = (drag3D.sx / r) * vCirc;
+        } else {
+          vx = 0;
+          vz = 0;
+        }
       }
 
       const idx = launchCounterRef.current++;
-      const sat = createLaunchedSatellite(drag3D.sx, drag3D.sz, vx, vz, idx);
-      bodiesRef.current = [...bodiesRef.current, sat];
-      propsRef.current.onBodyLaunched(sat.id);
+      const spawned = activeSpawn
+        ? createSandboxBody(activeSpawn.kind, drag3D.sx, drag3D.sz, vx, vz, activeSpawn.mass, idx)
+        : createLaunchedSatellite(drag3D.sx, drag3D.sz, vx, vz, idx);
+      bodiesRef.current = [...bodiesRef.current, spawned];
+      propsRef.current.onBodyLaunched(spawned.id);
     };
 
     renderer.domElement.addEventListener('pointerdown', onPointerDown);
@@ -607,6 +846,7 @@ export const GravityLab3D: React.FC<GravityLab3DProps> = ({
     let disposed = false;
     let prevTime = performance.now();
     let lastTelTime = 0;
+    let lastBodySig = '';
 
     function afterDraw(cb: () => void) {
       const gl = renderer.getContext() as WebGL2RenderingContext;
@@ -636,15 +876,61 @@ export const GravityLab3D: React.FC<GravityLab3DProps> = ({
         isPlaying: playing,
         simSpeed: speed,
         showTrails: trailsOn,
+        boundaryMode: bMode,
         onTelemetryUpdate: emitTelemetry,
+        onRosterSync: syncRoster,
+        onStatusBanner: pushBanner,
       } = propsRef.current;
 
       // 1. Step N-Body Physics
       if (playing) {
-        bodiesRef.current = stepGravitySystem(bodiesRef.current, dt * speed, 5);
+        bodiesRef.current = stepGravitySystem(bodiesRef.current, dt * speed, 5, {
+          boundaryMode: bMode,
+          arenaHalfExtent: ARENA_HALF_EXTENT,
+          onEvent: (ev) => {
+            fxEventsRef.current.push(ev);
+            if (fxEventsRef.current.length > 48) fxEventsRef.current.shift();
+            if (ev.label && ev.kind !== 'boundary_flash') {
+              pushBanner(ev.label);
+            }
+          },
+        });
+      }
+
+      // Advance FX events
+      const fxList = fxEventsRef.current;
+      let hasBoundaryFlash = false;
+      for (let i = fxList.length - 1; i >= 0; i--) {
+        fxList[i].age += dt;
+        if (fxList[i].kind === 'boundary_flash') hasBoundaryFlash = true;
+        if (fxList[i].age >= fxList[i].duration) {
+          fxList.splice(i, 1);
+        }
+      }
+
+      // Update Containment Border visual appearance
+      borderLoop.visible = true;
+      upperBorderLoop.visible = bMode === 'bounce';
+      wallGroup.visible = bMode === 'bounce';
+      if (bMode === 'bounce') {
+        borderMat.color.setHex(hasBoundaryFlash ? 0xa5f3fc : 0x22d3ee);
+        borderMat.opacity = hasBoundaryFlash ? 1.0 : 0.78;
+        wallMat.opacity = hasBoundaryFlash ? 0.14 : 0.055;
+      } else {
+        borderMat.color.setHex(0x64748b);
+        borderMat.opacity = 0.28;
       }
 
       const bodies = bodiesRef.current;
+      const sig = bodies
+        .filter((b) => b.kind !== 'debris')
+        .map((b) => b.id)
+        .join(',');
+      if (sig !== lastBodySig) {
+        lastBodySig = sig;
+        syncRoster();
+      }
+
       if (now - lastTelTime > 120) {
         lastTelTime = now;
         emitTelemetry(computeGravityTelemetry(bodies, activeTracked));
@@ -656,15 +942,15 @@ export const GravityLab3D: React.FC<GravityLab3DProps> = ({
         camera.position.lerp(camAnimRef.current.targetPos, alpha);
         controls.target.lerp(camAnimRef.current.targetLook, alpha);
         if (
-          camera.position.distanceTo(camAnimRef.current.targetPos) < 0.04 &&
-          controls.target.distanceTo(camAnimRef.current.targetLook) < 0.04
+          camera.position.distanceTo(camAnimRef.current.targetPos) < 0.05 &&
+          controls.target.distanceTo(camAnimRef.current.targetLook) < 0.05
         ) {
           camAnimRef.current.targetPos = null;
           camAnimRef.current.targetLook = null;
         }
       }
 
-      // 3. Reconcile 3D Body Visuals (Add new / Remove absorbed or cleared)
+      // 3. Reconcile 3D Body Visuals
       const aliveIds = new Set(bodies.map((b) => b.id));
       for (const [id, vis] of bodyVisuals.entries()) {
         if (!aliveIds.has(id)) {
@@ -673,9 +959,11 @@ export const GravityLab3D: React.FC<GravityLab3DProps> = ({
         }
       }
 
-      const primaryStar = bodies.find((b) => b.kind === 'star' || b.kind === 'black_hole');
+      const primaryStar = bodies.find(
+        (b) => b.kind === 'star' || b.kind === 'black_hole' || b.kind === 'white_dwarf'
+      );
       if (primaryStar) {
-        starLight.position.set(primaryStar.x, primaryStar.y + 1.4, primaryStar.z);
+        starLight.position.set(primaryStar.x, primaryStar.y + 2.0, primaryStar.z);
       }
 
       for (const b of bodies) {
@@ -685,21 +973,28 @@ export const GravityLab3D: React.FC<GravityLab3DProps> = ({
           bodyVisuals.set(b.id, vis);
         }
 
-        // Hover bodies just above their local spacetime well depression (or at orbital plane)
+        // Dynamically scale mesh whenever Black Hole or merged planet grows in radius!
+        const scaleRatio = Math.max(0.25, b.radius / vis.baseRadius);
+        vis.group.scale.setScalar(scaleRatio);
+
         const dip = computeSpacetimeDepression(b.x, b.z, bodies);
         const yPos =
           b.kind === 'star' || b.kind === 'black_hole'
-            ? Math.max(-2.1, dip * 0.42)
-            : b.y + Math.max(-0.9, dip * 0.22) + 0.32;
+            ? Math.max(-2.6, dip * 0.42)
+            : b.y + Math.max(-1.0, dip * 0.22) + 0.36;
         vis.group.position.set(b.x, yPos, b.z);
 
-        // Animate Black Hole accretion disk spin & camera-facing gravitational lensing arch
+        if (vis.planetMesh) {
+          vis.planetMesh.rotation.y += dt * (b.kind === 'star' ? 0.22 : 0.65);
+        }
+        if (vis.pulsarJets) {
+          vis.pulsarJets.rotation.y += dt * 6.5;
+        }
         if (vis.accretionDisk) {
-          vis.accretionDisk.rotation.z -= dt * 1.45;
+          vis.accretionDisk.rotation.z -= dt * 1.6;
         }
         if (vis.lensingRing) {
           _vA.copy(camera.position);
-          _vB.copy(vis.group.position);
           vis.lensingRing.lookAt(_vA);
         }
         if (vis.selectionRing) {
@@ -724,8 +1019,8 @@ export const GravityLab3D: React.FC<GravityLab3DProps> = ({
             const ptDip = computeSpacetimeDepression(pt.x, pt.z, bodies);
             const ptY =
               b.kind === 'star' || b.kind === 'black_hole'
-                ? Math.max(-2.1, ptDip * 0.42)
-                : pt.y + Math.max(-0.9, ptDip * 0.22) + 0.32;
+                ? Math.max(-2.6, ptDip * 0.42)
+                : pt.y + Math.max(-1.0, ptDip * 0.22) + 0.36;
             vis.trailPositions[i * 3] = pt.x;
             vis.trailPositions[i * 3 + 1] = ptY;
             vis.trailPositions[i * 3 + 2] = pt.z;
@@ -741,7 +1036,32 @@ export const GravityLab3D: React.FC<GravityLab3DProps> = ({
         }
       }
 
-      // 4. Deform 3D Spacetime Fabric Wireframe Grid in Real Time
+      // 4. Reconcile & Animate 3D Shockwave / Supernova / Boundary Flash FX
+      const aliveFx = new Set(fxList.map((e) => e.id));
+      for (const [id, fvis] of fxVisuals.entries()) {
+        if (!aliveFx.has(id)) {
+          fvis.dispose();
+          fxVisuals.delete(id);
+        }
+      }
+      for (const ev of fxList) {
+        let fvis = fxVisuals.get(ev.id);
+        if (!fvis) {
+          fvis = createVisualForFx(ev);
+          fxVisuals.set(ev.id, fvis);
+        }
+        const t = Math.min(1, ev.age / Math.max(0.01, ev.duration));
+        const r = 0.4 + Math.pow(t, 0.7) * ev.maxRadius;
+        const fade = (1 - t) * (1 - t);
+        fvis.ringMesh.scale.setScalar(r);
+        fvis.ringMat.opacity = fade * 0.9;
+        if (fvis.coreMesh && fvis.coreMat) {
+          fvis.coreMesh.scale.setScalar(0.45 + Math.pow(t, 0.65) * ev.maxRadius * 0.65);
+          fvis.coreMat.opacity = fade * 0.36;
+        }
+      }
+
+      // 5. Deform 3D Spacetime Fabric Wireframe Grid in Real Time
       const posAttr = gridGeo.attributes.position as THREE.BufferAttribute;
       const colAttr = gridGeo.attributes.color as THREE.BufferAttribute;
       for (let i = 0; i < vCount; i++) {
@@ -750,19 +1070,15 @@ export const GravityLab3D: React.FC<GravityLab3DProps> = ({
         const yDip = computeSpacetimeDepression(vx, vz, bodies);
         posAttr.setY(i, yDip);
 
-        // Color gradient by local gravitational well depth (0 = flat indigo -> 1 = deep amber/crimson)
-        const depthNorm = Math.min(1, Math.abs(yDip) / 4.8);
+        const depthNorm = Math.min(1, Math.abs(yDip) / 5.2);
         if (depthNorm < 0.32) {
           const t = depthNorm / 0.32;
-          // Deep Indigo -> Electric Cyan
           colAttr.setXYZ(i, 0.14 + t * 0.04, 0.24 + t * 0.5, 0.48 + t * 0.48);
         } else if (depthNorm < 0.68) {
           const t = (depthNorm - 0.32) / 0.36;
-          // Electric Cyan -> Warm Amber
           colAttr.setXYZ(i, 0.18 + t * 0.78, 0.74 - t * 0.14, 0.96 - t * 0.86);
         } else {
           const t = (depthNorm - 0.68) / 0.32;
-          // Warm Amber -> Relativistic Crimson/White-Orange
           colAttr.setXYZ(i, 0.96 + t * 0.04, 0.6 - t * 0.34, 0.1 + t * 0.28);
         }
       }
@@ -795,14 +1111,29 @@ export const GravityLab3D: React.FC<GravityLab3DProps> = ({
 
       for (const vis of bodyVisuals.values()) vis.dispose();
       bodyVisuals.clear();
+      for (const fvis of fxVisuals.values()) fvis.dispose();
+      fxVisuals.clear();
+      for (const tex of surfaceTexCache.values()) tex.dispose();
+      surfaceTexCache.clear();
+      for (const tex of ringTexCache.values()) tex.dispose();
+      ringTexCache.clear();
 
       gridGeo.dispose();
       wireMat.dispose();
       membraneMat.dispose();
+      borderGeo.dispose();
+      borderMat.dispose();
+      upperBorderGeo.dispose();
+      upperBorderMat.dispose();
+      wallGeo.dispose();
+      wallMat.dispose();
+      fxRingGeo.dispose();
+      fxSphereGeo.dispose();
       starsGeo.dispose();
       starsMat.dispose();
       starGlowTex.dispose();
       blueGlowTex.dispose();
+      cyanGlowTex.dispose();
       accretionTex.dispose();
       launchLineGeo.dispose();
       launchLineMat.dispose();
@@ -811,24 +1142,28 @@ export const GravityLab3D: React.FC<GravityLab3DProps> = ({
       envRT.dispose();
       renderer.dispose();
     };
-  }, [bodiesRef, launchCounterRef]);
+  }, [bodiesRef, fxEventsRef, launchCounterRef]);
 
   const applyCameraPreset = (preset: 'iso' | 'well' | 'top') => {
     setCameraPreset(preset);
     if (preset === 'iso') {
-      camAnimRef.current.targetPos = new THREE.Vector3(0, 11.8, 17.5);
-      camAnimRef.current.targetLook = new THREE.Vector3(0, -1.2, 0);
+      camAnimRef.current.targetPos = new THREE.Vector3(0, 18.5, 27.5);
+      camAnimRef.current.targetLook = new THREE.Vector3(0, -1.0, 0);
     } else if (preset === 'well') {
-      camAnimRef.current.targetPos = new THREE.Vector3(0, 4.2, 13.8);
-      camAnimRef.current.targetLook = new THREE.Vector3(0, -2.1, 0);
+      camAnimRef.current.targetPos = new THREE.Vector3(0, 5.8, 17.5);
+      camAnimRef.current.targetLook = new THREE.Vector3(0, -2.2, 0);
     } else {
-      camAnimRef.current.targetPos = new THREE.Vector3(0, 24.5, 0.6);
+      camAnimRef.current.targetPos = new THREE.Vector3(0, 42.0, 0.8);
       camAnimRef.current.targetLook = new THREE.Vector3(0, -0.5, 0);
     }
   };
 
+  const activeSpawnerLabel = spawnConfig
+    ? SANDBOX_SPAWNERS.find((s) => s.id === spawnConfig.kind)?.label ?? 'Objek'
+    : 'Satelit';
+
   return (
-    <div className="relative w-full h-[460px] sm:h-[510px] rounded-xl overflow-hidden border border-white/12 bg-[#02040A]">
+    <div className="relative w-full h-[480px] sm:h-[530px] rounded-xl overflow-hidden border border-white/12 bg-[#02040A]">
       <div
         ref={mountRef}
         style={{ cursor: interactionMode === 'launch' ? 'crosshair' : 'grab', touchAction: 'none' }}
@@ -838,8 +1173,8 @@ export const GravityLab3D: React.FC<GravityLab3DProps> = ({
       {/* Top-Left Guidance Caption (Opaque — Zero backdrop-blur Over WebGL) */}
       <div className="pointer-events-none absolute top-3 left-3 px-2.5 py-1.5 rounded-lg bg-[#070B16]/92 border border-white/10 text-[11px] text-[#CBD5E1]">
         {interactionMode === 'orbit'
-          ? 'Grid ruang-waktu 3D melengkung real-time mengikuti massa · Seret untuk orbit kamera'
-          : 'Mode Peluncuran Aktif: Klik & seret pada bidang orbit untuk menembakkan satelit baru'}
+          ? `Grid ruang-waktu 3D (±22) · Batas: ${boundaryMode === 'bounce' ? 'Pantul Elastis' : 'Terbuka'} · Seret untuk orbit kamera`
+          : `Mode Luncur (${activeSpawnerLabel}): Klik & seret pada bidang orbit untuk meluncurkan`}
       </div>
 
       {/* Bottom-Center Unified Camera & Launch Mode Dock */}
@@ -854,7 +1189,11 @@ export const GravityLab3D: React.FC<GravityLab3DProps> = ({
           }`}
         >
           <Crosshair className="w-3.5 h-3.5" />
-          <span>{interactionMode === 'launch' ? 'Mode Luncur (Aktif)' : 'Luncurkan Satelit 3D'}</span>
+          <span>
+            {interactionMode === 'launch'
+              ? `Luncurkan ${activeSpawnerLabel} (Aktif)`
+              : `Mode Luncur 3D`}
+          </span>
         </button>
 
         <span className="text-white/20 px-0.5">|</span>

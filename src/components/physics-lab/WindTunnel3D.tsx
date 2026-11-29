@@ -7,6 +7,7 @@ import {
   ArrowDownToLine,
   Box,
   Compass,
+  Eye,
   Flame,
   Gauge,
   Layers,
@@ -16,6 +17,7 @@ import {
   RotateCcw,
   Thermometer,
   Upload,
+  Wind,
 } from 'lucide-react';
 import {
   CfdLegendMode,
@@ -24,6 +26,7 @@ import {
   computeAirDensityKgM3,
   computeKinematicViscosity,
   computeMaxSurfaceTempC,
+  sampleCfdPressureRgb,
   sampleCfdThermalRgb,
   sampleCfdVelocityRgb,
 } from './cfdColorMap';
@@ -36,11 +39,17 @@ import {
   buildExtruded2DModel,
   buildPreset3DModel,
   disposeObject3D,
+  isPresetGroundVehicle3D,
   loadUploaded3DModel,
 } from './windTunnel3DModels';
+import {
+  PressureCloudMeta3D,
+  RibbonMeta3D,
+  buildBvhRk4FlowField,
+} from './windTunnel3DFlow';
 
 export type ModelSource3D =
-  | { kind: 'preset'; presetId: Preset3DId; label: string }
+  | { kind: 'preset'; presetId: Preset3DId; label: string; fairingCutaway?: boolean }
   | { kind: 'extruded2d'; contour: Point2D[]; label: string; nonce: number }
   | { kind: 'uploaded'; group: THREE.Group; label: string; nonce: number };
 
@@ -56,20 +65,11 @@ export interface WindTunnel3DProps {
   extrudeSignal: { contour: Point2D[]; label: string; nonce: number } | null;
 }
 
-interface RibbonMeta {
-  mesh: THREE.Mesh;
-  points: THREE.Vector3[];
-  baseSpeedNorm: Float32Array;
-  baseThermalNorm: Float32Array;
-  phaseOffset: number;
-  isWakeRibbon: boolean;
-  isVortexRibbon: boolean;
-  segments: number;
-}
+type StreamlineColorMode3D = 'velocity' | 'pressure' | 'thermal';
 
 interface StreakParticle {
   ribbonIdx: number;
-  t: number; // 0..1 progress along ribbon
+  t: number;
   speedMul: number;
 }
 
@@ -97,421 +97,29 @@ function detectSoftwareWebGL(): boolean {
   }
 }
 
-function isVehiclePreset3D(preset: Preset3DId | 'extruded2d' | 'uploaded'): boolean {
-  return preset === 'f1' || preset === 'sedan';
-}
-
 function hasWingedVortices3D(preset: Preset3DId | 'extruded2d' | 'uploaded'): boolean {
-  return preset === 'f1' || preset === 'sedan' || preset === 'jet' || preset === 'extruded2d';
+  if (preset === 'extruded2d' || preset === 'uploaded') return true;
+  return PRESET_3D_LIST.find((p) => p.id === preset)?.hasWingedVortices ?? true;
 }
 
 function computeGroundEffectIntensity3D(
   preset: Preset3DId | 'extruded2d' | 'uploaded',
   rideHeightMm: number
 ): number {
-  if (!isVehiclePreset3D(preset)) return 0;
+  if (!isPresetGroundVehicle3D(preset)) return 0;
   const clamped = Math.max(15, Math.min(120, rideHeightMm));
   const norm = (120 - clamped) / (120 - 15);
-  const scale = preset === 'f1' ? 1.0 : 0.72;
+  const scale =
+    preset === 'f1'
+      ? 1.0
+      : preset === 'lemans'
+      ? 0.92
+      : preset === 'corvette'
+      ? 0.84
+      : preset === 'nascar'
+      ? 0.68
+      : 0.56;
   return Math.pow(norm, 1.35) * scale;
-}
-
-/**
- * Generates dense 3D rainbow Velocity Streamline Ribbons using raycasted surface-normal deflection,
- * PLUS dedicated spiraling 3D wingtip & rear-diffuser counter-rotating helical vortices!
- */
-function buildRaycastStreamlineAndVortexRibbons(
-  targetMeshes: THREE.Mesh[],
-  modelBox: THREE.Box3,
-  pitchDeg: number,
-  yawDeg: number,
-  preset: Preset3DId | 'extruded2d' | 'uploaded',
-  groundEffect: number
-): {
-  group: THREE.Group;
-  ribbons: RibbonMeta[];
-  frontalHitRatio: number;
-  estimatedCl: number;
-  estimatedCd: number;
-  frontalAreaM2: number;
-} {
-  const group = new THREE.Group();
-  group.name = 'cfd_3d_streamlines';
-  const ribbons: RibbonMeta[] = [];
-
-  const raycaster = new THREE.Raycaster();
-  const origin = new THREE.Vector3();
-  const dir = new THREE.Vector3();
-  const normalMat = new THREE.Matrix3();
-  const hitNormal = new THREE.Vector3();
-
-  const size = new THREE.Vector3();
-  const center = new THREE.Vector3();
-  modelBox.getSize(size);
-  modelBox.getCenter(center);
-
-  const xMin = modelBox.min.x;
-  const xMax = modelBox.max.x;
-  const yMax = Math.max(0.65, modelBox.max.y);
-  const halfZ = Math.max(0.55, size.z * 0.54);
-
-  const yTiers = [
-    Math.max(0.11, yMax * 0.14), // Underbody / Ground Effect Venturi tier!
-    Math.max(0.32, yMax * 0.42),
-    Math.max(0.6, yMax * 0.74),
-    Math.max(0.92, yMax * 1.06),
-  ];
-  const zCols = 11;
-  const xStart = -4.6;
-  const xEnd = 5.5;
-  const segCount = 50;
-  const dx = (xEnd - xStart) / segCount;
-
-  let hitStreams = 0;
-  let totalStreams = 0;
-  let upperDeflectionSum = 0;
-  let lowerDeflectionSum = 0;
-
-  const ribbonMat = new THREE.MeshBasicMaterial({
-    vertexColors: true,
-    side: THREE.DoubleSide,
-    transparent: true,
-    opacity: 0.88,
-    depthWrite: false,
-  });
-
-  const vortexMat = new THREE.MeshBasicMaterial({
-    vertexColors: true,
-    side: THREE.DoubleSide,
-    transparent: true,
-    opacity: 0.92,
-    depthWrite: false,
-    blending: THREE.AdditiveBlending,
-  });
-
-  const buildRibbonMesh = (
-    pts: THREE.Vector3[],
-    spds: number[],
-    therms: number[],
-    halfWidth: number,
-    mat: THREE.Material,
-    phaseOffset: number,
-    isWakeRibbon: boolean,
-    isVortexRibbon: boolean
-  ) => {
-    const count = pts.length;
-    const positions = new Float32Array(count * 2 * 3);
-    const colors = new Float32Array(count * 2 * 3);
-    const indices: number[] = [];
-    const baseSpeedNorm = new Float32Array(count);
-    const baseThermalNorm = new Float32Array(count);
-
-    const tangent = new THREE.Vector3();
-    const sideVec = new THREE.Vector3();
-    const upRef = new THREE.Vector3(0, 1, 0);
-
-    for (let i = 0; i < count; i++) {
-      const pt = pts[i];
-      const prev = pts[Math.max(0, i - 1)];
-      const next = pts[Math.min(count - 1, i + 1)];
-      tangent.subVectors(next, prev).normalize();
-      sideVec.crossVectors(tangent, upRef);
-      if (sideVec.lengthSq() < 1e-4) sideVec.set(0, 0, 1);
-      else sideVec.normalize();
-
-      const wx = sideVec.x * halfWidth;
-      const wy = isVortexRibbon ? halfWidth * 0.72 : 0.014;
-      const wz = sideVec.z * halfWidth;
-
-      const v0 = i * 2;
-      const v1 = v0 + 1;
-
-      positions[v0 * 3] = pt.x - wx;
-      positions[v0 * 3 + 1] = pt.y - wy;
-      positions[v0 * 3 + 2] = pt.z - wz;
-
-      positions[v1 * 3] = pt.x + wx;
-      positions[v1 * 3 + 1] = pt.y + wy;
-      positions[v1 * 3 + 2] = pt.z + wz;
-
-      const norm = Math.max(0, Math.min(1, (spds[i] - 0.14) / 1.52));
-      baseSpeedNorm[i] = norm;
-      baseThermalNorm[i] = Math.max(0, Math.min(1, therms[i]));
-      const rgb = sampleCfdVelocityRgb(norm);
-
-      colors[v0 * 3] = rgb.r / 255;
-      colors[v0 * 3 + 1] = rgb.g / 255;
-      colors[v0 * 3 + 2] = rgb.b / 255;
-      colors[v1 * 3] = rgb.r / 255;
-      colors[v1 * 3 + 1] = rgb.g / 255;
-      colors[v1 * 3 + 2] = rgb.b / 255;
-
-      if (i < count - 1) {
-        indices.push(v0, v1, v0 + 2);
-        indices.push(v1, v1 + 2, v0 + 2);
-      }
-    }
-
-    const geo = new THREE.BufferGeometry();
-    geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
-    geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
-    geo.setIndex(indices);
-
-    const mesh = new THREE.Mesh(geo, mat);
-    mesh.frustumCulled = false;
-    group.add(mesh);
-
-    ribbons.push({
-      mesh,
-      points: pts,
-      baseSpeedNorm,
-      baseThermalNorm,
-      phaseOffset,
-      isWakeRibbon,
-      isVortexRibbon,
-      segments: count,
-    });
-  };
-
-  // 1. Primary 44 Raycasted Streamline Ribbons
-  for (let ty = 0; ty < yTiers.length; ty++) {
-    const seedY = yTiers[ty];
-    for (let cz = 0; cz < zCols; cz++) {
-      totalStreams++;
-      const fracZ = zCols > 1 ? cz / (zCols - 1) - 0.5 : 0;
-      const seedZ = center.z + fracZ * (halfZ * 2.55);
-
-      const pts: THREE.Vector3[] = [];
-      const spds: number[] = [];
-      const therms: number[] = [];
-
-      let curY = seedY;
-      let curZ = seedZ;
-      let vy = 0;
-      let vz = 0;
-      let interactedWithBody = false;
-      let wakeIntensity = 0;
-
-      origin.set(xStart, seedY, seedZ);
-      dir.set(1, 0, 0);
-      raycaster.set(origin, dir);
-      raycaster.far = xEnd - xStart;
-      const frontalHits = targetMeshes.length > 0 ? raycaster.intersectObjects(targetMeshes, false) : [];
-      const hasFrontalHit = frontalHits.length > 0;
-      if (hasFrontalHit) hitStreams++;
-
-      const frontHitX = hasFrontalHit ? frontalHits[0].point.x : xMin;
-      const isUnderbodyVenturiStream =
-        ty === 0 && groundEffect > 0.08 && Math.abs(seedZ - center.z) < halfZ * 0.72;
-
-      for (let s = 0; s <= segCount; s++) {
-        const x = xStart + s * dx;
-        let speedRatio = 1.0;
-        let thermVal = 0.08;
-
-        // Upstream stagnation deceleration & leading-edge heat spike
-        if (hasFrontalHit && x < frontHitX && x > frontHitX - 0.85) {
-          const approach = 1 - (frontHitX - x) / 0.85;
-          speedRatio = Math.max(0.22, 1.0 - approach * 0.65);
-          thermVal = Math.max(thermVal, 0.25 + approach * 0.72);
-          if (!isUnderbodyVenturiStream) {
-            const pushUp = seedY >= yMax * 0.24 ? 0.14 : 0.04;
-            vy += pushUp * approach * 0.44;
-            vz += Math.sign(seedZ - center.z || (cz % 2 === 0 ? 1 : -1)) * 0.08 * approach;
-          }
-        }
-
-        const nearX = x >= xMin - 0.22 && x <= xMax + 0.25;
-        const nearZ = Math.abs(curZ - center.z) <= halfZ + 0.35;
-
-        if (isUnderbodyVenturiStream && nearX) {
-          // Ground Effect Venturi underbody jet accelerating rapidly between car floor & road!
-          interactedWithBody = true;
-          curY = Math.max(0.05, Math.min(0.18, seedY * 0.75));
-          speedRatio = Math.min(1.66, 1.2 + groundEffect * 0.45);
-          thermVal = 0.42;
-          lowerDeflectionSum += groundEffect * 0.14;
-        } else if (nearX && nearZ && targetMeshes.length > 0) {
-          origin.set(x, yMax + 1.4, curZ);
-          dir.set(0, -1, 0);
-          raycaster.set(origin, dir);
-          raycaster.far = yMax + 2.0;
-          const topHits = raycaster.intersectObjects(targetMeshes, false);
-
-          if (topHits.length > 0) {
-            const topHit = topHits[0];
-            const surfaceY = topHit.point.y;
-            const clearance = 0.08 + ty * 0.05;
-
-            if (curY < surfaceY + clearance) {
-              interactedWithBody = true;
-              const liftDelta = surfaceY + clearance - curY;
-              curY += liftDelta * 0.84;
-
-              if (topHit.face) {
-                normalMat.getNormalMatrix(topHit.object.matrixWorld);
-                hitNormal.copy(topHit.face.normal).applyMatrix3(normalMat).normalize();
-                vy = vy * 0.4 + Math.max(0, hitNormal.y) * 0.14;
-                vz = vz * 0.55 + hitNormal.z * 0.24;
-              }
-
-              const heightGain = Math.max(0, surfaceY - seedY * 0.55);
-              speedRatio = Math.min(
-                1.65,
-                1.16 + heightGain * 0.44 + (topHit.face ? Math.max(0, hitNormal.y) * 0.18 : 0.12)
-              );
-              thermVal = Math.max(thermVal, 0.52 + Math.min(0.45, heightGain * 0.4));
-              upperDeflectionSum += Math.max(0, liftDelta);
-            } else if (curY < surfaceY + 0.55) {
-              const prox = 1 - (curY - surfaceY) / 0.55;
-              speedRatio = 1.0 + prox * 0.42;
-              thermVal = Math.max(thermVal, 0.24 + prox * 0.35);
-              vy += prox * 0.04;
-            }
-          }
-        }
-
-        // Rear wake zone (x > xMax): turbulent low-velocity Blue swirling vortices + hot thermal wake
-        if (x > xMax - 0.08) {
-          const wakeDist = x - xMax;
-          const inWakeCorridor =
-            Math.abs(curZ - center.z) <= halfZ * 1.18 && curY <= yMax * 1.18;
-
-          if (interactedWithBody || (hasFrontalHit && inWakeCorridor)) {
-            wakeIntensity = Math.min(1, wakeIntensity + 0.2);
-            const decay = Math.exp(-wakeDist * 0.22);
-            const sideSign = curZ >= center.z ? 1 : -1;
-            const swirlPhase = wakeDist * 2.6 + cz * 0.75 + ty * 0.95;
-            const vortexRadius = (0.16 + 0.22 * (1 - decay)) * wakeIntensity;
-
-            vy = vy * 0.72 + Math.cos(swirlPhase) * vortexRadius * 0.46 + (isUnderbodyVenturiStream ? 0.08 * decay : -0.04 * decay);
-            vz = vz * 0.75 + Math.sin(swirlPhase) * sideSign * vortexRadius * 0.52;
-
-            speedRatio = Math.max(
-              0.14,
-              0.22 + (1 - decay) * 0.54 - (ty <= 1 ? 0.1 * decay : 0)
-            );
-            thermVal = Math.max(thermVal, 0.2 + 0.56 * decay);
-            lowerDeflectionSum += decay * 0.09;
-          } else {
-            vy *= 0.86;
-            vz *= 0.86;
-            const yawRad = (yawDeg * Math.PI) / 180;
-            vz += Math.sin(yawRad) * 0.015;
-          }
-        } else {
-          vy = vy * 0.82 + (seedY - curY) * 0.035;
-          vz = vz * 0.84 + (seedZ - curZ) * 0.025;
-        }
-
-        curY = Math.max(0.05, Math.min(3.4, curY + vy * 0.48));
-        curZ = Math.max(-2.75, Math.min(2.75, curZ + vz * 0.48));
-
-        pts.push(new THREE.Vector3(x, curY, curZ));
-        spds.push(speedRatio);
-        therms.push(thermVal);
-      }
-
-      buildRibbonMesh(
-        pts,
-        spds,
-        therms,
-        interactedWithBody ? 0.024 : 0.016,
-        ribbonMat,
-        (ty * 0.27 + cz * 0.19) % 1.0,
-        interactedWithBody || hasFrontalHit,
-        false
-      );
-    }
-  }
-
-  // 2. Dedicated Counter-Rotating Spiraling 3D Wingtip & Rear-Diffuser Helical Vortices!
-  if (hasWingedVortices3D(preset)) {
-    const vortexOrigins: Array<{ y: number; z: number; sign: number; radius: number; isDiffuser: boolean }> = [
-      // Left & Right Rear Wingtip Vortices
-      { y: yMax * 0.88, z: center.z - halfZ * 0.92, sign: -1, radius: 0.24, isDiffuser: false },
-      { y: yMax * 0.88, z: center.z + halfZ * 0.92, sign: 1, radius: 0.24, isDiffuser: false },
-      // Left & Right Rear-Diffuser Ground Effect Vortices
-      { y: Math.max(0.16, yMax * 0.22), z: center.z - halfZ * 0.62, sign: 1, radius: 0.18 + groundEffect * 0.1, isDiffuser: true },
-      { y: Math.max(0.16, yMax * 0.22), z: center.z + halfZ * 0.62, sign: -1, radius: 0.18 + groundEffect * 0.1, isDiffuser: true },
-    ];
-
-    const vSegs = 56;
-    const vStartX = xMax - 0.18;
-    const vLen = xEnd - vStartX;
-
-    vortexOrigins.forEach((vo, vIdx) => {
-      // Twin intertwined helical strands per vortex core for unmistakably spiraling 3D trails
-      for (let strand = 0; strand < 2; strand++) {
-        const pts: THREE.Vector3[] = [];
-        const spds: number[] = [];
-        const therms: number[] = [];
-        const strandPhase = strand * Math.PI;
-
-        for (let s = 0; s <= vSegs; s++) {
-          const u = s / vSegs;
-          const x = vStartX + u * vLen;
-          const expand = 0.28 + u * 1.15;
-          const r = vo.radius * expand;
-          const theta = u * Math.PI * 6.5 * vo.sign + strandPhase;
-
-          // Diffuser vortices sweep slightly upward behind the diffuser ramp
-          const coreY = Math.max(
-            0.14,
-            vo.y + (vo.isDiffuser ? u * 0.34 : -u * 0.08) + Math.sin(theta) * r * 0.85
-          );
-          const coreZ = vo.z + vo.sign * u * 0.18 + Math.cos(theta) * r;
-
-          pts.push(new THREE.Vector3(x, coreY, coreZ));
-          // Low-velocity swirling blue-cyan core with pulsing cyan outer shell
-          spds.push(vo.isDiffuser ? 0.26 + (1 - u) * 0.32 : 0.22 + (1 - u) * 0.42);
-          therms.push(0.58 * (1 - u * 0.65));
-        }
-
-        buildRibbonMesh(
-          pts,
-          spds,
-          therms,
-          0.022,
-          vortexMat,
-          (vIdx * 0.23 + strand * 0.5) % 1.0,
-          true,
-          true
-        );
-      }
-    });
-  }
-
-  const frontalHitRatio = totalStreams > 0 ? hitStreams / totalStreams : 0.25;
-  const pitchRad = (pitchDeg * Math.PI) / 180;
-  const yawRad = (yawDeg * Math.PI) / 180;
-  const frontalAreaM2 = Math.max(0.45, Number((size.y * size.z * 1.15).toFixed(2)));
-  const estimatedCd = Math.max(
-    0.08,
-    Math.min(
-      1.35,
-      0.22 +
-        frontalHitRatio * 0.65 +
-        Math.sin(pitchRad) * Math.sin(pitchRad) * 0.85 +
-        Math.sin(yawRad) * Math.sin(yawRad) * 0.55
-    )
-  );
-  const estimatedCl = Math.max(
-    -2.6,
-    Math.min(
-      2.2,
-      (upperDeflectionSum - lowerDeflectionSum * 4.5) * 0.03 + Math.sin(2 * pitchRad) * 1.15
-    )
-  );
-
-  return {
-    group,
-    ribbons,
-    frontalHitRatio,
-    estimatedCl,
-    estimatedCd,
-    frontalAreaM2,
-  };
 }
 
 export const WindTunnel3D: React.FC<WindTunnel3DProps> = ({
@@ -528,52 +136,58 @@ export const WindTunnel3D: React.FC<WindTunnel3DProps> = ({
   const mountRef = useRef<HTMLDivElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
-  // Default to Mobil F1 + Surface Pressure Heatmap ON so Pressure & Ground Effect are immediately vivid!
+  // Default to Formula 1 (Ground Effect) with Pressure Surface Heatmap + Volumetric High/Low Air Clouds ON
   const [activePreset, setActivePreset] = useState<Preset3DId | 'extruded2d' | 'uploaded'>('f1');
-  const [modelLabel, setModelLabel] = useState<string>('Mobil F1 (Ground Effect)');
+  const [modelLabel, setModelLabel] = useState<string>('Formula 1 (Ground Effect)');
   const [pitchDeg, setPitchDeg] = useState<number>(0);
   const [yawDeg, setYawDeg] = useState<number>(0);
   const [surfaceMapMode, setSurfaceMapMode] = useState<SurfaceMapMode3D>('pressure');
+  const [streamlineColorMode, setStreamlineColorMode] = useState<StreamlineColorMode3D>('velocity');
+  const [showPressureClouds, setShowPressureClouds] = useState<boolean>(true);
+  const [fairingCutaway, setFairingCutaway] = useState<boolean>(true);
   const [legendOverride, setLegendOverride] = useState<CfdLegendMode | null>(null);
   const [isRunning, setIsRunning] = useState<boolean>(true);
   const [isLoadingModel, setIsLoadingModel] = useState<boolean>(false);
   const [uploadNotice, setUploadNotice] = useState<string | null>(null);
+  const [bvhTriCount, setBvhTriCount] = useState<number>(0);
 
   const initialRho = computeAirDensityKgM3(ambientTempC);
   const initialNu = computeKinematicViscosity(ambientTempC);
   const [telemetry, setTelemetry] = useState<CfdTelemetry>({
     windSpeedMs,
     windSpeedKmh: Math.round(windSpeedMs * 3.6),
-    cd: 0.76,
+    cd: 0.78,
     cl: -2.45,
-    dragForceN: Math.round(0.5 * initialRho * windSpeedMs * windSpeedMs * 1.65 * 0.76),
-    liftForceN: Math.round(0.5 * initialRho * windSpeedMs * windSpeedMs * 1.65 * -2.45),
-    reynolds: (windSpeedMs * 5.2) / initialNu,
-    frontalAreaM2: 1.65,
+    dragForceN: Math.round(0.5 * initialRho * windSpeedMs * windSpeedMs * 1.52 * 0.78),
+    liftForceN: Math.round(0.5 * initialRho * windSpeedMs * windSpeedMs * 1.52 * -2.45),
+    reynolds: (windSpeedMs * 5.5) / initialNu,
+    frontalAreaM2: 1.52,
     isDownforce: true,
     flowRegime: 'Ground Effect Venturi · Downforce Maksimal',
     airDensityKgM3: Number(initialRho.toFixed(3)),
     ambientTempC,
     maxSurfaceTempC: Number(computeMaxSurfaceTempC(ambientTempC, windSpeedMs, 1.05).toFixed(1)),
-    groundEffectBoostPct: 51,
-    minUnderbodyCp: -1.46,
+    groundEffectBoostPct: 54,
+    minUnderbodyCp: -1.48,
     stagnationPressureKpa: Number(((0.5 * initialRho * windSpeedMs * windSpeedMs) / 1000).toFixed(2)),
   });
 
-  // Persistent Three.js scene controller refs
   const sceneCtxRef = useRef<{
     scene: THREE.Scene;
     camera: THREE.PerspectiveCamera;
     controls: OrbitControls;
     modelHolder: THREE.Group;
     streamlineHolder: THREE.Group;
+    cloudHolder: THREE.Group;
+    roadBeltMesh: THREE.Mesh;
     suctionMesh: THREE.Mesh;
     suctionMat: THREE.MeshBasicMaterial;
     roadBeltTex: THREE.CanvasTexture;
     streakMesh: THREE.InstancedMesh;
     streakParticles: StreakParticle[];
     activeModel: THREE.Group | null;
-    ribbons: RibbonMeta[];
+    ribbons: RibbonMeta3D[];
+    pressureCloud: PressureCloudMeta3D | null;
     intakeFrameMat: THREE.MeshStandardMaterial;
     rebuildModel: (source: ModelSource3D) => void;
     rebuildStreamlinesAndTelemetry: () => void;
@@ -586,14 +200,17 @@ export const WindTunnel3D: React.FC<WindTunnel3DProps> = ({
   const pitchRef = useRef(pitchDeg);
   const yawRef = useRef(yawDeg);
   const surfaceModeRef = useRef<SurfaceMapMode3D>(surfaceMapMode);
+  const streamlineColorRef = useRef<StreamlineColorMode3D>(streamlineColorMode);
+  const showPressureCloudsRef = useRef<boolean>(showPressureClouds);
+  const fairingCutawayRef = useRef<boolean>(fairingCutaway);
   const isRunningRef = useRef(isRunning);
   const presetRef = useRef<Preset3DId | 'extruded2d' | 'uploaded'>(activePreset);
   const lastAeroMetricsRef = useRef({
-    cd: 0.76,
+    cd: 0.78,
     cl: -2.45,
-    frontalAreaM2: 1.65,
-    charLenM: 5.2,
-    groundEffect: 0.75,
+    frontalAreaM2: 1.52,
+    charLenM: 5.5,
+    groundEffect: 0.78,
   });
 
   const recomputeTelemetryOnly = useCallback((v: number, tempC: number) => {
@@ -603,7 +220,13 @@ export const WindTunnel3D: React.FC<WindTunnel3DProps> = ({
     const q = 0.5 * rho * v * v;
     const dragForceN = Math.round(q * m.frontalAreaM2 * m.cd);
     const liftForceN = Math.round(q * m.frontalAreaM2 * m.cl);
-    const stagFactor = presetRef.current === 'rocket' ? 1.28 : 0.86 + m.cd * 0.35;
+    const isAero = !isPresetGroundVehicle3D(presetRef.current);
+    const stagFactor =
+      presetRef.current === 'missile' || presetRef.current === 'spacex'
+        ? 1.32
+        : presetRef.current === 'f22'
+        ? 1.18
+        : 0.86 + m.cd * 0.35;
     const maxSurfTemp = computeMaxSurfaceTempC(tempC, v, stagFactor);
     const boostPct = Math.round(m.groundEffect * 68);
 
@@ -617,19 +240,20 @@ export const WindTunnel3D: React.FC<WindTunnel3DProps> = ({
       reynolds: (v * m.charLenM) / nu,
       frontalAreaM2: m.frontalAreaM2,
       isDownforce: liftForceN < -10,
-      flowRegime:
-        m.groundEffect > 0.4 && liftForceN < -80
-          ? `Ground Effect Venturi (+${boostPct}% Downforce)`
-          : m.cd > 0.65
-          ? 'Wake Turbulen 3D · Vorteks Sayap Aktif'
-          : liftForceN < -80
-          ? 'Downforce Aerodinamis Aktif'
-          : 'Aliran 3D Halus · Akselerasi Atap',
+      flowRegime: isAero
+        ? liftForceN > 40
+          ? 'Aliran Bebas 3D · Gaya Angkat & Coandă Aktif'
+          : 'Aliran Bebas 3D · Stagnasi Hidung & Wake Halus'
+        : m.groundEffect > 0.38 && liftForceN < -80
+        ? `Ground Effect Venturi (+${boostPct}% Downforce)`
+        : m.cd > 0.65
+        ? 'Wake Turbulen 3D · Vorteks Sayap Aktif'
+        : 'Aliran 3D RK4 · Kontur Bodi Presisi',
       airDensityKgM3: Number(rho.toFixed(3)),
       ambientTempC: tempC,
       maxSurfaceTempC: Number(maxSurfTemp.toFixed(1)),
       groundEffectBoostPct: boostPct,
-      minUnderbodyCp: Number((-0.45 - m.groundEffect * 1.35).toFixed(2)),
+      minUnderbodyCp: isAero ? 0 : Number((-0.45 - m.groundEffect * 1.35).toFixed(2)),
       stagnationPressureKpa: Number((q / 1000).toFixed(2)),
     });
   }, []);
@@ -638,7 +262,6 @@ export const WindTunnel3D: React.FC<WindTunnel3DProps> = ({
     windSpeedRef.current = windSpeedMs;
     ambientTempRef.current = ambientTempC;
     recomputeTelemetryOnly(windSpeedMs, ambientTempC);
-    // Refresh thermal shading live if Thermal mode is active
     if (surfaceModeRef.current === 'thermal' && sceneCtxRef.current?.activeModel) {
       applySurfaceCfdMap(sceneCtxRef.current.activeModel, 'thermal', {
         windSpeedMs,
@@ -647,7 +270,7 @@ export const WindTunnel3D: React.FC<WindTunnel3DProps> = ({
           presetRef.current,
           rideHeightRef.current
         ),
-        isGroundVehicle: isVehiclePreset3D(presetRef.current),
+        isGroundVehicle: isPresetGroundVehicle3D(presetRef.current),
       });
     }
   }, [windSpeedMs, ambientTempC, recomputeTelemetryOnly]);
@@ -655,6 +278,17 @@ export const WindTunnel3D: React.FC<WindTunnel3DProps> = ({
   useEffect(() => {
     isRunningRef.current = isRunning;
   }, [isRunning]);
+
+  useEffect(() => {
+    showPressureCloudsRef.current = showPressureClouds;
+    if (sceneCtxRef.current?.pressureCloud) {
+      sceneCtxRef.current.pressureCloud.pointsObj.visible = showPressureClouds;
+    }
+  }, [showPressureClouds]);
+
+  useEffect(() => {
+    streamlineColorRef.current = streamlineColorMode;
+  }, [streamlineColorMode]);
 
   // Mount persistent Three.js WebGL 3D Wind Tunnel scene once
   useEffect(() => {
@@ -669,7 +303,7 @@ export const WindTunnel3D: React.FC<WindTunnel3DProps> = ({
     });
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 1.15;
+    renderer.toneMappingExposure = 1.16;
     renderer.setPixelRatio(isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, 2));
     renderer.shadowMap.enabled = !isSoftwareGl;
     renderer.shadowMap.type = THREE.PCFSoftShadowMap;
@@ -681,7 +315,7 @@ export const WindTunnel3D: React.FC<WindTunnel3DProps> = ({
 
     const scene = new THREE.Scene();
     scene.background = new THREE.Color(0x060a14);
-    scene.fog = new THREE.FogExp2(0x060a14, 0.038);
+    scene.fog = new THREE.FogExp2(0x060a14, 0.036);
 
     const pmremGenerator = new THREE.PMREMGenerator(renderer);
     const envRT = pmremGenerator.fromScene(new RoomEnvironment(), 0.04);
@@ -693,23 +327,23 @@ export const WindTunnel3D: React.FC<WindTunnel3DProps> = ({
     renderer.setSize(width, height, false);
 
     const camera = new THREE.PerspectiveCamera(44, width / height, 0.1, 80);
-    camera.position.set(-4.35, 2.35, 4.95);
+    camera.position.set(-4.55, 2.35, 5.15);
 
     const controls = new OrbitControls(camera, renderer.domElement);
-    controls.target.set(0.35, 0.65, 0);
+    controls.target.set(0.35, 0.72, 0);
     controls.enableDamping = !isSoftwareGl;
     controls.dampingFactor = 0.07;
     controls.minDistance = 2.4;
-    controls.maxDistance = 13.5;
-    controls.maxPolarAngle = Math.PI * 0.488;
+    controls.maxDistance = 14.0;
+    controls.maxPolarAngle = Math.PI * 0.49;
     controls.update();
 
     // 3-Point Studio Lighting Rig
-    const hemiLight = new THREE.HemisphereLight(0x93c5fd, 0x0f172a, 0.98);
+    const hemiLight = new THREE.HemisphereLight(0x93c5fd, 0x0f172a, 1.0);
     scene.add(hemiLight);
 
-    const keyLight = new THREE.DirectionalLight(0xfff5e4, 2.15);
-    keyLight.position.set(-4.5, 8.5, 5.5);
+    const keyLight = new THREE.DirectionalLight(0xfff5e4, 2.2);
+    keyLight.position.set(-4.5, 8.8, 5.5);
     keyLight.castShadow = !isSoftwareGl;
     keyLight.shadow.mapSize.set(1024, 1024);
     keyLight.shadow.camera.near = 1;
@@ -722,11 +356,11 @@ export const WindTunnel3D: React.FC<WindTunnel3DProps> = ({
     keyLight.shadow.normalBias = 0.02;
     scene.add(keyLight);
 
-    const rimLight = new THREE.DirectionalLight(0x38bdf8, 1.1);
-    rimLight.position.set(6.5, 4.0, -5.0);
+    const rimLight = new THREE.DirectionalLight(0x38bdf8, 1.15);
+    rimLight.position.set(6.5, 4.2, -5.2);
     scene.add(rimLight);
 
-    // Wind Tunnel Floor Deck + Animated Rolling-Road Conveyor Belt Texture
+    // Wind Tunnel Floor Deck + Animated Rolling-Road Conveyor Belt (shown ONLY for Ground Vehicles!)
     const floorMat = new THREE.MeshStandardMaterial({
       color: 0x0b1222,
       roughness: 0.72,
@@ -734,7 +368,7 @@ export const WindTunnel3D: React.FC<WindTunnel3DProps> = ({
     });
     const floorMesh = new THREE.Mesh(new THREE.PlaneGeometry(24, 12), floorMat);
     floorMesh.rotation.x = -Math.PI / 2;
-    floorMesh.position.y = -0.02;
+    floorMesh.position.y = -0.022;
     floorMesh.receiveShadow = true;
     scene.add(floorMesh);
 
@@ -745,7 +379,7 @@ export const WindTunnel3D: React.FC<WindTunnel3DProps> = ({
     if (rCtx) {
       rCtx.fillStyle = '#0F172A';
       rCtx.fillRect(0, 0, 256, 128);
-      rCtx.strokeStyle = 'rgba(56, 189, 248, 0.24)';
+      rCtx.strokeStyle = 'rgba(56, 189, 248, 0.28)';
       rCtx.lineWidth = 2;
       rCtx.beginPath();
       rCtx.moveTo(0, 8);
@@ -754,7 +388,7 @@ export const WindTunnel3D: React.FC<WindTunnel3DProps> = ({
       rCtx.lineTo(256, 120);
       rCtx.stroke();
 
-      rCtx.fillStyle = 'rgba(148, 163, 184, 0.26)';
+      rCtx.fillStyle = 'rgba(148, 163, 184, 0.28)';
       for (let x = 0; x < 256; x += 64) {
         rCtx.fillRect(x + 8, 61, 26, 5);
         rCtx.fillRect(x + 36, 28, 12, 2);
@@ -769,7 +403,7 @@ export const WindTunnel3D: React.FC<WindTunnel3DProps> = ({
     roadBeltTex.anisotropy = renderer.capabilities.getMaxAnisotropy();
 
     const roadBeltMesh = new THREE.Mesh(
-      new THREE.PlaneGeometry(11.5, 3.2),
+      new THREE.PlaneGeometry(11.5, 3.3),
       new THREE.MeshStandardMaterial({
         map: roadBeltTex,
         roughness: 0.65,
@@ -785,19 +419,19 @@ export const WindTunnel3D: React.FC<WindTunnel3DProps> = ({
     scene.add(roadBeltMesh);
 
     const gridHelper = new THREE.GridHelper(16, 32, 0x1e3a8a, 0x172554);
-    gridHelper.position.set(0.5, -0.012, 0);
+    gridHelper.position.set(0.5, -0.014, 0);
     scene.add(gridHelper);
 
-    // Glowing Ground Effect Underbody Venturi Suction Field directly between chassis floor & road!
+    // Glowing Underbody Venturi Ground Effect Suction Channel (Ground Vehicles ONLY)
     const suctionCanvas = document.createElement('canvas');
     suctionCanvas.width = 256;
     suctionCanvas.height = 128;
     const sCtx = suctionCanvas.getContext('2d');
     if (sCtx) {
       const grad = sCtx.createRadialGradient(136, 64, 14, 132, 64, 118);
-      grad.addColorStop(0, 'rgba(99, 102, 241, 0.95)'); // Deep violet-blue Venturi core
-      grad.addColorStop(0.35, 'rgba(37, 99, 235, 0.9)'); // Vivid electric blue suction
-      grad.addColorStop(0.7, 'rgba(6, 182, 212, 0.52)'); // Bright cyan diffuser edges
+      grad.addColorStop(0, 'rgba(99, 102, 241, 0.96)');
+      grad.addColorStop(0.35, 'rgba(37, 99, 235, 0.92)');
+      grad.addColorStop(0.7, 'rgba(6, 182, 212, 0.56)');
       grad.addColorStop(1, 'rgba(6, 182, 212, 0)');
       sCtx.fillStyle = grad;
       sCtx.fillRect(0, 0, 256, 128);
@@ -807,20 +441,20 @@ export const WindTunnel3D: React.FC<WindTunnel3DProps> = ({
     const suctionMat = new THREE.MeshBasicMaterial({
       map: suctionTex,
       transparent: true,
-      opacity: 0.85,
+      opacity: 0.86,
       depthWrite: false,
       blending: THREE.AdditiveBlending,
     });
-    const suctionMesh = new THREE.Mesh(new THREE.PlaneGeometry(4.2, 2.2), suctionMat);
+    const suctionMesh = new THREE.Mesh(new THREE.PlaneGeometry(4.4, 2.2), suctionMat);
     suctionMesh.rotation.x = -Math.PI / 2;
     suctionMesh.position.set(0.18, 0.012, 0);
     scene.add(suctionMesh);
 
-    // Glowing Wind-Intake Duct Frame (-X) + Exhaust Frame (+X)
+    // Wind-Intake Duct Frame (-X) + Exhaust Frame (+X)
     const intakeFrameMat = new THREE.MeshStandardMaterial({
       color: 0x38bdf8,
       emissive: 0x0ea5e9,
-      emissiveIntensity: 1.1,
+      emissiveIntensity: 1.05,
       roughness: 0.25,
       metalness: 0.5,
     });
@@ -833,8 +467,8 @@ export const WindTunnel3D: React.FC<WindTunnel3DProps> = ({
     const buildTunnelFrame = (xPos: number, glowing: boolean) => {
       const fGroup = new THREE.Group();
       const mat = glowing ? intakeFrameMat : ductFrameDark;
-      const w = 5.8;
-      const h = 3.5;
+      const w = 6.0;
+      const h = 3.7;
       const thick = 0.08;
 
       const topBar = new THREE.Mesh(new THREE.BoxGeometry(0.14, thick, w), mat);
@@ -855,7 +489,7 @@ export const WindTunnel3D: React.FC<WindTunnel3DProps> = ({
         const louverMat = new THREE.MeshBasicMaterial({
           color: 0x38bdf8,
           transparent: true,
-          opacity: 0.2,
+          opacity: 0.18,
         });
         for (let ly = 0.55; ly < h - 0.2; ly += 0.55) {
           const bar = new THREE.Mesh(new THREE.BoxGeometry(0.02, 0.015, w - 0.2), louverMat);
@@ -867,16 +501,16 @@ export const WindTunnel3D: React.FC<WindTunnel3DProps> = ({
     };
 
     buildTunnelFrame(-4.65, true);
-    buildTunnelFrame(5.6, false);
+    buildTunnelFrame(5.65, false);
 
     const railMat = new THREE.MeshBasicMaterial({
       color: 0x334155,
       transparent: true,
       opacity: 0.35,
     });
-    [-2.9, 2.9].forEach((z) => {
-      const rail = new THREE.Mesh(new THREE.BoxGeometry(10.25, 0.03, 0.03), railMat);
-      rail.position.set(0.475, 3.5, z);
+    [-3.0, 3.0].forEach((z) => {
+      const rail = new THREE.Mesh(new THREE.BoxGeometry(10.3, 0.03, 0.03), railMat);
+      rail.position.set(0.5, 3.7, z);
       scene.add(rail);
     });
 
@@ -886,8 +520,11 @@ export const WindTunnel3D: React.FC<WindTunnel3DProps> = ({
     const streamlineHolder = new THREE.Group();
     scene.add(streamlineHolder);
 
-    // InstancedMesh of 240 Fast-Moving Luminous Airflow Streak Darts traveling along the 3D streamlines!
-    const STREAK_COUNT = 240;
+    const cloudHolder = new THREE.Group();
+    scene.add(cloudHolder);
+
+    // InstancedMesh of 280 Luminous Airflow Streak Darts racing along the BVH+RK4 streamlines
+    const STREAK_COUNT = 280;
     const streakGeo = new THREE.BoxGeometry(0.28, 0.022, 0.022);
     const streakMat = new THREE.MeshBasicMaterial({
       color: 0xffffff,
@@ -909,13 +546,22 @@ export const WindTunnel3D: React.FC<WindTunnel3DProps> = ({
       });
     }
 
-    const clearStreamlines = () => {
+    const clearFlowVisuals = () => {
       while (streamlineHolder.children.length > 0) {
         const child = streamlineHolder.children[0];
         streamlineHolder.remove(child);
         disposeObject3D(child);
       }
+      while (cloudHolder.children.length > 0) {
+        cloudHolder.remove(cloudHolder.children[0]);
+      }
       if (sceneCtxRef.current) {
+        if (sceneCtxRef.current.pressureCloud) {
+          sceneCtxRef.current.pressureCloud.pointsObj.geometry.dispose();
+          sceneCtxRef.current.pressureCloud.material.dispose();
+          sceneCtxRef.current.pressureCloud.texture.dispose();
+          sceneCtxRef.current.pressureCloud = null;
+        }
         sceneCtxRef.current.ribbons = [];
       }
     };
@@ -924,7 +570,7 @@ export const WindTunnel3D: React.FC<WindTunnel3DProps> = ({
       const ctx = sceneCtxRef.current;
       if (!ctx || !ctx.activeModel) return;
 
-      const isVeh = isVehiclePreset3D(presetRef.current);
+      const isGroundVeh = isPresetGroundVehicle3D(presetRef.current);
       const groundEffect = computeGroundEffectIntensity3D(presetRef.current, rideHeightRef.current);
 
       const pRad = (-pitchRef.current * Math.PI) / 180;
@@ -933,27 +579,34 @@ export const WindTunnel3D: React.FC<WindTunnel3DProps> = ({
       modelHolder.position.set(0, 0, 0);
       modelHolder.updateMatrixWorld(true);
 
-      // Grounding + Interactive Ride Height clearance for vehicle presets (15mm = low Venturi floor, 120mm = lifted)
-      const rideLiftWorld = isVeh ? ((rideHeightRef.current - 15) / 105) * 0.24 : 0.02;
       const box = new THREE.Box3().setFromObject(modelHolder);
       if (!box.isEmpty()) {
-        modelHolder.position.y = -box.min.y + 0.008 + rideLiftWorld;
+        if (isGroundVeh) {
+          // Ground vehicles sit over the moving road surface with interactive Ground Effect ride height
+          const rideLiftWorld = ((rideHeightRef.current - 15) / 105) * 0.24;
+          modelHolder.position.y = -box.min.y + 0.008 + rideLiftWorld;
+        } else {
+          // Floating aerospace objects (F-22, Missile, SpaceX Rocket) float cleanly in mid-air with ZERO stand!
+          const midY = (box.min.y + box.max.y) * 0.5;
+          modelHolder.position.y = 1.48 - midY;
+        }
         modelHolder.updateMatrixWorld(true);
       }
       const finalBox = new THREE.Box3().setFromObject(modelHolder);
 
-      // Scale and glow the Underbody Venturi Ground Effect Suction Mesh directly beneath the vehicle!
-      if (isVeh && surfaceModeRef.current !== 'thermal') {
+      // Show rolling-road conveyor belt & Venturi Ground Effect glow ONLY for ground vehicles!
+      ctx.roadBeltMesh.visible = isGroundVeh;
+      if (isGroundVeh && surfaceModeRef.current !== 'thermal') {
         const bSize = new THREE.Vector3();
         finalBox.getSize(bSize);
         ctx.suctionMesh.visible = true;
         ctx.suctionMesh.scale.set(
-          Math.max(0.75, (bSize.x * 1.15) / 4.2),
-          Math.max(0.75, (bSize.z * 1.3) / 2.2),
+          Math.max(0.75, (bSize.x * 1.12) / 4.4),
+          Math.max(0.75, (bSize.z * 1.28) / 2.2),
           1
         );
-        ctx.suctionMesh.position.set(finalBox.min.x + bSize.x * 0.56, 0.014, 0);
-        ctx.suctionMat.opacity = Math.min(0.95, 0.22 + groundEffect * 0.78);
+        ctx.suctionMesh.position.set(finalBox.min.x + bSize.x * 0.54, 0.014, 0);
+        ctx.suctionMat.opacity = Math.min(0.95, 0.24 + groundEffect * 0.76);
       } else {
         ctx.suctionMesh.visible = false;
       }
@@ -964,7 +617,7 @@ export const WindTunnel3D: React.FC<WindTunnel3DProps> = ({
         windSpeedMs: windSpeedRef.current,
         ambientTempC: ambientTempRef.current,
         groundEffectIntensity: groundEffect,
-        isGroundVehicle: isVeh,
+        isGroundVehicle: isGroundVeh,
       });
 
       const targetMeshes: THREE.Mesh[] = [];
@@ -974,19 +627,30 @@ export const WindTunnel3D: React.FC<WindTunnel3DProps> = ({
         }
       });
 
-      clearStreamlines();
-      const built = buildRaycastStreamlineAndVortexRibbons(
+      clearFlowVisuals();
+      const built = buildBvhRk4FlowField({
         targetMeshes,
-        finalBox,
-        pitchRef.current,
-        yawRef.current,
-        presetRef.current,
-        groundEffect
-      );
-      streamlineHolder.add(built.group);
-      ctx.ribbons = built.ribbons;
+        modelBox: finalBox,
+        pitchDeg: pitchRef.current,
+        yawDeg: yawRef.current,
+        isGroundVehicle: isGroundVeh,
+        hasWingedVortices: hasWingedVortices3D(presetRef.current),
+        groundEffect,
+        streamlineColorMode: streamlineColorRef.current,
+      });
 
-      // Distribute instanced aerodynamic streak darts across all active ribbons & vortices
+      streamlineHolder.add(built.streamlineGroup);
+      built.pressureCloud.pointsObj.visible = showPressureCloudsRef.current;
+      cloudHolder.add(built.pressureCloud.pointsObj);
+      ctx.ribbons = built.ribbons;
+      ctx.pressureCloud = built.pressureCloud;
+      setBvhTriCount(built.triangleCount);
+
+      // Update camera target smoothly to object center height
+      const targetCenterY = isGroundVeh ? 0.65 : 1.42;
+      controls.target.set(0.32, targetCenterY, 0);
+      controls.update();
+
       const rCount = Math.max(1, built.ribbons.length);
       for (let i = 0; i < ctx.streakParticles.length; i++) {
         ctx.streakParticles[i].ribbonIdx = i % rCount;
@@ -1002,21 +666,22 @@ export const WindTunnel3D: React.FC<WindTunnel3DProps> = ({
       const cd = presetMeta
         ? Math.max(
             0.05,
-            presetMeta.baseCd * 0.65 + built.estimatedCd * 0.35 + pitchPenalty + yawPenalty + groundEffect * 0.04
+            presetMeta.baseCd * 0.72 + built.estimatedCd * 0.28 + pitchPenalty + yawPenalty + groundEffect * 0.04
           )
         : built.estimatedCd;
-      const groundEffectClDelta = isVeh
-        ? -groundEffect * (presetRef.current === 'f1' ? 1.25 : 0.68)
+      const groundEffectClDelta = isGroundVeh
+        ? -groundEffect * (presetRef.current === 'f1' ? 1.25 : presetRef.current === 'lemans' ? 0.95 : 0.68)
         : 0;
       const cl = presetMeta
         ? Math.max(-3.4, Math.min(2.4, presetMeta.baseCl + Math.sin(2 * -pRad) * 1.15 + groundEffectClDelta))
         : built.estimatedCl;
-      const charLenM = presetMeta?.characteristicLengthM ?? 4.2;
+      const charLenM = presetMeta?.characteristicLengthM ?? 4.5;
+      const frontalAreaM2 = presetMeta?.frontalAreaM2 ?? built.frontalAreaM2;
 
       lastAeroMetricsRef.current = {
         cd,
         cl,
-        frontalAreaM2: built.frontalAreaM2,
+        frontalAreaM2,
         charLenM,
         groundEffect,
       };
@@ -1037,7 +702,9 @@ export const WindTunnel3D: React.FC<WindTunnel3DProps> = ({
       let nextModel: THREE.Group;
       if (source.kind === 'preset') {
         presetRef.current = source.presetId;
-        nextModel = buildPreset3DModel(source.presetId);
+        nextModel = buildPreset3DModel(source.presetId, {
+          fairingCutaway: source.fairingCutaway ?? fairingCutawayRef.current,
+        });
       } else if (source.kind === 'extruded2d') {
         presetRef.current = 'extruded2d';
         nextModel = buildExtruded2DModel(source.contour);
@@ -1052,8 +719,9 @@ export const WindTunnel3D: React.FC<WindTunnel3DProps> = ({
     };
 
     const resetCamera = () => {
-      camera.position.set(-4.35, 2.35, 4.95);
-      controls.target.set(0.35, 0.65, 0);
+      const isGroundVeh = isPresetGroundVehicle3D(presetRef.current);
+      camera.position.set(-4.55, isGroundVeh ? 2.35 : 2.65, 5.15);
+      controls.target.set(0.32, isGroundVeh ? 0.65 : 1.42, 0);
       controls.update();
     };
 
@@ -1063,6 +731,8 @@ export const WindTunnel3D: React.FC<WindTunnel3DProps> = ({
       controls,
       modelHolder,
       streamlineHolder,
+      cloudHolder,
+      roadBeltMesh,
       suctionMesh,
       suctionMat,
       roadBeltTex,
@@ -1070,6 +740,7 @@ export const WindTunnel3D: React.FC<WindTunnel3DProps> = ({
       streakParticles,
       activeModel: null,
       ribbons: [],
+      pressureCloud: null,
       intakeFrameMat,
       rebuildModel,
       rebuildStreamlinesAndTelemetry,
@@ -1086,7 +757,7 @@ export const WindTunnel3D: React.FC<WindTunnel3DProps> = ({
         nonce: extrudeSignal.nonce,
       });
     } else {
-      rebuildModel({ kind: 'preset', presetId: 'f1', label: 'Mobil F1 (Ground Effect)' });
+      rebuildModel({ kind: 'preset', presetId: 'f1', label: 'Formula 1 (Ground Effect)' });
     }
 
     if (!isSoftwareGl) {
@@ -1147,41 +818,68 @@ export const WindTunnel3D: React.FC<WindTunnel3DProps> = ({
         const speedNorm = 0.35 + (speedMs / 100) * 2.65;
         flowPhase += dt * speedNorm * 2.15;
 
-        // 1. Scroll moving rolling-road conveyor belt under vehicle proportional to windSpeedMs!
-        ctx.roadBeltTex.offset.x = (ctx.roadBeltTex.offset.x - dt * speedNorm * 1.4) % 1;
+        // 1. Scroll rolling-road belt for ground vehicles
+        if (ctx.roadBeltMesh.visible) {
+          ctx.roadBeltTex.offset.x = (ctx.roadBeltTex.offset.x - dt * speedNorm * 1.45) % 1;
+        }
 
-        // 2. Pulse glowing Venturi underbody suction subtly with flow velocity
+        // 2. Pulse Venturi underbody glow subtly
         if (ctx.suctionMesh.visible) {
           const ge = lastAeroMetricsRef.current.groundEffect;
           const pulse = 0.92 + 0.08 * Math.sin(flowPhase * 3.2);
           ctx.suctionMat.opacity = Math.min(0.95, (0.24 + ge * 0.74) * pulse);
         }
 
+        // 3. Animate Volumetric High-Pressure (Red/Orange) & Low-Pressure (Blue/Cyan) Air Clouds!
+        if (ctx.pressureCloud && ctx.pressureCloud.pointsObj.visible) {
+          const pc = ctx.pressureCloud;
+          const posAttr = pc.pointsObj.geometry.attributes.position as THREE.BufferAttribute;
+          const arr = posAttr.array as Float32Array;
+          const base = pc.basePositions;
+          const vel = pc.velocities;
+          const phs = pc.phases;
+          const cps = pc.cpValues;
+          for (let i = 0; i < pc.count; i++) {
+            const i3 = i * 3;
+            const cycle = (flowPhase * 0.42 + phs[i]) % 1.0;
+            const drift = cycle - 0.5;
+            const swirl = cps[i] < -0.25 ? Math.sin(flowPhase * 2.4 + phs[i] * 12.56) * 0.065 : 0;
+            arr[i3] = base[i3] + vel[i3] * drift * 0.55;
+            arr[i3 + 1] = base[i3 + 1] + vel[i3 + 1] * drift * 0.42 + swirl;
+            arr[i3 + 2] = base[i3 + 2] + vel[i3 + 2] * drift * 0.42 + swirl * 0.85;
+          }
+          posAttr.needsUpdate = true;
+        }
+
+        // 4. Animate flowing luminous pulses racing along every BVH+RK4 streamline ribbon!
         const ribbons = ctx.ribbons;
-        const isThermalMode = surfaceModeRef.current === 'thermal';
+        const activeFlowColor =
+          surfaceModeRef.current === 'thermal' ? 'thermal' : streamlineColorRef.current;
         const heatFactor = Math.min(1, 0.25 + Math.pow(speedMs / 100, 1.45) * 0.85);
 
-        // 3. Animate high-contrast glowing flowing dashed pulses racing along every 3D ribbon & vortex!
         for (let rIdx = 0; rIdx < ribbons.length; rIdx++) {
           const rb = ribbons[rIdx];
           const colAttr = rb.mesh.geometry.attributes.color as THREE.BufferAttribute;
           const arr = colAttr.array as Float32Array;
           const segs = rb.segments;
           const baseNorm = rb.baseSpeedNorm;
+          const baseCp = rb.basePressureCp;
           const baseTherm = rb.baseThermalNorm;
           const ph = flowPhase + rb.phaseOffset * 6.2831;
-          const freq = rb.isVortexRibbon ? 28.0 : 24.0;
+          const freq = rb.isVortexRibbon ? 28.0 : 25.0;
           const waveSpeed = rb.isVortexRibbon ? 4.4 : 5.2;
 
           for (let s = 0; s < segs; s++) {
             const u = s / (segs - 1);
-            // Sharp luminous dash packet traveling along +X so flow motion is unmistakable!
             const rawSin = 0.5 + 0.5 * Math.sin(u * freq - ph * waveSpeed);
-            const dashPulse = 0.22 + 1.05 * Math.pow(rawSin, 2.4);
+            const dashPulse = 0.26 + 1.02 * Math.pow(rawSin, 2.3);
 
-            const rgb = isThermalMode
-              ? sampleCfdThermalRgb(Math.min(1, baseTherm[s] * heatFactor + 0.06))
-              : sampleCfdVelocityRgb(baseNorm[s]);
+            const rgb =
+              activeFlowColor === 'thermal'
+                ? sampleCfdThermalRgb(Math.min(1, baseTherm[s] * heatFactor + 0.06))
+                : activeFlowColor === 'pressure'
+                ? sampleCfdPressureRgb(baseCp[s])
+                : sampleCfdVelocityRgb(baseNorm[s]);
 
             const cr = Math.min(1, (rgb.r / 255) * dashPulse);
             const cg = Math.min(1, (rgb.g / 255) * dashPulse);
@@ -1198,7 +896,7 @@ export const WindTunnel3D: React.FC<WindTunnel3DProps> = ({
           colAttr.needsUpdate = true;
         }
 
-        // 4. Advance 240 Fast-Moving Luminous 3D Particle Streak Darts along exact raycasted trajectories!
+        // 5. Advance 280 Fast-Moving Luminous Streak Darts along RK4 streamlines
         if (ribbons.length > 0) {
           const particles = ctx.streakParticles;
           for (let i = 0; i < particles.length; i++) {
@@ -1209,7 +907,6 @@ export const WindTunnel3D: React.FC<WindTunnel3DProps> = ({
 
             const exactIdx = sp.t * maxIdx;
             const i0 = Math.min(maxIdx - 1, Math.floor(exactIdx));
-            const frac = exactIdx - i0;
             const localSpd = 0.35 + rb.baseSpeedNorm[i0] * 1.35;
 
             sp.t += dt * speedNorm * 0.42 * localSpd * sp.speedMul;
@@ -1231,9 +928,12 @@ export const WindTunnel3D: React.FC<WindTunnel3DProps> = ({
             _mat4.compose(_posA, _quat, _scale);
             ctx.streakMesh.setMatrixAt(i, _mat4);
 
-            const rgb = isThermalMode
-              ? sampleCfdThermalRgb(Math.min(1, rb.baseThermalNorm[pIdx] * heatFactor + 0.12))
-              : sampleCfdVelocityRgb(Math.min(1, rb.baseSpeedNorm[pIdx] + 0.08));
+            const rgb =
+              activeFlowColor === 'thermal'
+                ? sampleCfdThermalRgb(Math.min(1, rb.baseThermalNorm[pIdx] * heatFactor + 0.12))
+                : activeFlowColor === 'pressure'
+                ? sampleCfdPressureRgb(rb.basePressureCp[pIdx])
+                : sampleCfdVelocityRgb(Math.min(1, rb.baseSpeedNorm[pIdx] + 0.08));
             _col.setRGB(rgb.r / 255, rgb.g / 255, rgb.b / 255);
             ctx.streakMesh.setColorAt(i, _col);
           }
@@ -1263,7 +963,7 @@ export const WindTunnel3D: React.FC<WindTunnel3DProps> = ({
       window.clearTimeout(frameId);
       ro.disconnect();
       controls.dispose();
-      clearStreamlines();
+      clearFlowVisuals();
       if (sceneCtxRef.current?.activeModel) {
         disposeObject3D(sceneCtxRef.current.activeModel);
       }
@@ -1284,7 +984,7 @@ export const WindTunnel3D: React.FC<WindTunnel3DProps> = ({
     if (!extrudeSignal || extrudeSignal.contour.length < 3 || !sceneCtxRef.current) return;
     setActivePreset('extruded2d');
     setModelLabel(`Extrude 3D: ${extrudeSignal.label}`);
-    setUploadNotice(`Bentuk 2D "${extrudeSignal.label}" berhasil di-extrude ke mesh 3D solid.`);
+    setUploadNotice(`Bentuk 2D "${extrudeSignal.label}" berhasil di-extrude & diindeks ke MeshBVH 3D.`);
     sceneCtxRef.current.rebuildModel({
       kind: 'extruded2d',
       contour: extrudeSignal.contour,
@@ -1293,7 +993,7 @@ export const WindTunnel3D: React.FC<WindTunnel3DProps> = ({
     });
   }, [extrudeSignal]);
 
-  // Recompute raycasted 3D streamlines, Ground Effect suction, and Surface Map on changes
+  // Recompute BVH+RK4 streamlines, Ground Effect, and Surface Map on attitude/ride-height/mode change
   useEffect(() => {
     pitchRef.current = pitchDeg;
     yawRef.current = yawDeg;
@@ -1301,6 +1001,19 @@ export const WindTunnel3D: React.FC<WindTunnel3DProps> = ({
     surfaceModeRef.current = surfaceMapMode;
     sceneCtxRef.current?.rebuildStreamlinesAndTelemetry();
   }, [pitchDeg, yawDeg, rideHeightMm, surfaceMapMode]);
+
+  // Rebuild SpaceX rocket fairing immediately when toggling cutaway
+  useEffect(() => {
+    fairingCutawayRef.current = fairingCutaway;
+    if (activePreset === 'spacex' && sceneCtxRef.current) {
+      sceneCtxRef.current.rebuildModel({
+        kind: 'preset',
+        presetId: 'spacex',
+        label: 'SpaceX Rocket & Payload',
+        fairingCutaway,
+      });
+    }
+  }, [fairingCutaway, activePreset]);
 
   const handleSelectPreset3D = useCallback((presetId: Preset3DId) => {
     const meta = PRESET_3D_LIST.find((p) => p.id === presetId);
@@ -1310,7 +1023,12 @@ export const WindTunnel3D: React.FC<WindTunnel3DProps> = ({
     setPitchDeg(0);
     setYawDeg(0);
     setUploadNotice(null);
-    sceneCtxRef.current?.rebuildModel({ kind: 'preset', presetId, label });
+    sceneCtxRef.current?.rebuildModel({
+      kind: 'preset',
+      presetId,
+      label,
+      fairingCutaway: fairingCutawayRef.current,
+    });
   }, []);
 
   const handleExtrudeLatest2D = useCallback(() => {
@@ -1322,7 +1040,7 @@ export const WindTunnel3D: React.FC<WindTunnel3DProps> = ({
     setModelLabel(`Extrude 3D: ${latest2DLabel}`);
     setPitchDeg(0);
     setYawDeg(0);
-    setUploadNotice(`Berhasil meng-extrude bentuk 2D "${latest2DLabel}" ke dalam terowongan 3D.`);
+    setUploadNotice(`Berhasil meng-extrude "${latest2DLabel}" dengan MeshBVH + RK4 3D.`);
     sceneCtxRef.current?.rebuildModel({
       kind: 'extruded2d',
       contour: latest2DContour,
@@ -1345,7 +1063,7 @@ export const WindTunnel3D: React.FC<WindTunnel3DProps> = ({
       setModelLabel(`Model 3D: ${cleanName}`);
       setPitchDeg(0);
       setYawDeg(0);
-      setUploadNotice(`Model "${cleanName}" otomatis diskalakan & siap diuji di aliran 3D.`);
+      setUploadNotice(`Model "${cleanName}" otomatis diindeks ke MeshBVH untuk pembungkusan aliran RK4.`);
       sceneCtxRef.current?.rebuildModel({
         kind: 'uploaded',
         group: loadedGroup,
@@ -1364,23 +1082,23 @@ export const WindTunnel3D: React.FC<WindTunnel3DProps> = ({
     legendOverride ??
     (surfaceMapMode === 'thermal'
       ? 'thermal'
-      : surfaceMapMode === 'pressure'
+      : streamlineColorMode === 'pressure' || surfaceMapMode === 'pressure'
       ? 'pressure'
       : 'velocity');
 
-  const isGroundVehicle = isVehiclePreset3D(activePreset);
+  const isGroundVehicle = isPresetGroundVehicle3D(activePreset);
 
   return (
     <div className="space-y-4">
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-stretch">
-        {/* Left 8 Cols: Live Three.js 3D Wind Tunnel + Left Vertical Legend + Live Telemetry */}
+        {/* Left 8 Cols: Live Three.js 3D Wind Tunnel + Left Legend + Live Telemetry */}
         <div className="lg:col-span-8 flex flex-col gap-3 min-w-0">
           {/* 3D WebGL Viewport (zero backdrop-filter over WebGL canvas) */}
-          <div className="relative rounded-xl overflow-hidden border border-white/15 bg-[#060A14] h-[420px] sm:h-[490px]">
+          <div className="relative rounded-xl overflow-hidden border border-white/15 bg-[#060A14] h-[440px] sm:h-[510px]">
             <div
               ref={mountRef}
               className="w-full h-full"
-              aria-label="Viewport 3D WebGL Wind Tunnel interaktif"
+              aria-label="Viewport 3D WebGL Wind Tunnel interaktif dengan MeshBVH dan RK4"
             />
 
             {/* Left Vertical Dynamic CFD Legend Bar with Quick Scale Toggle */}
@@ -1414,7 +1132,7 @@ export const WindTunnel3D: React.FC<WindTunnel3DProps> = ({
                       : 'text-slate-400 hover:text-white'
                   }`}
                 >
-                  kPa
+                  Cp/kPa
                 </button>
                 <button
                   type="button"
@@ -1430,15 +1148,19 @@ export const WindTunnel3D: React.FC<WindTunnel3DProps> = ({
               </div>
             </div>
 
-            {/* Top-Right Compact Model & Orbit Hint */}
+            {/* Top-Right Compact Model, BVH Mesh Info & Orbit Hint */}
             <div className="pointer-events-none absolute top-2.5 right-2.5 z-10 rounded-lg bg-[#070B16]/92 border border-white/15 px-3 py-1.5 text-[11px] font-mono text-[#E2E8F0] flex items-center gap-2">
               <span className="font-bold text-[#FBBF24] truncate max-w-[200px]">{modelLabel}</span>
               <span aria-hidden="true" className="text-slate-500">·</span>
-              <span className="text-[#94A3B8] hidden sm:inline">Drag: Orbit · Scroll: Zoom</span>
+              <span className="text-[#7DD3FC] hidden sm:inline">
+                BVH+RK4 ({bvhTriCount.toLocaleString('id-ID')} tri)
+              </span>
+              <span aria-hidden="true" className="text-slate-500 hidden md:inline">·</span>
+              <span className="text-[#94A3B8] hidden md:inline">Orbit · Zoom</span>
             </div>
 
-            {/* Bottom-Right Ground Effect & Pressure Readout */}
-            {isGroundVehicle && (
+            {/* Bottom-Right Ground Effect OR Free-Air Flight Readout */}
+            {isGroundVehicle ? (
               <div className="pointer-events-none absolute bottom-2.5 right-2.5 z-10 rounded-lg bg-[#070B16]/92 border border-blue-400/40 px-2.5 py-1 text-[10px] font-mono text-[#93C5FD] flex items-center gap-2 tabular-nums">
                 <span>Kolong {rideHeightMm} mm</span>
                 <span aria-hidden="true" className="text-slate-500">·</span>
@@ -1446,12 +1168,16 @@ export const WindTunnel3D: React.FC<WindTunnel3DProps> = ({
                 <span aria-hidden="true" className="text-slate-500">·</span>
                 <span className="text-[#38BDF8] font-bold">+{telemetry.groundEffectBoostPct}% Downforce</span>
               </div>
+            ) : (
+              <div className="pointer-events-none absolute bottom-2.5 right-2.5 z-10 rounded-lg bg-[#070B16]/92 border border-cyan-400/35 px-2.5 py-1 text-[10px] font-mono text-[#7DD3FC] flex items-center gap-2">
+                <span>Uji Aliran Udara Bebas (Melayang Tanpa Penyangga)</span>
+              </div>
             )}
 
             {isLoadingModel && (
               <div className="absolute inset-0 z-20 bg-[#060A14]/85 flex items-center justify-center gap-2.5 text-xs font-mono text-[#7DD3FC]">
                 <Loader2 className="w-5 h-5 animate-spin" />
-                <span>Memuat &amp; menyusun raycast permukaan model 3D...</span>
+                <span>Membangun struktur MeshBVH &amp; integrasi RK4 3D...</span>
               </div>
             )}
           </div>
@@ -1522,17 +1248,17 @@ export const WindTunnel3D: React.FC<WindTunnel3DProps> = ({
           </div>
         </div>
 
-        {/* Right 4 Cols: 3D Presets, Surface Heatmap Mode, Ground Effect, Air Temp & Upload */}
-        <div className="lg:col-span-4 rounded-xl bg-slate-900/70 border border-white/10 p-4 flex flex-col justify-between gap-3.5">
-          <div className="space-y-3.5">
-            {/* 5 Preset 3D Models */}
+        {/* Right 4 Cols: 8 Realistic 3D Presets, Pressure Air Clouds, Fairing Cutaway, Sliders & Upload */}
+        <div className="lg:col-span-4 rounded-xl bg-slate-900/70 border border-white/10 p-4 flex flex-col justify-between gap-3">
+          <div className="space-y-3">
+            {/* 8 Vehicle & Aerospace 3D Presets */}
             <div className="space-y-1.5">
               <div className="flex items-center justify-between text-xs font-semibold text-[#F4F1EA]">
                 <span className="inline-flex items-center gap-1.5">
                   <Box className="w-3.5 h-3.5 text-[#F59E0B]" />
-                  Preset 3D Kendaraan &amp; Objek
+                  8 Preset Kendaraan &amp; Dirgantara 3D
                 </span>
-                <span className="font-mono text-[10px] text-[#94A3B8]">5 Model</span>
+                <span className="font-mono text-[10px] text-[#94A3B8]">8 Model</span>
               </div>
               <div className="grid grid-cols-2 gap-1.5">
                 {PRESET_3D_LIST.map((preset) => {
@@ -1549,18 +1275,56 @@ export const WindTunnel3D: React.FC<WindTunnel3DProps> = ({
                       }`}
                     >
                       <div className="truncate">{preset.shortLabel}</div>
+                      <div className="text-[9.5px] font-mono text-[#94A3B8] truncate">
+                        {preset.isGroundVehicle ? 'Ground Effect' : 'Melayang · Udara'}
+                      </div>
                     </button>
                   );
                 })}
               </div>
+
+              {/* SpaceX Payload Fairing Cutaway Toggle */}
+              {activePreset === 'spacex' && (
+                <button
+                  type="button"
+                  onClick={() => setFairingCutaway((v) => !v)}
+                  className={`w-full mt-1 px-3 py-1.5 rounded-lg border text-xs font-bold flex items-center justify-between cursor-pointer transition-colors ${
+                    fairingCutaway
+                      ? 'bg-cyan-500/20 border-cyan-400/75 text-cyan-100'
+                      : 'bg-slate-950/75 border-white/15 text-[#CBD5E1] hover:text-white'
+                  }`}
+                >
+                  <span className="inline-flex items-center gap-1.5">
+                    <Eye className="w-3.5 h-3.5 text-cyan-300" />
+                    Cutaway Payload Fairing (Satelit)
+                  </span>
+                  <span className="font-mono text-[10px]">
+                    {fairingCutaway ? 'TERBUKA' : 'TERTUTUP'}
+                  </span>
+                </button>
+              )}
             </div>
 
-            {/* Surface Heatmap Mode Switcher (Pressure Cp ON by default | Thermal | Studio) */}
-            <div className="space-y-1.5 pt-2 border-t border-white/10">
-              <div className="text-xs font-semibold text-[#F4F1EA] inline-flex items-center gap-1.5">
-                <Flame className="w-3.5 h-3.5 text-[#FB7185]" />
-                Surface CFD Heatmap
+            {/* Volumetric High/Low Pressure Air Visualization + Surface Map & Streamline Coloring */}
+            <div className="space-y-2 pt-2 border-t border-white/10">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-semibold text-[#F4F1EA] inline-flex items-center gap-1.5">
+                  <Flame className="w-3.5 h-3.5 text-[#FB7185]" />
+                  Visualisasi Tekanan &amp; Aliran 3D
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setShowPressureClouds((v) => !v)}
+                  className={`px-2 py-0.5 rounded text-[10px] font-mono font-bold cursor-pointer border transition-colors whitespace-nowrap ${
+                    showPressureClouds
+                      ? 'bg-blue-600/30 border-blue-400/75 text-blue-100'
+                      : 'bg-slate-950/70 border-white/12 text-slate-400'
+                  }`}
+                >
+                  {showPressureClouds ? 'Awan Tekanan: ON' : 'Awan Tekanan: OFF'}
+                </button>
               </div>
+
               <div className="grid grid-cols-3 gap-1.5">
                 <button
                   type="button"
@@ -1574,7 +1338,7 @@ export const WindTunnel3D: React.FC<WindTunnel3DProps> = ({
                       : 'bg-slate-950/70 border-white/10 text-[#94A3B8] hover:text-white'
                   }`}
                 >
-                  Pressure (Cp)
+                  Surface Cp
                 </button>
                 <button
                   type="button"
@@ -1588,7 +1352,7 @@ export const WindTunnel3D: React.FC<WindTunnel3DProps> = ({
                       : 'bg-slate-950/70 border-white/10 text-[#94A3B8] hover:text-white'
                   }`}
                 >
-                  Suhu / Thermal
+                  Thermal °C
                 </button>
                 <button
                   type="button"
@@ -1605,6 +1369,43 @@ export const WindTunnel3D: React.FC<WindTunnel3DProps> = ({
                   Studio PBR
                 </button>
               </div>
+
+              <div className="flex items-center justify-between gap-2 text-[11px]">
+                <span className="text-[#94A3B8] inline-flex items-center gap-1 whitespace-nowrap">
+                  <Wind className="w-3 h-3 text-[#38BDF8]" />
+                  Warna Pita RK4
+                </span>
+                <div className="inline-flex rounded-lg bg-slate-950/85 border border-white/12 p-0.5 text-[10px] font-mono">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setStreamlineColorMode('velocity');
+                      setLegendOverride('velocity');
+                    }}
+                    className={`px-2 py-0.5 rounded cursor-pointer ${
+                      streamlineColorMode === 'velocity'
+                        ? 'bg-[#2563EB] text-white font-bold'
+                        : 'text-slate-400 hover:text-white'
+                    }`}
+                  >
+                    Velocity
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setStreamlineColorMode('pressure');
+                      setLegendOverride('pressure');
+                    }}
+                    className={`px-2 py-0.5 rounded cursor-pointer ${
+                      streamlineColorMode === 'pressure'
+                        ? 'bg-rose-600 text-white font-bold'
+                        : 'text-slate-400 hover:text-white'
+                    }`}
+                  >
+                    Pressure Cp
+                  </button>
+                </div>
+              </div>
             </div>
 
             {/* Custom 3D Input Methods: Extrude from 2D + Upload .glb/.gltf/.obj/.stl */}
@@ -1612,7 +1413,7 @@ export const WindTunnel3D: React.FC<WindTunnel3DProps> = ({
               <button
                 type="button"
                 onClick={handleExtrudeLatest2D}
-                className={`px-2.5 py-2 rounded-lg border text-[11px] font-bold flex items-center justify-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap ${
+                className={`px-2.5 py-1.5 rounded-lg border text-[11px] font-bold flex items-center justify-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap ${
                   activePreset === 'extruded2d'
                     ? 'bg-[#F59E0B] border-[#FBBF24] text-slate-950'
                     : 'bg-slate-950/80 hover:bg-slate-800 border-amber-400/40 text-[#FDE68A]'
@@ -1632,19 +1433,19 @@ export const WindTunnel3D: React.FC<WindTunnel3DProps> = ({
               <button
                 type="button"
                 onClick={() => fileInputRef.current?.click()}
-                className={`px-2.5 py-2 rounded-lg border text-[11px] font-semibold flex items-center justify-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap ${
+                className={`px-2.5 py-1.5 rounded-lg border text-[11px] font-semibold flex items-center justify-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap ${
                   activePreset === 'uploaded'
                     ? 'bg-[#2563EB]/30 border-[#38BDF8] text-white'
                     : 'bg-slate-950/80 hover:bg-slate-800 border-white/15 text-[#E2E8F0]'
                 }`}
               >
                 <Upload className="w-3.5 h-3.5 text-[#38BDF8] shrink-0" />
-                <span>Upload 3D</span>
+                <span>Upload GLB/OBJ/STL</span>
               </button>
             </div>
 
             {/* Wind Speed, Ground Effect Ride Height, Air Temperature, Pitch & Yaw */}
-            <div className="space-y-2.5 pt-2 border-t border-white/10">
+            <div className="space-y-2 pt-2 border-t border-white/10">
               <div className="space-y-1">
                 <div className="flex items-center justify-between text-xs">
                   <span className="inline-flex items-center gap-1.5 font-semibold text-[#F4F1EA]">
@@ -1667,7 +1468,6 @@ export const WindTunnel3D: React.FC<WindTunnel3DProps> = ({
                 />
               </div>
 
-              {/* Interactive Ground Effect / Ride Height Control */}
               <div className="space-y-1">
                 <div className="flex items-center justify-between text-xs">
                   <span className="inline-flex items-center gap-1.5 font-semibold text-[#F4F1EA]">
@@ -1675,7 +1475,7 @@ export const WindTunnel3D: React.FC<WindTunnel3DProps> = ({
                     Tinggi Kolong / Ground Effect
                   </span>
                   <span className="font-mono font-bold text-[#93C5FD] tabular-nums">
-                    {rideHeightMm} mm
+                    {isGroundVehicle ? `${rideHeightMm} mm` : 'Udara Bebas'}
                   </span>
                 </div>
                 <input
@@ -1691,14 +1491,8 @@ export const WindTunnel3D: React.FC<WindTunnel3DProps> = ({
                     isGroundVehicle ? 'cursor-pointer' : 'opacity-40 cursor-not-allowed'
                   }`}
                 />
-                <div className="flex justify-between text-[10px] font-mono text-[#64748B]">
-                  <span>15 mm (Hisap Max)</span>
-                  <span>{isGroundVehicle ? `Venturi +${telemetry.groundEffectBoostPct}%` : 'Pilih Mobil'}</span>
-                  <span>120 mm</span>
-                </div>
               </div>
 
-              {/* Ambient Air Temperature Slider (-20°C to +60°C) */}
               <div className="space-y-1">
                 <div className="flex items-center justify-between text-xs">
                   <span className="inline-flex items-center gap-1.5 font-semibold text-[#F4F1EA]">
@@ -1770,7 +1564,7 @@ export const WindTunnel3D: React.FC<WindTunnel3DProps> = ({
           </div>
 
           {/* Playback & Camera Controls */}
-          <div className="grid grid-cols-2 gap-2 pt-2.5 border-t border-white/10">
+          <div className="grid grid-cols-2 gap-2 pt-2 border-t border-white/10">
             <button
               type="button"
               onClick={() => setIsRunning((v) => !v)}

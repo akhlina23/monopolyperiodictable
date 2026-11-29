@@ -6,12 +6,14 @@ import {
 } from './cfdColorMap';
 
 export type Preset2DId =
-  | 'sedan'
   | 'f1'
-  | 'suv'
-  | 'naca2412'
-  | 'rocket'
-  | 'cylinder';
+  | 'f22'
+  | 'civic'
+  | 'nascar'
+  | 'corvette'
+  | 'lemans'
+  | 'missile'
+  | 'spacex';
 
 export type VisualLayer2D = 'streamlines' | 'pressure' | 'thermal' | 'smoke' | 'vorticity';
 
@@ -19,7 +21,9 @@ export interface Preset2DMeta {
   id: Preset2DId;
   label: string;
   shortLabel: string;
+  category: 'ground' | 'aerospace';
   characteristicLengthM: number;
+  frontalAreaM2: number;
   referenceCd: number;
   referenceCl: number;
   isGroundVehicle: boolean;
@@ -28,76 +32,123 @@ export interface Preset2DMeta {
 
 export const PRESET_2D_LIST: Preset2DMeta[] = [
   {
-    id: 'sedan',
-    label: 'Sedan Sport',
-    shortLabel: 'Sedan',
-    characteristicLengthM: 4.5,
-    referenceCd: 0.28,
-    referenceCl: -0.14,
-    isGroundVehicle: true,
-    description:
-      'Profil fastback rendah dengan saluran Venturi bawah bodi (Ground Effect) dan aliran atap mulus.',
-  },
-  {
     id: 'f1',
-    label: 'Mobil F1',
-    shortLabel: 'Mobil F1',
-    characteristicLengthM: 5.1,
+    label: 'Formula 1 (Ground Effect)',
+    shortLabel: 'Formula 1',
+    category: 'ground',
+    characteristicLengthM: 5.5,
+    frontalAreaM2: 1.52,
     referenceCd: 0.78,
-    referenceCl: -1.95,
+    referenceCl: -2.25,
     isGroundVehicle: true,
     description:
-      'Sayap depan/belakang + lantai Venturi Ground Effect menyedot mobil ke aspal dengan tekanan hisap biru kuat.',
+      'Profil ultra-rendah & panjang (~4.8:1) dengan sayap depan multi-elemen, Halo kokpit, sirip hiu, diffuser & hisapan Venturi kolong kuat.',
   },
   {
-    id: 'suv',
-    label: 'SUV / Truk',
-    shortLabel: 'SUV/Truk',
-    characteristicLengthM: 5.4,
-    referenceCd: 0.62,
-    referenceCl: 0.05,
-    isGroundVehicle: true,
-    description:
-      'Bodi tegak berpenampang besar menimbulkan stagnasi merah kuat di depan dan pusaran wake lebar di buritan.',
-  },
-  {
-    id: 'naca2412',
-    label: 'Sayap NACA 2412',
-    shortLabel: 'NACA 2412',
-    characteristicLengthM: 2.0,
-    referenceCd: 0.045,
-    referenceCl: 0.58,
+    id: 'f22',
+    label: 'Lockheed Martin F-22 Raptor',
+    shortLabel: 'F-22 Raptor',
+    category: 'aerospace',
+    characteristicLengthM: 18.9,
+    frontalAreaM2: 4.1,
+    referenceCd: 0.085,
+    referenceCl: 0.56,
     isGroundVehicle: false,
     description:
-      'Airfoil camber 2% klasik dengan akselerasi punggung atas (tekanan rendah biru) menghasilkan gaya angkat.',
+      'Jet tempur siluman berhidung tajam, kanopi gelembung, sirip ekor miring ganda, dan nosel thrust-vectoring (melayang bebas di udara).',
   },
   {
-    id: 'rocket',
-    label: 'Roket',
-    shortLabel: 'Roket',
-    characteristicLengthM: 6.0,
-    referenceCd: 0.22,
+    id: 'civic',
+    label: 'Honda Civic (Sedan)',
+    shortLabel: 'Honda Civic',
+    category: 'ground',
+    characteristicLengthM: 4.67,
+    frontalAreaM2: 2.18,
+    referenceCd: 0.27,
+    referenceCl: -0.05,
+    isGroundVehicle: true,
+    description:
+      'Sedan fastback modern dengan kap mesin landai, kaca depan aerodinamis, garis atap halus, dan dek bagasi bersih.',
+  },
+  {
+    id: 'nascar',
+    label: 'NASCAR Camaro ZL1 (Gen 7)',
+    shortLabel: 'NASCAR ZL1',
+    category: 'ground',
+    characteristicLengthM: 4.91,
+    frontalAreaM2: 2.14,
+    referenceCd: 0.34,
+    referenceCl: -0.68,
+    isGroundVehicle: true,
+    description:
+      'Mobil balap stock Next Gen rendah dengan splitter depan, ventilasi kap mesin, spoiler belakang datar, dan diffuser kolong.',
+  },
+  {
+    id: 'corvette',
+    label: 'Corvette C8.R GT3',
+    shortLabel: 'Corvette C8.R',
+    category: 'ground',
+    characteristicLengthM: 4.63,
+    frontalAreaM2: 2.02,
+    referenceCd: 0.46,
+    referenceCl: -1.35,
+    isGroundVehicle: true,
+    description:
+      'Widebody mid-engine rendah dengan splitter depan agresif, kabin maju, dek belakang datar, dan sayap GT3 swan-neck tinggi.',
+  },
+  {
+    id: 'lemans',
+    label: 'Le Mans Hypercar (LMH)',
+    shortLabel: 'Le Mans LMH',
+    category: 'ground',
+    characteristicLengthM: 5.0,
+    frontalAreaM2: 1.72,
+    referenceCd: 0.36,
+    referenceCl: -1.62,
+    isGroundVehicle: true,
+    description:
+      'Prototipe ketahanan berkanopi ramping, fender roda melengkung tinggi, sirip dorsal panjang, dan sayap belakang lebar penuh.',
+  },
+  {
+    id: 'missile',
+    label: 'Tactical / Hypersonic Missile',
+    shortLabel: 'Rudal Hipersonik',
+    category: 'aerospace',
+    characteristicLengthM: 6.4,
+    frontalAreaM2: 0.24,
+    referenceCd: 0.16,
+    referenceCl: 0.04,
+    isGroundVehicle: false,
+    description:
+      'Hidung ogive ramping pembelah aliran kecepatan tinggi, badan silinder panjang, strake tengah & sirip kendali ekor tanpa penyangga.',
+  },
+  {
+    id: 'spacex',
+    label: 'SpaceX Rocket & Payload',
+    shortLabel: 'SpaceX Rocket',
+    category: 'aerospace',
+    characteristicLengthM: 70.0,
+    frontalAreaM2: 10.75,
+    referenceCd: 0.21,
     referenceCl: 0.0,
     isGroundVehicle: false,
     description:
-      'Hidung ogive lancip membelah aliran berkecepatan tinggi dengan pemanasan stagnasi terkonsentrasi di ujung.',
-  },
-  {
-    id: 'cylinder',
-    label: 'Silinder (Vortex Street)',
-    shortLabel: 'Silinder',
-    characteristicLengthM: 1.4,
-    referenceCd: 1.05,
-    referenceCl: 0.0,
-    isGroundVehicle: false,
-    description:
-      'Benda tumpul klasik yang memicu pelepasan pusaran bergantian Kármán Vortex Street di belakangnya.',
+      'Booster Falcon 9 / Starship dengan fairing ogive, sirip grid titanium, kaki pendarat lipat, dan opsi cutaway satelit internal.',
   },
 ];
 
 export interface Point2D {
   x: number;
   y: number;
+}
+
+export interface PresetVectorGraphics2D {
+  bodyPolygons: Point2D[][];
+  accentPolygons: Point2D[][];
+  wheels: Array<{ x: number; y: number; r: number }>;
+  pivot: Point2D;
+  shiftY: number;
+  pitchDeg: number;
 }
 
 export interface StreamParticle {
@@ -143,9 +194,16 @@ export class WindTunnel2DSolver {
   pitchDeg = 0;
   rideHeightMm = 35; // 15mm (ultra-low ground effect) .. 120mm (high clearance)
   ambientTempC = 20;
-  activePreset: Preset2DId | 'custom' | 'image' = 'sedan';
-  characteristicLengthM = 4.5;
+  activePreset: Preset2DId | 'custom' | 'image' = 'f1';
+  characteristicLengthM = 5.5;
   timeSec = 0;
+
+  // Crisp vector silhouettes for the 8 presets (rendered anti-aliased on top of fluid grid)
+  private baseBodyPolygons: Point2D[][] = [];
+  private baseAccentPolygons: Point2D[][] = [];
+  private baseWheels: Array<{ x: number; y: number; r: number }> = [];
+  private lastTransformPivot: Point2D = { x: 64, y: 48 };
+  private lastShiftY = 0;
 
   // Cached active obstacle bounds for fast Ground Effect & Thermal boundary calculations
   obsMinX = 40;
@@ -178,7 +236,7 @@ export class WindTunnel2DSolver {
     this.solid = new Uint8Array(this.size);
 
     this.initParticles(320);
-    this.loadPreset('sedan');
+    this.loadPreset('f1');
     this.resetFlow();
   }
 
@@ -197,10 +255,58 @@ export class WindTunnel2DSolver {
   getGroundEffectFactor(): number {
     if (!this.isGroundVehicleActive()) return 0;
     const clamped = Math.max(15, Math.min(120, this.rideHeightMm));
-    // Inverse-square Venturi proximity response
     const norm = (120 - clamped) / (120 - 15);
-    const presetScale = this.activePreset === 'f1' ? 1.0 : this.activePreset === 'sedan' ? 0.72 : 0.35;
+    const scaleByPreset: Record<Preset2DId, number> = {
+      f1: 1.0,
+      lemans: 0.92,
+      corvette: 0.85,
+      nascar: 0.76,
+      civic: 0.52,
+      f22: 0,
+      missile: 0,
+      spacex: 0,
+    };
+    const presetScale =
+      this.activePreset !== 'custom' && this.activePreset !== 'image'
+        ? scaleByPreset[this.activePreset]
+        : 0;
     return Math.pow(norm, 1.35) * presetScale;
+  }
+
+  /**
+   * Returns transformed crisp vector geometry for active preset silhouettes, or null for freehand/image shapes.
+   */
+  getTransformedPresetGraphics(): PresetVectorGraphics2D | null {
+    if (this.activePreset === 'custom' || this.activePreset === 'image' || this.baseBodyPolygons.length === 0) {
+      return null;
+    }
+    const { x: cx, y: cy } = this.lastTransformPivot;
+    const shiftY = this.lastShiftY;
+    const rad = (-this.pitchDeg * Math.PI) / 180;
+    const cosA = Math.cos(rad);
+    const sinA = Math.sin(rad);
+
+    const xform = (pt: Point2D): Point2D => {
+      const dx = pt.x - cx;
+      const dy = pt.y - cy;
+      // Forward rotation matching inverse sampling in rebuildTransformedSolid
+      return {
+        x: cx + dx * cosA - dy * sinA,
+        y: cy + dx * sinA + dy * cosA + shiftY,
+      };
+    };
+
+    return {
+      bodyPolygons: this.baseBodyPolygons.map((poly) => poly.map(xform)),
+      accentPolygons: this.baseAccentPolygons.map((poly) => poly.map(xform)),
+      wheels: this.baseWheels.map((w) => {
+        const c = xform({ x: w.x, y: w.y });
+        return { x: c.x, y: c.y, r: w.r };
+      }),
+      pivot: { x: cx, y: cy + shiftY },
+      shiftY,
+      pitchDeg: this.pitchDeg,
+    };
   }
 
   private initParticles(count: number): void {
@@ -284,6 +390,9 @@ export class WindTunnel2DSolver {
   clearObstacles(): void {
     this.baseSolid.fill(0);
     this.solid.fill(0);
+    this.baseBodyPolygons = [];
+    this.baseAccentPolygons = [];
+    this.baseWheels = [];
     this.pitchDeg = 0;
     this.activePreset = 'custom';
     this.characteristicLengthM = 3.2;
@@ -332,13 +441,6 @@ export class WindTunnel2DSolver {
       }
     }
 
-    if (Math.abs(this.pitchDeg) < 0.05 && shiftY === 0) {
-      this.solid.set(this.baseSolid);
-      this.clearSolidVelocities();
-      this.updateSolidBounds();
-      return;
-    }
-
     let sumX = 0;
     let sumY = 0;
     let count = 0;
@@ -353,12 +455,23 @@ export class WindTunnel2DSolver {
     }
     if (count === 0) {
       this.solid.fill(0);
+      this.lastShiftY = 0;
       this.updateSolidBounds();
       return;
     }
 
     const cx = sumX / count;
     const cy = sumY / count;
+    this.lastTransformPivot = { x: cx, y: cy };
+    this.lastShiftY = shiftY;
+
+    if (Math.abs(this.pitchDeg) < 0.05 && shiftY === 0) {
+      this.solid.set(this.baseSolid);
+      this.clearSolidVelocities();
+      this.updateSolidBounds();
+      return;
+    }
+
     const rad = (-this.pitchDeg * Math.PI) / 180;
     const cosA = Math.cos(rad);
     const sinA = Math.sin(rad);
@@ -484,141 +597,343 @@ export class WindTunnel2DSolver {
 
   loadPreset(presetId: Preset2DId): void {
     this.baseSolid.fill(0);
+    this.baseBodyPolygons = [];
+    this.baseAccentPolygons = [];
+    this.baseWheels = [];
     this.pitchDeg = 0;
     this.activePreset = presetId;
     const meta = PRESET_2D_LIST.find((p) => p.id === presetId);
-    this.characteristicLengthM = meta?.characteristicLengthM ?? 4.0;
+    this.characteristicLengthM = meta?.characteristicLengthM ?? 4.8;
 
-    const cx = this.nx * 0.34;
-    const cy = this.ny * 0.54;
+    const cx = this.nx * 0.35;
+    const groundCy = this.ny * 0.62;
+    const airCy = this.ny * 0.48;
 
-    if (presetId === 'sedan') {
-      // Sleek fastback sports sedan with sculpted underbody diffuser
-      const pts: Point2D[] = [
-        { x: cx - 26, y: cy + 8 },
-        { x: cx - 28, y: cy + 4 },
-        { x: cx - 25, y: cy + 0 },
-        { x: cx - 14, y: cy - 3 },
-        { x: cx - 5, y: cy - 11 },
-        { x: cx + 7, y: cy - 12 },
-        { x: cx + 19, y: cy - 4 },
-        { x: cx + 27, y: cy - 2 },
-        { x: cx + 28, y: cy + 5 },
-        { x: cx + 21, y: cy + 9 },
-        { x: cx - 22, y: cy + 9 },
-      ];
+    const addBody = (pts: Point2D[]) => {
+      this.baseBodyPolygons.push(pts);
       this.rasterizeBasePolygon(pts);
-    } else if (presetId === 'f1') {
-      // Authentic F1 side profile: low front wing, sculpted nose, cockpit/airbox, Venturi floor, high rear wing
-      const mainBody: Point2D[] = [
-        { x: cx - 31, y: cy + 9 },
-        { x: cx - 30, y: cy + 5 },
-        { x: cx - 16, y: cy + 1 },
-        { x: cx - 7, y: cy - 2 },
-        { x: cx - 1, y: cy - 10 },
-        { x: cx + 7, y: cy - 10 },
-        { x: cx + 16, y: cy - 3 },
-        { x: cx + 24, y: cy + 0 },
-        { x: cx + 28, y: cy + 6 },
-        { x: cx + 22, y: cy + 9 },
-        { x: cx - 25, y: cy + 10 },
+    };
+
+    if (presetId === 'f1') {
+      // Sleek, ultra-low Formula 1 (~4.8:1 length-to-height) with multi-element front wing,
+      // sculpted sloped nosecone, Halo cockpit arch, airbox, dorsal shark fin, Venturi floor & high rear wing
+      const mainChassis: Point2D[] = [
+        { x: cx - 37, y: groundCy + 6.5 },
+        { x: cx - 36, y: groundCy + 4.2 },
+        { x: cx - 22, y: groundCy + 1.5 },
+        { x: cx - 10, y: groundCy - 1.2 },
+        { x: cx - 4, y: groundCy - 3.0 },
+        { x: cx + 2, y: groundCy - 7.8 }, // airbox roll hoop
+        { x: cx + 10, y: groundCy - 7.4 },
+        { x: cx + 23, y: groundCy - 3.6 }, // shark-fin engine cover taper
+        { x: cx + 31, y: groundCy + 0.8 },
+        { x: cx + 35, y: groundCy + 4.6 }, // diffuser upsweep
+        { x: cx + 29, y: groundCy + 6.8 },
+        { x: cx - 32, y: groundCy + 7.0 },
+      ];
+      const frontWing: Point2D[] = [
+        { x: cx - 40, y: groundCy + 6.8 },
+        { x: cx - 39, y: groundCy + 3.4 },
+        { x: cx - 29, y: groundCy + 2.8 },
+        { x: cx - 28, y: groundCy + 6.8 },
       ];
       const rearWing: Point2D[] = [
-        { x: cx + 21, y: cy - 11 },
-        { x: cx + 31, y: cy - 14 },
-        { x: cx + 31, y: cy - 7 },
-        { x: cx + 23, y: cy - 6 },
+        { x: cx + 26, y: groundCy - 7.6 },
+        { x: cx + 36, y: groundCy - 10.6 },
+        { x: cx + 36.5, y: groundCy - 5.2 },
+        { x: cx + 27.5, y: groundCy - 4.4 },
       ];
       const wingPylon: Point2D[] = [
-        { x: cx + 23, y: cy - 7 },
-        { x: cx + 26, y: cy - 7 },
-        { x: cx + 25, y: cy + 2 },
-        { x: cx + 22, y: cy + 2 },
+        { x: cx + 28, y: groundCy - 5.0 },
+        { x: cx + 30.8, y: groundCy - 5.0 },
+        { x: cx + 30.2, y: groundCy + 2.2 },
+        { x: cx + 27.5, y: groundCy + 2.2 },
       ];
-      this.rasterizeBasePolygon(mainBody);
-      this.rasterizeBasePolygon(rearWing);
-      this.rasterizeBasePolygon(wingPylon);
-    } else if (presetId === 'suv') {
-      const pts: Point2D[] = [
-        { x: cx - 25, y: cy + 10 },
-        { x: cx - 26, y: cy - 1 },
-        { x: cx - 15, y: cy - 3 },
-        { x: cx - 10, y: cy - 15 },
-        { x: cx + 21, y: cy - 15 },
-        { x: cx + 25, y: cy - 10 },
-        { x: cx + 26, y: cy + 10 },
+      addBody(mainChassis);
+      addBody(frontWing);
+      addBody(rearWing);
+      addBody(wingPylon);
+      // Halo & cockpit opening accent
+      this.baseAccentPolygons.push([
+        { x: cx - 9, y: groundCy - 1.4 },
+        { x: cx - 3.5, y: groundCy - 5.0 },
+        { x: cx + 1.5, y: groundCy - 4.6 },
+        { x: cx - 2.5, y: groundCy - 1.2 },
+      ]);
+      this.baseWheels = [
+        { x: cx - 21.5, y: groundCy + 4.6, r: 4.5 },
+        { x: cx + 21.5, y: groundCy + 4.4, r: 4.7 },
       ];
-      this.rasterizeBasePolygon(pts);
-    } else if (presetId === 'naca2412') {
-      const chord = 54;
-      const m = 0.02;
-      const pPos = 0.4;
-      const tThick = 0.14;
-      const upper: Point2D[] = [];
-      const lower: Point2D[] = [];
-      const steps = 40;
-      const airCy = this.ny * 0.5;
-      for (let i = 0; i <= steps; i++) {
-        const beta = (i / steps) * Math.PI;
-        const xc = 0.5 * (1 - Math.cos(beta));
-        const yt =
-          5 *
-          tThick *
-          (0.2969 * Math.sqrt(xc) -
-            0.126 * xc -
-            0.3516 * xc * xc +
-            0.2843 * xc * xc * xc -
-            0.1015 * xc * xc * xc * xc);
-        const yc =
-          xc < pPos
-            ? (m / (pPos * pPos)) * (2 * pPos * xc - xc * xc)
-            : (m / ((1 - pPos) * (1 - pPos))) * (1 - 2 * pPos + 2 * pPos * xc - xc * xc);
-        const gx = cx - chord * 0.46 + xc * chord;
-        upper.push({ x: gx, y: airCy - (yc + yt) * chord });
-        lower.push({ x: gx, y: airCy - (yc - yt) * chord });
-      }
-      this.rasterizeBasePolygon([...upper, ...lower.reverse()]);
-    } else if (presetId === 'rocket') {
-      const airCy = this.ny * 0.5;
+    } else if (presetId === 'f22') {
+      // Lockheed Martin F-22 Raptor stealth side profile (floating mid-air, NO stand!)
+      const fuselage: Point2D[] = [
+        { x: cx - 40, y: airCy + 1.5 }, // razor stealth radome nose
+        { x: cx - 27, y: airCy - 1.6 },
+        { x: cx - 18, y: airCy - 3.0 },
+        { x: cx - 10, y: airCy - 7.2 }, // bubble canopy peak
+        { x: cx + 1, y: airCy - 6.4 },
+        { x: cx + 11, y: airCy - 3.4 },
+        { x: cx + 33, y: airCy - 2.4 },
+        { x: cx + 37, y: airCy - 1.0 }, // thrust vectoring 2D nozzle
+        { x: cx + 37, y: airCy + 3.2 },
+        { x: cx + 26, y: airCy + 4.2 },
+        { x: cx - 18, y: airCy + 4.4 },
+        { x: cx - 30, y: airCy + 3.2 },
+      ];
+      const cantedTail: Point2D[] = [
+        { x: cx + 14, y: airCy - 3.0 },
+        { x: cx + 26, y: airCy - 15.0 },
+        { x: cx + 33, y: airCy - 14.5 },
+        { x: cx + 31, y: airCy - 2.2 },
+      ];
+      const ventralFin: Point2D[] = [
+        { x: cx + 10, y: airCy + 3.4 },
+        { x: cx + 23, y: airCy + 8.0 },
+        { x: cx + 31, y: airCy + 6.2 },
+        { x: cx + 28, y: airCy + 3.4 },
+      ];
+      addBody(fuselage);
+      addBody(cantedTail);
+      addBody(ventralFin);
+      this.baseAccentPolygons.push([
+        { x: cx - 17, y: airCy - 2.6 },
+        { x: cx - 10, y: airCy - 6.8 },
+        { x: cx + 0.5, y: airCy - 5.9 },
+        { x: cx - 3, y: airCy - 2.4 },
+      ]);
+    } else if (presetId === 'civic') {
+      // Modern Honda Civic Fastback Sedan
       const body: Point2D[] = [
-        { x: cx - 32, y: airCy },
-        { x: cx - 20, y: airCy - 5.5 },
-        { x: cx - 8, y: airCy - 7 },
-        { x: cx + 24, y: airCy - 7 },
-        { x: cx + 28, y: airCy - 5 },
-        { x: cx + 28, y: airCy + 5 },
-        { x: cx + 24, y: airCy + 7 },
-        { x: cx - 8, y: airCy + 7 },
-        { x: cx - 20, y: airCy + 5.5 },
+        { x: cx - 31, y: groundCy + 6.5 },
+        { x: cx - 32.5, y: groundCy + 2.0 },
+        { x: cx - 30, y: groundCy - 2.0 },
+        { x: cx - 16, y: groundCy - 4.0 }, // sloped hood
+        { x: cx - 5, y: groundCy - 12.2 }, // steep windshield
+        { x: cx + 10, y: groundCy - 12.4 }, // clean roofline
+        { x: cx + 23, y: groundCy - 5.2 }, // fastback C-pillar
+        { x: cx + 31, y: groundCy - 3.8 }, // clean trunk deck
+        { x: cx + 32, y: groundCy + 3.8 },
+        { x: cx + 28, y: groundCy + 6.8 },
+        { x: cx - 28, y: groundCy + 6.8 },
       ];
-      const topFin: Point2D[] = [
-        { x: cx + 12, y: airCy - 6 },
-        { x: cx + 25, y: airCy - 16 },
-        { x: cx + 29, y: airCy - 15 },
-        { x: cx + 26, y: airCy - 6 },
+      addBody(body);
+      this.baseAccentPolygons.push([
+        { x: cx - 13, y: groundCy - 4.4 },
+        { x: cx - 4.5, y: groundCy - 11.0 },
+        { x: cx + 9.5, y: groundCy - 11.2 },
+        { x: cx + 20, y: groundCy - 5.0 },
+      ]);
+      this.baseWheels = [
+        { x: cx - 19.5, y: groundCy + 5.2, r: 4.8 },
+        { x: cx + 19.5, y: groundCy + 5.2, r: 4.8 },
       ];
-      const botFin: Point2D[] = [
-        { x: cx + 12, y: airCy + 6 },
-        { x: cx + 25, y: airCy + 16 },
-        { x: cx + 29, y: airCy + 15 },
-        { x: cx + 26, y: airCy + 6 },
+    } else if (presetId === 'nascar') {
+      // NASCAR Chevy Camaro ZL1 (Gen 7 / Next Gen): low wide nose splitter, hood louvers, flat blade rear spoiler
+      const body: Point2D[] = [
+        { x: cx - 35, y: groundCy + 6.8 }, // front splitter lip
+        { x: cx - 34, y: groundCy + 1.0 },
+        { x: cx - 31.5, y: groundCy - 3.0 }, // sculpted Camaro brow
+        { x: cx - 14, y: groundCy - 4.6 },
+        { x: cx - 4, y: groundCy - 11.2 }, // low raked windshield
+        { x: cx + 11, y: groundCy - 11.2 },
+        { x: cx + 24, y: groundCy - 4.8 },
+        { x: cx + 33, y: groundCy - 4.2 },
+        { x: cx + 34.5, y: groundCy + 3.6 },
+        { x: cx + 29, y: groundCy + 6.6 }, // rear diffuser
+        { x: cx - 32, y: groundCy + 6.8 },
       ];
-      this.rasterizeBasePolygon(body);
-      this.rasterizeBasePolygon(topFin);
-      this.rasterizeBasePolygon(botFin);
+      const rearSpoiler: Point2D[] = [
+        { x: cx + 30.5, y: groundCy - 4.2 },
+        { x: cx + 33.5, y: groundCy - 9.2 },
+        { x: cx + 35.5, y: groundCy - 8.8 },
+        { x: cx + 33.5, y: groundCy - 3.6 },
+      ];
+      addBody(body);
+      addBody(rearSpoiler);
+      this.baseAccentPolygons.push([
+        { x: cx - 12, y: groundCy - 4.8 },
+        { x: cx - 3.5, y: groundCy - 10.2 },
+        { x: cx + 10.5, y: groundCy - 10.2 },
+        { x: cx + 21, y: groundCy - 5.0 },
+      ]);
+      this.baseWheels = [
+        { x: cx - 20.5, y: groundCy + 4.8, r: 4.9 },
+        { x: cx + 20.5, y: groundCy + 4.8, r: 4.9 },
+      ];
+    } else if (presetId === 'corvette') {
+      // Corvette C8.R GT3: low mid-engine wedge, front splitter, cab-forward canopy, swan-neck GT3 wing
+      const body: Point2D[] = [
+        { x: cx - 36, y: groundCy + 6.8 }, // carbon front splitter
+        { x: cx - 34, y: groundCy + 2.6 },
+        { x: cx - 26, y: groundCy - 1.6 }, // sharp wedge nose
+        { x: cx - 15, y: groundCy - 3.4 },
+        { x: cx - 5, y: groundCy - 10.2 }, // cab-forward windshield
+        { x: cx + 7, y: groundCy - 10.2 },
+        { x: cx + 21, y: groundCy - 4.4 }, // vented mid-engine deck
+        { x: cx + 32, y: groundCy - 3.6 },
+        { x: cx + 33.5, y: groundCy + 3.4 },
+        { x: cx + 27, y: groundCy + 6.8 },
+        { x: cx - 32, y: groundCy + 6.8 },
+      ];
+      const swanWing: Point2D[] = [
+        { x: cx + 26, y: groundCy - 10.0 },
+        { x: cx + 36, y: groundCy - 12.2 },
+        { x: cx + 36, y: groundCy - 8.4 },
+        { x: cx + 26.5, y: groundCy - 7.6 },
+      ];
+      const wingSwanStalk: Point2D[] = [
+        { x: cx + 27.5, y: groundCy - 8.4 },
+        { x: cx + 30.2, y: groundCy - 8.4 },
+        { x: cx + 31.2, y: groundCy - 3.2 },
+        { x: cx + 28.5, y: groundCy - 3.2 },
+      ];
+      addBody(body);
+      addBody(swanWing);
+      addBody(wingSwanStalk);
+      this.baseAccentPolygons.push([
+        { x: cx - 13, y: groundCy - 3.6 },
+        { x: cx - 4.5, y: groundCy - 9.4 },
+        { x: cx + 6.5, y: groundCy - 9.4 },
+        { x: cx + 14.5, y: groundCy - 4.6 },
+      ]);
+      this.baseWheels = [
+        { x: cx - 20.5, y: groundCy + 4.8, r: 4.8 },
+        { x: cx + 20.5, y: groundCy + 4.8, r: 5.0 },
+      ];
+    } else if (presetId === 'lemans') {
+      // Le Mans Hypercar (LMH / LMDh): sculpted prototype teardrop canopy, raised wheel fenders, dorsal shark fin, full rear wing
+      const body: Point2D[] = [
+        { x: cx - 37, y: groundCy + 6.8 },
+        { x: cx - 36, y: groundCy + 2.0 },
+        { x: cx - 30, y: groundCy - 2.6 }, // raised front fender arch
+        { x: cx - 17, y: groundCy - 2.8 },
+        { x: cx - 8, y: groundCy - 9.6 }, // sleek LMP/LMH teardrop canopy
+        { x: cx + 6, y: groundCy - 9.4 },
+        { x: cx + 18, y: groundCy - 4.8 }, // dorsal shark fin spine
+        { x: cx + 31, y: groundCy - 3.2 },
+        { x: cx + 35, y: groundCy + 2.8 },
+        { x: cx + 29, y: groundCy + 6.8 },
+        { x: cx - 33, y: groundCy + 6.8 },
+      ];
+      const sharkFinAndWing: Point2D[] = [
+        { x: cx + 6, y: groundCy - 9.0 },
+        { x: cx + 31, y: groundCy - 8.6 },
+        { x: cx + 36, y: groundCy - 10.6 },
+        { x: cx + 36, y: groundCy - 6.0 },
+        { x: cx + 29, y: groundCy - 5.4 },
+        { x: cx + 16, y: groundCy - 4.4 },
+      ];
+      addBody(body);
+      addBody(sharkFinAndWing);
+      this.baseAccentPolygons.push([
+        { x: cx - 14, y: groundCy - 3.2 },
+        { x: cx - 7, y: groundCy - 8.8 },
+        { x: cx + 4.5, y: groundCy - 8.6 },
+        { x: cx + 10.5, y: groundCy - 4.2 },
+      ]);
+      this.baseWheels = [
+        { x: cx - 22, y: groundCy + 4.8, r: 4.8 },
+        { x: cx + 22, y: groundCy + 4.8, r: 4.9 },
+      ];
+    } else if (presetId === 'missile') {
+      // Tactical / Hypersonic Missile: sharp ogive nose, slender body, mid strakes, rear cruciform fins (NO stand)
+      const body: Point2D[] = [
+        { x: cx - 42, y: airCy }, // needle ogive tip
+        { x: cx - 30, y: airCy - 2.8 },
+        { x: cx - 18, y: airCy - 4.0 },
+        { x: cx + 32, y: airCy - 4.0 },
+        { x: cx + 37, y: airCy - 2.8 },
+        { x: cx + 37, y: airCy + 2.8 },
+        { x: cx + 32, y: airCy + 4.0 },
+        { x: cx - 18, y: airCy + 4.0 },
+        { x: cx - 30, y: airCy + 2.8 },
+      ];
+      const midTopStrake: Point2D[] = [
+        { x: cx - 8, y: airCy - 3.8 },
+        { x: cx + 10, y: airCy - 7.8 },
+        { x: cx + 16, y: airCy - 7.6 },
+        { x: cx + 15, y: airCy - 3.8 },
+      ];
+      const midBotStrake: Point2D[] = [
+        { x: cx - 8, y: airCy + 3.8 },
+        { x: cx + 10, y: airCy + 7.8 },
+        { x: cx + 16, y: airCy + 7.6 },
+        { x: cx + 15, y: airCy + 3.8 },
+      ];
+      const tailTopFin: Point2D[] = [
+        { x: cx + 21, y: airCy - 3.8 },
+        { x: cx + 31, y: airCy - 12.2 },
+        { x: cx + 35, y: airCy - 11.8 },
+        { x: cx + 33, y: airCy - 3.8 },
+      ];
+      const tailBotFin: Point2D[] = [
+        { x: cx + 21, y: airCy + 3.8 },
+        { x: cx + 31, y: airCy + 12.2 },
+        { x: cx + 35, y: airCy + 11.8 },
+        { x: cx + 33, y: airCy + 3.8 },
+      ];
+      addBody(body);
+      addBody(midTopStrake);
+      addBody(midBotStrake);
+      addBody(tailTopFin);
+      addBody(tailBotFin);
+      // Warhead thermal nose cap accent
+      this.baseAccentPolygons.push([
+        { x: cx - 42, y: airCy },
+        { x: cx - 29, y: airCy - 2.7 },
+        { x: cx - 29, y: airCy + 2.7 },
+      ]);
     } else {
-      // 'cylinder' — Classic Kármán Vortex Street blunt circular obstacle
-      const airCy = this.ny * 0.5;
-      const r = 10.5;
-      for (let y = 3; y < this.ny - 3; y++) {
-        for (let x = 5; x < this.nx - 5; x++) {
-          const dx = x - (cx - 4);
-          const dy = y - airCy;
-          if (dx * dx + dy * dy <= r * r) {
-            this.baseSolid[this.idx(x, y)] = 1;
-          }
-        }
-      }
+      // 'spacex' — SpaceX Falcon 9 / Starship Rocket & Payload System (horizontal wind-tunnel attitude, NO stand)
+      const fairingAndBooster: Point2D[] = [
+        { x: cx - 41, y: airCy }, // ogive payload fairing nose
+        { x: cx - 34, y: airCy - 5.2 },
+        { x: cx - 24, y: airCy - 7.2 }, // wider fairing cylinder
+        { x: cx - 14, y: airCy - 7.2 },
+        { x: cx - 10, y: airCy - 5.0 }, // boat-tail fairing adapter -> booster
+        { x: cx + 33, y: airCy - 5.0 },
+        { x: cx + 37, y: airCy - 3.8 }, // engine skirt & nozzles
+        { x: cx + 37, y: airCy + 3.8 },
+        { x: cx + 33, y: airCy + 5.0 },
+        { x: cx - 10, y: airCy + 5.0 },
+        { x: cx - 14, y: airCy + 7.2 },
+        { x: cx - 24, y: airCy + 7.2 },
+        { x: cx - 34, y: airCy + 5.2 },
+      ];
+      const gridFinTop: Point2D[] = [
+        { x: cx + 2, y: airCy - 4.8 },
+        { x: cx + 4, y: airCy - 10.6 },
+        { x: cx + 8.5, y: airCy - 10.6 },
+        { x: cx + 7.5, y: airCy - 4.8 },
+      ];
+      const gridFinBot: Point2D[] = [
+        { x: cx + 2, y: airCy + 4.8 },
+        { x: cx + 4, y: airCy + 10.6 },
+        { x: cx + 8.5, y: airCy + 10.6 },
+        { x: cx + 7.5, y: airCy + 4.8 },
+      ];
+      const legTop: Point2D[] = [
+        { x: cx + 20, y: airCy - 4.8 },
+        { x: cx + 34, y: airCy - 8.4 },
+        { x: cx + 35, y: airCy - 5.0 },
+      ];
+      const legBot: Point2D[] = [
+        { x: cx + 20, y: airCy + 4.8 },
+        { x: cx + 34, y: airCy + 8.4 },
+        { x: cx + 35, y: airCy + 5.0 },
+      ];
+      addBody(fairingAndBooster);
+      addBody(gridFinTop);
+      addBody(gridFinBot);
+      addBody(legTop);
+      addBody(legBot);
+      // Black interstage & internal satellite bay cutaway accent
+      this.baseAccentPolygons.push([
+        { x: cx - 10, y: airCy - 5.0 },
+        { x: cx + 2, y: airCy - 5.0 },
+        { x: cx + 2, y: airCy + 5.0 },
+        { x: cx - 10, y: airCy + 5.0 },
+      ]);
     }
 
     this.rebuildTransformedSolid();
@@ -1215,12 +1530,17 @@ export class WindTunnel2DSolver {
     const groundEffectClDelta = -groundEffect * (this.activePreset === 'f1' ? 1.25 : 0.65);
     const cl = Math.max(-3.4, Math.min(2.4, baseCl + pitchCl + gridCl * 0.3 + groundEffectClDelta));
 
-    const frontalAreaM2 = Math.max(0.25, (heightCells / 22) * 2.15);
+    const frontalAreaM2 = presetMeta
+      ? presetMeta.frontalAreaM2
+      : Math.max(0.25, (heightCells / 22) * 2.15);
     const dragForceN = qPa * frontalAreaM2 * cd;
     const liftForceN = qPa * frontalAreaM2 * cl;
     const reynolds = (vMs * this.characteristicLengthM) / nu;
 
-    const stagFactor = this.activePreset === 'rocket' ? 1.25 : 0.85 + cd * 0.35;
+    const stagFactor =
+      this.activePreset === 'missile' || this.activePreset === 'spacex' || this.activePreset === 'f22'
+        ? 1.28
+        : 0.85 + cd * 0.35;
     const maxSurfaceTempC = computeMaxSurfaceTempC(ambTemp, vMs, stagFactor);
     const groundEffectBoostPct = Math.round(groundEffect * 68);
     const minUnderbodyCp = Number((-0.45 - groundEffect * 1.35).toFixed(2));

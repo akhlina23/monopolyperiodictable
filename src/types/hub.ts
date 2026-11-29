@@ -17,7 +17,9 @@ export type PhysicsModuleId =
   | 'optics'
   | 'gravity'
   | 'waves'
-  | 'electromagnetism';
+  | 'electromagnetism'
+  | 'mechanics'
+  | 'thermodynamics';
 
 export type ChemistryToolLaunchId =
   | 'flame'
@@ -442,7 +444,25 @@ const STATIC_MODULE_RESULTS: HubSearchResult[] = [
     group: 'Fisika',
     tab: 'physics',
     intent: { physicsModule: 'electromagnetism' },
-    keywords: 'electromagnetism elektromagnetik lorentz faraday medan magnet listrik fisika',
+    keywords: 'electromagnetism elektromagnetik lorentz faraday medan magnet listrik siklotron fisika',
+  },
+  {
+    id: 'phys-mechanics',
+    title: 'Mechanics, Ballistics & Chaos',
+    subtitle: 'Gerak parabola lintas planet & pendulum ganda teori chaos (2D/3D)',
+    group: 'Fisika',
+    tab: 'physics',
+    intent: { physicsModule: 'mechanics' },
+    keywords: 'mechanics mekanika ballistics parabola proyektil chaos pendulum ganda gravitasi planet fisika',
+  },
+  {
+    id: 'phys-thermo',
+    title: 'Thermodynamics & Ideal Gas Piston',
+    subtitle: 'Hukum gas ideal PV=nRT, diagram P-V & distribusi Maxwell-Boltzmann',
+    group: 'Fisika',
+    tab: 'physics',
+    intent: { physicsModule: 'thermodynamics' },
+    keywords: 'thermodynamics termodinamika gas ideal piston pv nrt isotermal adiabatik maxwell boltzmann fisika',
   },
   {
     id: 'monopoly-play',

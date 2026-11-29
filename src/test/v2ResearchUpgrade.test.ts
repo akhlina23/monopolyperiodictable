@@ -171,6 +171,9 @@ import {
   disposeObject3D,
   getWindTunnel3DAssemblyAudit,
 } from '../components/physics-lab/windTunnel3DModels';
+import { buildBvhRk4FlowField } from '../components/physics-lab/windTunnel3DFlow';
+import { computeAerodynamicsCalculator } from '../components/physics-lab/AerodynamicsTheorySection';
+import * as THREE from 'three';
 import {
   OPTICS_PRESETS,
   buildOpticsPreset,
@@ -180,13 +183,42 @@ import {
   wavelengthToHex,
 } from '../components/physics-lab/opticsPhysics';
 import {
+  ARENA_HALF_EXTENT,
   GRAVITY_PRESETS,
+  GravityFxEvent,
   computeGravityTelemetry,
   computeSpacetimeDepression,
   createGravityPreset,
   createLaunchedSatellite,
+  createSandboxBody,
   stepGravitySystem,
+  triggerStellarDeath,
 } from '../components/physics-lab/gravityPhysics';
+import {
+  WaveTank2DSolver,
+  computeDopplerTelemetry,
+} from '../components/physics-lab/wavePhysics';
+import {
+  computeFaradayInduction,
+  computeLorentzTelemetry,
+  computeLorentzTrajectory3D,
+  computeSolenoidCoreFieldMT,
+} from '../components/physics-lab/electromagnetismPhysics';
+import {
+  PLANET_GRAVITY_PRESETS,
+  computeBallisticTrajectory,
+  computeChaosDivergenceDeg,
+  createChaosPendulumSet,
+  stepDoublePendulumArm,
+} from '../components/physics-lab/mechanicsPhysics';
+import {
+  applyProcessConstraint,
+  computeIdealGasState,
+  computeSpeedHistogram,
+  createGasParticles,
+  evaluateMaxwellBoltzmannPdf,
+  stepGasParticles,
+} from '../components/physics-lab/thermodynamicsPhysics';
 
 describe('V2 Local Multiplayer Auction System', () => {
   function setupOwnedCleanElement() {
@@ -1727,8 +1759,8 @@ describe('Three Interactive 3D Chemistry Labs (Titration, Phase Chamber & Radiom
     expect(ccwCurl.b).toBeGreaterThan(cwCurl.b);
   });
 
-  it('runs the real-time 2D Eulerian WindTunnel2DSolver across 6 presets, freehand drawing, image silhouettes, pitch, and 3D contour extraction', () => {
-    expect(PRESET_2D_LIST).toHaveLength(6);
+  it('runs the real-time 2D Eulerian WindTunnel2DSolver across 8 vehicle & aerospace presets, freehand drawing, image silhouettes, pitch, and 3D contour extraction', () => {
+    expect(PRESET_2D_LIST).toHaveLength(8);
     const solver = new WindTunnel2DSolver();
     const countSolid = () => {
       let n = 0;
@@ -1738,10 +1770,12 @@ describe('Three Interactive 3D Chemistry Labs (Titration, Phase Chamber & Radiom
       return n;
     };
 
-    // Every preset populates solid obstacle cells and produces finite telemetry + extrudable 3D contour
+    // Every preset populates solid obstacle cells, vector graphics, finite telemetry + extrudable 3D contour
     for (const preset of PRESET_2D_LIST) {
       solver.loadPreset(preset.id);
       expect(countSolid()).toBeGreaterThan(20);
+      expect(solver.getTransformedPresetGraphics()).not.toBeNull();
+      expect(solver.isGroundVehicleActive()).toBe(preset.isGroundVehicle);
       solver.step(35, 1 / 60);
       const tel = solver.computeTelemetry(35);
       expect(tel.windSpeedMs).toBe(35);
@@ -1802,23 +1836,89 @@ describe('Three Interactive 3D Chemistry Labs (Titration, Phase Chamber & Radiom
     expect(extracted).toBeGreaterThan(40);
   });
 
-  it('builds grounded multi-part 3D Wind Tunnel presets and extrudes 2D shapes cleanly into 3D meshes', () => {
-    expect(PRESET_3D_LIST).toHaveLength(5);
+  it('builds 8 realistic 3D Wind Tunnel presets (sleek F1, stand-free floating aerospace, SpaceX cutaway), wraps RK4 streamlines via three-mesh-bvh, and computes Aerodynamics Calculator formulas', () => {
+    expect(PRESET_3D_LIST).toHaveLength(8);
 
     for (const preset of PRESET_3D_LIST) {
       const audit = getWindTunnel3DAssemblyAudit(preset.id);
-      expect(audit.partsCount).toBeGreaterThanOrEqual(4);
+      expect(audit.partsCount).toBeGreaterThanOrEqual(6);
       expect(audit.isGrounded).toBe(true);
+      expect(audit.hasNoStand).toBe(true);
+      expect(audit.isFloatingAerospace).toBe(!preset.isGroundVehicle);
       expect(audit.maxGap).toBeLessThanOrEqual(0.025);
     }
 
-    // Extrude a 2D sedan contour into a grounded 3D mesh
+    // F1 must be sleek, low & long (~4.8:1 aspect ratio)
+    const f1Audit = getWindTunnel3DAssemblyAudit('f1');
+    expect(f1Audit.aspectLengthToHeight).toBeGreaterThanOrEqual(3.8);
+
+    // Floating calibration sphere and SpaceX cutaway also have ZERO stands
+    const sphereAudit = getWindTunnel3DAssemblyAudit('sphere');
+    expect(sphereAudit.isFloatingAerospace).toBe(true);
+    expect(sphereAudit.hasNoStand).toBe(true);
+
+    const spacexClosed = getWindTunnel3DAssemblyAudit('spacex', { fairingCutaway: false });
+    const spacexCutaway = getWindTunnel3DAssemblyAudit('spacex', { fairingCutaway: true });
+    expect(spacexCutaway.hasNoStand).toBe(true);
+    expect(spacexCutaway.partsCount).toBeGreaterThan(spacexClosed.partsCount);
+
+    // three-mesh-bvh + RK4 streamline wrapping & volumetric High/Low Pressure clouds
+    const f22Model = buildPreset3DModel('f22');
+    f22Model.position.set(0, 1.48, 0);
+    f22Model.updateMatrixWorld(true);
+    const f22Meshes: THREE.Mesh[] = [];
+    f22Model.traverse((c) => {
+      if ((c as THREE.Mesh).isMesh) f22Meshes.push(c as THREE.Mesh);
+    });
+    const f22Box = new THREE.Box3().setFromObject(f22Model);
+    const flowField = buildBvhRk4FlowField({
+      targetMeshes: f22Meshes,
+      modelBox: f22Box,
+      pitchDeg: 4,
+      yawDeg: 0,
+      isGroundVehicle: false,
+      hasWingedVortices: true,
+      groundEffect: 0,
+      streamlineColorMode: 'velocity',
+    });
+    expect(flowField.triangleCount).toBeGreaterThan(200);
+    expect(flowField.ribbons.length).toBeGreaterThanOrEqual(30);
+    expect(flowField.deflectedStreamCount).toBeGreaterThan(5);
+    expect(flowField.pressureCloud.count).toBeGreaterThan(100);
+    expect(flowField.minClearanceToMesh).toBeGreaterThanOrEqual(0.04);
+    flowField.pressureCloud.material.dispose();
+    flowField.pressureCloud.texture.dispose();
+    flowField.pressureCloud.pointsObj.geometry.dispose();
+    disposeObject3D(flowField.streamlineGroup);
+    disposeObject3D(f22Model);
+
+    // Extrude a 2D Honda Civic contour into a 3D mesh
     const solver = new WindTunnel2DSolver();
-    solver.loadPreset('sedan');
+    solver.loadPreset('civic');
     const contour = solver.extractContourFor3D();
     const extruded = buildExtruded2DModel(contour, 1.25);
     expect(extruded.children.length).toBeGreaterThanOrEqual(1);
     disposeObject3D(extruded);
+
+    // Aerodynamics Calculator verifies Dynamic Pressure q, Drag F_D, Downforce F_L, Reynolds Re, Mach M
+    const calc = computeAerodynamicsCalculator({
+      speedMs: 80,
+      airDensityKgM3: 1.225,
+      frontalAreaM2: 1.5,
+      cd: 0.78,
+      cl: -2.2,
+      characteristicLengthM: 5.5,
+      ambientTempC: 15,
+    });
+    // q = 0.5 * 1.225 * 80^2 = 3920 Pa
+    expect(calc.dynamicPressurePa).toBeCloseTo(3920, 1);
+    // F_D = 3920 * 1.5 * 0.78 = 4586.4 N
+    expect(calc.dragForceN).toBeCloseTo(4586.4, 1);
+    // F_L = 3920 * 1.5 * (-2.2) = -12936 N (Downforce)
+    expect(calc.liftForceN).toBeCloseTo(-12936, 1);
+    expect(calc.isDownforce).toBe(true);
+    expect(calc.reynoldsNumber).toBeGreaterThan(2.5e7);
+    expect(calc.machNumber).toBeCloseTo(80 / 340.29, 2);
   });
 
   it('models ideal-gas air density rho(T), Venturi Ground Effect downforce boost, aerodynamic thermal heating, and 3D surface CFD modes', () => {
@@ -1964,7 +2064,7 @@ describe('Three Interactive 3D Chemistry Labs (Titration, Phase Chamber & Radiom
   });
 
   it('simulates Gravity & Spacetime N-body orbits, spacetime fabric wells, Black Hole accretion presets, and escape velocities accurately', () => {
-    expect(GRAVITY_PRESETS).toHaveLength(4);
+    expect(GRAVITY_PRESETS).toHaveLength(6);
 
     // Solar System: Earth circular orbit at ~1 AU around 1 M☉ (~29.8 km/s, v_esc ~42.1 km/s)
     const solar = createGravityPreset('solar_system');
@@ -1977,7 +2077,7 @@ describe('Three Interactive 3D Chemistry Labs (Titration, Phase Chamber & Radiom
     expect(earthTel.potentialEnergyMjKg).toBeLessThan(0);
     expect(earthTel.totalEnergyMjKg).toBeLessThan(0);
 
-    // Velocity-Verlet stepping preserves finite positions & accumulates trails for all 4 presets
+    // Velocity-Verlet stepping preserves finite positions & accumulates trails for all 6 presets
     for (const preset of GRAVITY_PRESETS) {
       const state = createGravityPreset(preset.id);
       let bodies = state.bodies;
@@ -2006,6 +2106,191 @@ describe('Three Interactive 3D Chemistry Labs (Titration, Phase Chamber & Radiom
     expect(escapeTel.eccentricity).toBeGreaterThan(1.0);
     expect(escapeTel.orbitClass).toBe('Hiperbola (Lepas)');
     expect(escapeTel.totalEnergyMjKg).toBeGreaterThan(0);
+  });
+
+  it('supports expanded arena elastic containment bounce, Black Hole mass growth, energy collisions, Stellar Death outcomes & Kepler-Nova system', () => {
+    expect(ARENA_HALF_EXTENT).toBe(22.0);
+
+    // 1. Fictional Exoplanet System (Kepler-Nova): Blue Giant + Pyros, Aqualon, Crystallis, Vortexia + 2 moons
+    const kepler = createGravityPreset('kepler_nova');
+    const ids = kepler.bodies.map((b) => b.id);
+    expect(ids).toEqual(
+      expect.arrayContaining(['kepler-star', 'pyros', 'aqualon', 'crystallis', 'vortexia', 'vortex-moon-1', 'vortex-moon-2'])
+    );
+
+    // 2. Elastic Containment Border reflects outward body inward & emits boundary_flash
+    const wallEvents: GravityFxEvent[] = [];
+    const runner = createSandboxBody('rocky', ARENA_HALF_EXTENT - 0.35, 0, 6.0, 0, 0.002, 1);
+    const afterBounce = stepGravitySystem([runner], 0.04, 4, {
+      boundaryMode: 'bounce',
+      onEvent: (ev) => wallEvents.push(ev),
+    });
+    expect(afterBounce[0].vx).toBeLessThan(0);
+    expect(afterBounce[0].x).toBeLessThanOrEqual(ARENA_HALF_EXTENT);
+    expect(wallEvents.some((e) => e.kind === 'boundary_flash')).toBe(true);
+
+    // 3. Black Hole Consumption absorbs mass & visibly expands Event Horizon radius
+    const bhEvents: GravityFxEvent[] = [];
+    const bhBody = createSandboxBody('black_hole', 0, 0, 0, 0, 6.0, 0);
+    const startMass = bhBody.mass;
+    const startRadius = bhBody.radius;
+    const victimStar = createSandboxBody('star', 0.4, 0, -2.0, 0, 2.5, 1);
+    const afterEat = stepGravitySystem([bhBody, victimStar], 0.02, 4, {
+      onEvent: (ev) => bhEvents.push(ev),
+    });
+    expect(afterEat).toHaveLength(1);
+    expect(afterEat[0].mass).toBeGreaterThan(startMass);
+    expect(afterEat[0].radius).toBeGreaterThan(startRadius);
+    expect(bhEvents.some((e) => e.kind === 'black_hole_consume')).toBe(true);
+
+    // 4. High-Energy Collision triggers shatter shockwave + glowing debris burst
+    const shatterEvents: GravityFxEvent[] = [];
+    const pA = createSandboxBody('rocky', 0, 0, 4.5, 0, 0.002, 0);
+    const pB = createSandboxBody('rocky', 0.25, 0, -4.5, 0, 0.002, 1);
+    const afterShatter = stepGravitySystem([pA, pB], 0.02, 4, {
+      onEvent: (ev) => shatterEvents.push(ev),
+    });
+    expect(shatterEvents.some((e) => e.kind === 'collision_shatter')).toBe(true);
+    expect(afterShatter.some((b) => b.kind === 'debris')).toBe(true);
+
+    // 5. Astrophysical Stellar Death outcomes: < 8 M☉ -> White Dwarf, 8–20 M☉ -> Pulsar, > 20 M☉ -> Black Hole
+    const lowStar = createSandboxBody('star', 0, 0, 0, 0, 4.0, 0);
+    const lowDeath = triggerStellarDeath([lowStar], lowStar.id);
+    expect(lowDeath.bodies.some((b) => b.kind === 'white_dwarf')).toBe(true);
+    expect(lowDeath.events.some((e) => e.kind === 'planetary_nebula')).toBe(true);
+
+    const midStar = createSandboxBody('star', 0, 0, 0, 0, 14.0, 1);
+    const midDeath = triggerStellarDeath([midStar], midStar.id);
+    expect(midDeath.bodies.some((b) => b.kind === 'neutron_star' && b.hasPulsarJets)).toBe(true);
+    expect(midDeath.events.some((e) => e.kind === 'supernova')).toBe(true);
+
+    const highStar = createSandboxBody('star', 0, 0, 0, 0, 24.0, 2);
+    const highDeath = triggerStellarDeath([highStar], highStar.id);
+    expect(highDeath.bodies.some((b) => b.kind === 'black_hole')).toBe(true);
+    expect(highDeath.events.some((e) => e.kind === 'hypernova')).toBe(true);
+  });
+
+  it('simulates Wave Tank 2D ripples, Double-Slit interference, Doppler frequency shift & supersonic Mach cones accurately', () => {
+    const solver = new WaveTank2DSolver('double_slit');
+
+    // Double-slit barrier has solid wall cells and two open slits
+    for (let i = 0; i < 45; i++) {
+      solver.step(420, 0, 0.08, 0.72, 0.5, 2);
+    }
+    let maxAmp = 0;
+    for (let i = 0; i < solver.curr.length; i++) {
+      if (Math.abs(solver.curr[i]) > maxAmp) maxAmp = Math.abs(solver.curr[i]);
+    }
+    expect(maxAmp).toBeGreaterThan(0.05);
+    expect(solver.getOrderedOscilloscope()).toHaveLength(120);
+
+    // Doppler approaching observer measures higher frequency than source
+    const subsonic = computeDopplerTelemetry('doppler', 440, 0.4, 0.3, 0.5, 0.75, 0.5, 0.4);
+    expect(subsonic.observedFreqHz).toBeGreaterThan(440);
+    expect(subsonic.machConeHalfAngleDeg).toBeNull();
+
+    // Supersonic Mach 1.5 produces Mach cone half-angle arcsin(1/1.5) ≈ 41.81°
+    const supersonic = computeDopplerTelemetry('doppler', 440, 1.5, 0.3, 0.5, 0.75, 0.5, 0.8);
+    expect(supersonic.machConeHalfAngleDeg).not.toBeNull();
+    expect(supersonic.machConeHalfAngleDeg!).toBeCloseTo(41.81, 1);
+  });
+
+  it('computes Electromagnetism Lorentz Larmor radii, 3D helical trajectories, solenoid fields & Faraday induced EMF accurately', () => {
+    const protonTel = computeLorentzTelemetry('proton', 1.2, 0, 15, 25);
+    const alphaTel = computeLorentzTelemetry('alpha', 1.2, 0, 15, 25);
+    // Alpha particle has m/q = 4/2 = 2× that of Proton => ~2× Larmor radius
+    expect(alphaTel.larmorRadiusMm / protonTel.larmorRadiusMm).toBeCloseTo(2.0, 1);
+    expect(protonTel.lorentzForcePN).toBeGreaterThan(0);
+
+    // 3D helical trajectory generates finite coordinates with Lorentz force vectors & handles B = 0 cleanly
+    const helix = computeLorentzTrajectory3D('electron', 1.0, 0, 14, 30, 120);
+    expect(helix.length).toBe(121);
+    expect(
+      helix.every(
+        (p) =>
+          Number.isFinite(p.x) &&
+          Number.isFinite(p.y) &&
+          Number.isFinite(p.z) &&
+          Number.isFinite(p.fy) &&
+          Number.isFinite(p.fz)
+      )
+    ).toBe(true);
+    const zeroB = computeLorentzTrajectory3D('proton', 0, 1200, 1100, 15, 60);
+    expect(zeroB.length).toBeGreaterThan(10);
+
+    // Solenoid core field B = mu0 * n * I scales linearly with turns & current
+    expect(computeSolenoidCoreFieldMT(800, 4)).toBeCloseTo(computeSolenoidCoreFieldMT(400, 4) * 2, 4);
+
+    // Faraday induction: pushing magnet into coil vs pulling out gives opposite-sign EMF & lights bulb
+    const pushIn = computeFaradayInduction(-0.4, 1.8, 300, 1.2);
+    const pullOut = computeFaradayInduction(-0.4, -1.8, 300, 1.2);
+    expect(Math.abs(pushIn.emfVolts)).toBeGreaterThan(0.1);
+    expect(Math.sign(pushIn.emfVolts)).toBe(-Math.sign(pullOut.emfVolts));
+    expect(pushIn.bulbBrightness).toBeGreaterThan(0);
+  });
+
+  it('models Planetary Ballistics with quadratic drag and Chaotic Double Pendulum divergence accurately', () => {
+    expect(PLANET_GRAVITY_PRESETS).toHaveLength(4);
+    const moon = computeBallisticTrajectory(35, 45, 1.62, 0);
+    const earth = computeBallisticTrajectory(35, 45, 9.81, 0);
+    const jupiter = computeBallisticTrajectory(35, 45, 24.79, 0);
+    const earthDrag = computeBallisticTrajectory(35, 45, 9.81, 0.012);
+
+    expect(moon.rangeMeters).toBeGreaterThan(earth.rangeMeters * 4);
+    expect(earth.rangeMeters).toBeGreaterThan(jupiter.rangeMeters * 2);
+    expect(earthDrag.rangeMeters).toBeLessThan(earth.rangeMeters);
+
+    // Chaotic double pendulums separated by 0.35° diverge significantly under RK4 integration
+    const arms = createChaosPendulumSet(3, 138, 0.35);
+    expect(arms).toHaveLength(3);
+    const initialDiv = computeChaosDivergenceDeg(arms);
+    for (let step = 0; step < 320; step++) {
+      for (const arm of arms) {
+        stepDoublePendulumArm(arm, 0.02, 9.81, 4);
+      }
+    }
+    const laterDiv = computeChaosDivergenceDeg(arms);
+    expect(laterDiv).toBeGreaterThan(initialDiv * 3);
+  });
+
+  it('enforces Ideal Gas Law PV=nRT, process locks (Isothermal/Isobaric/Isochoric/Adiabatic), Maxwell-Boltzmann PDF, and piston bounds', () => {
+    const base = computeIdealGasState(300, 20, 1.0);
+    // P * V = n * R * T => P(kPa) * V(L) == n * R * T
+    expect(base.pressureKpa * base.volumeLiters).toBeCloseTo(1.0 * 8.314462618 * 300, 2);
+
+    // Isothermal keeps T fixed when V halves (P doubles)
+    const isoT = applyProcessConstraint('isothermal', base, 'V', 10);
+    expect(isoT.temperatureK).toBeCloseTo(base.temperatureK, 6);
+    expect(isoT.pressureAtm).toBeCloseTo(base.pressureAtm * 2, 4);
+
+    // Isobaric keeps P fixed when T rises (V scales with T)
+    const isoP = applyProcessConstraint('isobaric', base, 'T', 450);
+    expect(isoP.pressureAtm).toBeCloseTo(base.pressureAtm, 3);
+    expect(isoP.volumeLiters).toBeCloseTo(30, 3);
+
+    // Isochoric keeps V fixed when T rises
+    const isoV = applyProcessConstraint('isochoric', base, 'T', 600);
+    expect(isoV.volumeLiters).toBeCloseTo(base.volumeLiters, 6);
+    expect(isoV.pressureAtm).toBeCloseTo(base.pressureAtm * 2, 4);
+
+    // Adiabatic compression raises temperature significantly
+    const adiab = applyProcessConstraint('adiabatic', base, 'V', 10);
+    expect(adiab.temperatureK).toBeGreaterThan(base.temperatureK * 1.4);
+
+    // Kinetic particles remain strictly inside cylinder & produce valid Maxwell-Boltzmann histogram
+    const particles = createGasParticles(80, 400, 0.6);
+    for (let i = 0; i < 40; i++) {
+      stepGasParticles(particles, 0.02, 400, 0.6);
+    }
+    for (const p of particles) {
+      expect(p.y).toBeGreaterThanOrEqual(0);
+      expect(p.y).toBeLessThanOrEqual(0.6);
+      expect(Math.hypot(p.x, p.z)).toBeLessThanOrEqual(0.95);
+    }
+    const hist = computeSpeedHistogram(particles, 16, 1600);
+    expect(hist).toHaveLength(16);
+    expect(hist.some((v) => v > 0)).toBe(true);
+    expect(evaluateMaxwellBoltzmannPdf(500, 400)).toBeGreaterThan(0);
   });
 });
 
