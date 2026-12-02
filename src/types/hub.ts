@@ -19,7 +19,8 @@ export type PhysicsModuleId =
   | 'waves'
   | 'electromagnetism'
   | 'mechanics'
-  | 'thermodynamics';
+  | 'thermodynamics'
+  | 'earthquake';
 
 export type ChemistryToolLaunchId =
   | 'flame'
@@ -35,6 +36,9 @@ export type ChemistryToolLaunchId =
   | 'phase_chamber'
   | 'radiometric_lab';
 
+export type PhysicsSectionMode = 'simulasi' | 'materi';
+export type PhysicsChapterLaunchId = 'besaran' | 'pengukuran' | 'vektor';
+
 export interface HubLaunchIntent {
   nonce: number;
   elementAtomicNumber?: number;
@@ -42,6 +46,8 @@ export interface HubLaunchIntent {
   chemistryTab?: 'properties' | 'electrons' | 'isotopes' | 'compounds' | 'materi';
   chemistryTool?: ChemistryToolLaunchId;
   physicsModule?: PhysicsModuleId;
+  physicsSection?: PhysicsSectionMode;
+  physicsChapter?: PhysicsChapterLaunchId;
   windTunnelMode?: '2d' | '3d';
   monopolyAction?: 'resume' | 'new-game';
 }
@@ -469,6 +475,46 @@ const STATIC_MODULE_RESULTS: HubSearchResult[] = [
     tab: 'physics',
     intent: { physicsModule: 'thermodynamics' },
     keywords: 'thermodynamics termodinamika gas ideal piston pv nrt isotermal adiabatik maxwell boltzmann fisika',
+  },
+  {
+    id: 'phys-earthquake',
+    title: 'Earthquake & Structural Resilience Lab (2D & 3D)',
+    subtitle: 'Simulasi gempa MDOF, likuifaksi, resonansi, Base Isolation, Cross-Bracing & TMD',
+    group: 'Fisika',
+    tab: 'physics',
+    intent: { physicsModule: 'earthquake', physicsSection: 'simulasi' },
+    keywords:
+      'earthquake gempa bumi seismik seismograf likuifaksi liquefaction resonansi mdof base isolation cross bracing tmd tuned mass damper taipei 101 palu lombok tohoku mexico city pga mmi bmkg usgs struktur gedung 2d 3d fisika',
+  },
+  {
+    id: 'materi-phys-besaran',
+    title: 'Materi Fisika Bab 1: Besaran, Satuan, Dimensi & Konversi',
+    subtitle: '7 Besaran Pokok, 14 Besaran Turunan, Joseph Fourier, SI 2019 & Kalkulator Konversi',
+    group: 'Fisika',
+    tab: 'physics',
+    intent: { physicsSection: 'materi', physicsChapter: 'besaran' },
+    keywords:
+      'materi fisika besaran pokok turunan satuan si dimensi analisis dimensi fourier konversi km/jam m/s massa jenis torsi momentum impuls usaha energi',
+  },
+  {
+    id: 'materi-phys-pengukuran',
+    title: 'Materi Fisika Bab 2: Angka Penting, Notasi Ilmiah & Alat Ukur',
+    subtitle: 'Cek AP Interaktif, Simulator SVG Jangka Sorong & Mikrometer Sekrup, NST & KR',
+    group: 'Fisika',
+    tab: 'physics',
+    intent: { physicsSection: 'materi', physicsChapter: 'pengukuran' },
+    keywords:
+      'materi fisika angka penting notasi ilmiah jangka sorong mikrometer sekrup mistar vernier gascoigne palmer skala utama nonius nst ketidakpastian relatif pengukuran',
+  },
+  {
+    id: 'materi-phys-vektor',
+    title: 'Materi Fisika Bab 3: Vektor & Trigonometri Sudut Istimewa',
+    subtitle: 'Grafik Vektor 2D, 3-Vektor Analitis, Rumus Kosinus, Kalkulator Trig & Sudut 37°/53°',
+    group: 'Fisika',
+    tab: 'physics',
+    intent: { physicsSection: 'materi', physicsChapter: 'vektor' },
+    keywords:
+      'materi fisika vektor skalar resultan jajargenjang poligon analitis uraian komponen trigonometri sin cos tan sudut istimewa 37 53 hamilton gibbs rumus kosinus',
   },
   {
     id: 'math-function-wars',

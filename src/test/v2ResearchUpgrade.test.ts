@@ -196,6 +196,10 @@ import {
   withSolvedMirrors,
 } from '../components/physics-lab/laserMazeEngine';
 import {
+  PINPOINT_STAR_RADIUS,
+  PINPOINT_TARGET_RADIUS,
+  PINPOINT_UNIT_RADIUS,
+  buildGeoGebraCoordinates,
   computeAiShotExpression,
   createArenaMatch,
   getActiveUnit,
@@ -204,11 +208,31 @@ import {
   simulateFunctionShot,
 } from '../components/math-lab/functionWarsEngine';
 import {
+  MID_FLIGHT_CHEAT_TABLE,
   SPECIAL_FUNCTION_TACTICS,
   buildAmplitudeFormula,
+  buildBunkerBusterFormula,
+  buildCoreCosFormula,
+  buildCoreLinearFormula,
+  buildCoreSinFormula,
+  buildCoreTanFormula,
   buildDirectionSlopeFormula,
   buildFrequencyFormula,
+  buildGaussianBumpFormula,
+  buildSharpVTurnFormula,
+  buildShiftTurnFormula,
+  buildSmoothLaneSwitchFormula,
 } from '../components/math-lab/FunctionWarsGuideDeck';
+import {
+  FEATURED_PRO_SHOT,
+  PRIMARY_QUICK_INSERT_PILLS,
+  QUICK_INSERT_PILLS,
+  SECONDARY_QUICK_INSERT_PILLS,
+  SECRET_GEOGEBRA_FORMULAS,
+  SECRET_GEOGEBRA_PASSCODE,
+  SMALL_FORMULAS_TO_TRY,
+  shouldShowTurnTimer,
+} from '../components/math-lab/FunctionWarsGame';
 import {
   GRAVITY_REFERENCES,
   computeGravitationalTimeDilation,
@@ -251,19 +275,31 @@ import {
   WAVE_MODES,
   WaveTank2DSolver,
   computeDopplerTelemetry,
+  computeStandingWaveHudMetrics,
+  computeStandingWaveOmegaRadSec,
   computeStandingWaveProfile,
 } from '../components/physics-lab/wavePhysics';
 import {
   DEFAULT_OCEAN_PARAMS,
   OCEAN_PRESETS,
   OCEAN_WAVE_MODES,
+  buildGpuOceanUniformPack,
   computeAiryDispersion,
+  computeCoupledHsFromWindAndDepth,
+  computeDepthBreakingCapHs,
   computeOceanTelemetry,
   computeRayleighExceedance,
   computeRayleighWavePdf,
+  computeVesselBuoyancy4Point,
+  sampleWaveHeight,
   computeShoalingFactor,
   computeWaveCalculator,
+  computeWindKnotsFromTargetHs,
+  evaluateOceanElevation,
+  getBeaufortScaleInfo,
+  getWindCompassInfo,
   sampleAiryParticleOrbits,
+  sampleGerstnerOceanPoint,
   sampleOceanSurface,
 } from '../components/physics-lab/oceanWavePhysics';
 import { getOceanPreset3DAssemblyAudit } from '../components/physics-lab/oceanPresets3D';
@@ -289,6 +325,20 @@ import {
   evaluateMaxwellBoltzmannPdf,
   stepGasParticles,
 } from '../components/physics-lab/thermodynamicsPhysics';
+import {
+  DEFAULT_BUILDING_A,
+  DEFAULT_BUILDING_B,
+  EARTHQUAKE_PRESETS,
+  computeEpicenterDistanceKm,
+  computeMagnitudeEnergyRatio,
+  computeMmiFromPga,
+  computeNaturalFrequencyHz,
+  computePgaFromMw,
+  computeResponseSpectrumCurve,
+  createBuildingRuntimeState,
+  stepBuildingMDOF,
+  synthesizeGroundMotion,
+} from '../components/physics-lab/earthquakePhysics';
 
 describe('V2 Local Multiplayer Auction System', () => {
   function setupOwnedCleanElement() {
@@ -2431,12 +2481,12 @@ describe('Three Interactive 3D Chemistry Labs (Titration, Phase Chamber & Radiom
     disposeObject3D(f1Model);
   });
 
-  it('maps all 14 scientists across all 7 Physics Lab modules to exact English Wikipedia slugs and caches Wikipedia REST API portrait fetches', async () => {
+  it('maps all 18 scientists across all 8 Physics Lab modules to exact English Wikipedia slugs and caches Wikipedia REST API portrait fetches', async () => {
     const modules = Object.values(THEORY_DATA);
-    expect(modules).toHaveLength(7);
+    expect(modules).toHaveLength(8);
 
     const allScientists = modules.flatMap((m) => m.scientists);
-    expect(allScientists).toHaveLength(16);
+    expect(allScientists).toHaveLength(18);
 
     const expectedSlugs = new Set([
       'Daniel_Bernoulli',
@@ -2455,6 +2505,8 @@ describe('Three Interactive 3D Chemistry Labs (Titration, Phase Chamber & Radiom
       'Ludwig_Boltzmann',
       'James_Clerk_Maxwell',
       'Edward_Norton_Lorenz',
+      'Charles_Francis_Richter',
+      'Hiroo_Kanamori',
     ]);
 
     const actualSlugs = new Set(allScientists.map((s) => s.wikipediaSlug));
@@ -2939,7 +2991,652 @@ describe('Three Interactive 3D Chemistry Labs (Titration, Phase Chamber & Radiom
     const searchHits = searchScienceHub('rogue wave');
     expect(searchHits.some((h) => h.id === 'phys-waves')).toBe(true);
   });
+
+  it('verifies bidirectional Wind (Knots/Beaufort) ↔ Depth Breaking Cap ↔ Hs coupling, wind-rotated Gerstner waves, 2D island shoreline damping, and fixed lighthouse spotlight cone', () => {
+    // 1. Beaufort Scale & Compass Heading helpers
+    const gale = getBeaufortScaleInfo(38);
+    expect(gale.scale).toBe(8);
+    const hurricane = getBeaufortScaleInfo(70);
+    expect(hurricane.scale).toBe(12);
+    const eastHeading = getWindCompassInfo(90);
+    expect(eastHeading.cardinalShort).toBe('T');
+    expect(eastHeading.dirX).toBeCloseTo(1, 5);
+    expect(eastHeading.dirZ).toBeCloseTo(0, 5);
+    const northHeading = getWindCompassInfo(0);
+    expect(northHeading.cardinalShort).toBe('U');
+    expect(northHeading.dirX).toBeCloseTo(0, 5);
+    expect(northHeading.dirZ).toBeCloseTo(-1, 5);
+
+    // 2. Forward Coupling: Higher wind raises Hs; Shallow depth enforces H_max ≈ 0.78·d breaking cap
+    const calmSea = computeCoupledHsFromWindAndDepth(12, 80, 45, 'swell');
+    const stormSea = computeCoupledHsFromWindAndDepth(62, 80, 45, 'swell');
+    expect(stormSea.significantHeightM).toBeGreaterThan(calmSea.significantHeightM + 8);
+    expect(stormSea.depthLimited).toBe(false);
+
+    const shallowCap = computeDepthBreakingCapHs(10);
+    expect(shallowCap.maxIndividualBreakHeightM).toBeCloseTo(7.8, 1);
+    const shallowStorm = computeCoupledHsFromWindAndDepth(65, 10, 45, 'swell');
+    expect(shallowStorm.depthLimited).toBe(true);
+    expect(shallowStorm.significantHeightM).toBeLessThanOrEqual(shallowCap.maxHsForDepthM + 0.05);
+
+    // 3. Inverse Bidirectional Coupling: Manual Hs slider back-calculates Wind Knots & respects depth limit
+    const invDeep = computeWindKnotsFromTargetHs(11.8, 80, 45, 'crossing_seas');
+    expect(invDeep.depthLimited).toBe(false);
+    expect(invDeep.windSpeedKnots).toBeGreaterThanOrEqual(52);
+    expect(invDeep.beaufort.scale).toBeGreaterThanOrEqual(10);
+
+    const invShallow = computeWindKnotsFromTargetHs(14.0, 10, 45, 'swell');
+    expect(invShallow.depthLimited).toBe(true);
+    expect(invShallow.significantHeightM).toBeLessThanOrEqual(shallowCap.maxHsForDepthM + 0.05);
+
+    // 4. Wind-Rotated Gerstner Trochoidal Surface Sampler (bounded fold-free dx/dz + directional rotation)
+    const eastSample = sampleGerstnerOceanPoint(
+      14,
+      0,
+      1.8,
+      { ...DEFAULT_OCEAN_PARAMS, mode: 'swell', windDirectionDeg: 90, windSpeedKnots: 55 },
+      'oil_rig',
+      false
+    );
+    const northSample = sampleGerstnerOceanPoint(
+      0,
+      -14,
+      1.8,
+      { ...DEFAULT_OCEAN_PARAMS, mode: 'swell', windDirectionDeg: 0, windSpeedKnots: 55 },
+      'oil_rig',
+      false
+    );
+    expect(Math.abs(eastSample.dx)).toBeLessThan(3.5);
+    expect(Math.abs(eastSample.dz)).toBeLessThan(3.5);
+    // Exact 90° rotational symmetry: sampling (14, 0) under East wind matches (0, -14) under North wind
+    expect(eastSample.y).toBeCloseTo(northSample.y, 4);
+    expect(Math.abs(eastSample.dydx)).toBeGreaterThan(Math.abs(eastSample.dydz));
+    expect(Math.abs(northSample.dydz)).toBeGreaterThan(Math.abs(northSample.dydx));
+
+    // 5. 2D Island Shoreline Collision Damping: active waves seaward, cleanly zero inside solid basalt rock
+    const rockElevA = evaluateOceanElevation(
+      34,
+      0,
+      2.6,
+      { ...DEFAULT_OCEAN_PARAMS, mode: 'swell', windSpeedKnots: 62 },
+      'island_lighthouse',
+      true
+    );
+    const rockElevB = evaluateOceanElevation(
+      48,
+      0,
+      2.6,
+      { ...DEFAULT_OCEAN_PARAMS, mode: 'crossing_seas', windSpeedKnots: 65, roguePulseAgeSec: 3.0 },
+      'island_lighthouse',
+      true
+    );
+    expect(Math.abs(rockElevA)).toBeLessThan(1e-6);
+    expect(Math.abs(rockElevB)).toBeLessThan(1e-6);
+
+    const shoreSplashSample = sampleGerstnerOceanPoint(
+      24.8,
+      0,
+      2.6,
+      { ...DEFAULT_OCEAN_PARAMS, mode: 'swell', windSpeedKnots: 58 },
+      'island_lighthouse',
+      true
+    );
+    expect(shoreSplashSample.shoreSplash).toBeGreaterThan(0.8);
+
+    // 6. Fixed 3D Lighthouse Volumetric Spotlight Cone Orientation: apex inside lantern, wide flare outward
+    const lighthouseAudit = getOceanPreset3DAssemblyAudit('island_lighthouse');
+    expect(lighthouseAudit.lighthouseBeamApexAtLantern).toBe(true);
+  });
+
+  it('verifies 60 FPS GPU ocean uniform/wind synchronization, 4-point Sampan/Cargo buoyancy, 2D Standing Wave frequency responsiveness, and Function Wars Section 05 mid-flight steering formulas', () => {
+    // 1. GPU Ocean Uniform Pack & Strict Wind-Wave Direction Synchronization
+    const eastPack = buildGpuOceanUniformPack(
+      1.5,
+      { ...DEFAULT_OCEAN_PARAMS, mode: 'swell', windDirectionDeg: 90, windSpeedKnots: 58 },
+      'sampan'
+    );
+    const northPack = buildGpuOceanUniformPack(
+      1.5,
+      { ...DEFAULT_OCEAN_PARAMS, mode: 'swell', windDirectionDeg: 0, windSpeedKnots: 58 },
+      'sampan'
+    );
+    expect(eastPack.primaryDirX).toBeCloseTo(1, 5);
+    expect(eastPack.primaryDirZ).toBeCloseTo(0, 5);
+    expect(eastPack.waves[0].dirX).toBeCloseTo(eastPack.primaryDirX, 5);
+    expect(eastPack.waves[0].dirZ).toBeCloseTo(eastPack.primaryDirZ, 5);
+    expect(northPack.primaryDirX).toBeCloseTo(0, 5);
+    expect(northPack.primaryDirZ).toBeCloseTo(-1, 5);
+    // Exact 90° rotational symmetry in sampleWaveHeight mirroring the GPU shader
+    expect(sampleWaveHeight(16, 0, 1.5, eastPack)).toBeCloseTo(
+      sampleWaveHeight(0, -16, 1.5, northPack),
+      4
+    );
+
+    // Crossing Seas splits Storm A & Storm B by ±θ/2 around primary heading
+    const crossPack = buildGpuOceanUniformPack(
+      2.2,
+      { ...DEFAULT_OCEAN_PARAMS, mode: 'crossing_seas', windDirectionDeg: 90, crossingAngleDeg: 50 },
+      'sampan'
+    );
+    expect(crossPack.waves[0].dirX).toBeCloseTo(crossPack.dir1X, 5);
+    expect(crossPack.waves[1].dirX).toBeCloseTo(crossPack.dir2X, 5);
+    expect(crossPack.waves[0].dirZ).toBeCloseTo(-crossPack.waves[1].dirZ, 4);
+
+    // Island shoreline radial damping cleanly flattens water inside solid rock at (42, 0)
+    const islandPack = buildGpuOceanUniformPack(
+      2.0,
+      { ...DEFAULT_OCEAN_PARAMS, mode: 'swell', windSpeedKnots: 62 },
+      'island_lighthouse'
+    );
+    const openWaterY = Math.abs(sampleWaveHeight(0, 0, 2.0, islandPack));
+    const insideIslandY = Math.abs(sampleWaveHeight(42, 0, 2.0, islandPack));
+    expect(insideIslandY).toBeLessThan(Math.max(0.45, openWaterY * 0.15));
+
+    // 2. 4-Point Buoyancy for Perahu Sampan & Kapal Kargo (heave, pitch, roll)
+    const roguePack = buildGpuOceanUniformPack(
+      3.0,
+      {
+        ...DEFAULT_OCEAN_PARAMS,
+        mode: 'crossing_seas',
+        windDirectionDeg: 90,
+        windSpeedKnots: 64,
+        roguePulseAgeSec: 3.0,
+      },
+      'sampan'
+    );
+    const sampanBuoy = computeVesselBuoyancy4Point(6, 4, 3.0, roguePack, 'sampan');
+    const cargoBuoy = computeVesselBuoyancy4Point(6, 4, 3.0, roguePack, 'cargo_ship');
+    expect(sampanBuoy.heaveM).toBeGreaterThan(4);
+    expect(Math.abs(sampanBuoy.pitchRad)).toBeGreaterThan(0.05);
+    expect(Math.abs(sampanBuoy.rollRad)).toBeGreaterThan(0.02);
+    // Small Sampan pitches more steeply than heavy 85 m Cargo Ship on the same rogue slope
+    expect(Math.abs(sampanBuoy.pitchRad)).toBeGreaterThan(Math.abs(cargoBuoy.pitchRad) * 0.8);
+
+    // 3. 2D Standing Wave Frequency Responsiveness & Live HUD Metrics
+    const omegaLow = computeStandingWaveOmegaRadSec(120);
+    const omegaHigh = computeStandingWaveOmegaRadSec(860);
+    expect(omegaHigh / omegaLow).toBeCloseTo(860 / 120, 4);
+
+    const hud280 = computeStandingWaveHudMetrics(280);
+    expect(hud280.frequencyHz).toBe(280);
+    expect(hud280.periodMs).toBeCloseTo(3.57, 2);
+    expect(hud280.wavelengthCm).toBeCloseTo(122.5, 1);
+
+    const pLow = computeStandingWaveProfile(3, 'fixed', 0.25, 60, { frequencyHz: 120 });
+    const pHigh = computeStandingWaveProfile(3, 'fixed', 0.25, 60, { frequencyHz: 860 });
+    // At t = 0.25s, different frequencies yield distinct instantaneous phase amplitudes at antinode
+    const antiIdx = Math.round((pLow.antinodesU[0] ?? 0.16) * 60);
+    expect(Math.abs(pLow.samples[antiIdx].y - pHigh.samples[antiIdx].y)).toBeGreaterThan(0.15);
+
+    // 4. Function Wars Section 05 Mid-Flight Steering Formula Builders & Cheat Table
+    const shiftExpr = buildShiftTurnFormula(18);
+    expect(shiftExpr).toBe('-0.03*(x - 18)^2');
+    const absDownExpr = buildSharpVTurnFormula(-1, 0.4, 15);
+    expect(absDownExpr).toBe('-0.4*abs(x - 15)');
+    const tanhExpr = buildSmoothLaneSwitchFormula(4, 14, 2.5);
+    expect(tanhExpr).toBe('4*tanh((x - 14)/2.5)');
+    const gaussExpr = buildGaussianBumpFormula(8, 15, 18);
+    expect(gaussExpr).toBe('0.1*x + 8*exp(-((x - 15)^2)/18)');
+
+    const allSection05Exprs = [
+      shiftExpr,
+      absDownExpr,
+      buildSharpVTurnFormula(1, 0.4, 15),
+      tanhExpr,
+      gaussExpr,
+      buildGaussianBumpFormula(-8, 15, 18),
+      ...MID_FLIGHT_CHEAT_TABLE.map((r) => r.formula),
+    ];
+
+    allSection05Exprs.forEach((expr) => {
+      const parsed = parseMathExpression(expr);
+      expect('fn' in parsed).toBe(true);
+      if ('fn' in parsed) {
+        expect(Number.isFinite(parsed.fn(0))).toBe(true);
+        expect(Number.isFinite(parsed.fn(15))).toBe(true);
+        expect(Number.isFinite(parsed.fn(25))).toBe(true);
+      }
+    });
+
+    // Verify Gaussian bump jumps strictly above the linear baseline at x = 15 and returns near x = 28
+    const parsedGauss = parseMathExpression(gaussExpr);
+    if ('fn' in parsedGauss) {
+      expect(parsedGauss.fn(15) - 0.1 * 15).toBeCloseTo(8.0, 4);
+      expect(Math.abs(parsedGauss.fn(28) - 0.1 * 28)).toBeLessThan(0.01);
+    }
+    expect(MID_FLIGHT_CHEAT_TABLE.length).toBeGreaterThanOrEqual(5);
+  });
 });
+
+describe('Function Wars Mathillery Playground Upgrade', () => {
+  it('disables and hides the 30s turn timer in solo & vs-ai, and allows toggling it in hotseat', () => {
+    expect(shouldShowTurnTimer('solo', true)).toBe(false);
+    expect(shouldShowTurnTimer('solo', false)).toBe(false);
+    expect(shouldShowTurnTimer('vs-ai', true)).toBe(false);
+    expect(shouldShowTurnTimer('vs-ai', false)).toBe(false);
+    expect(shouldShowTurnTimer('hotseat', true)).toBe(true);
+    expect(shouldShowTurnTimer('hotseat', false)).toBe(false);
+  });
+
+  it('parses and evaluates if(cond, trueExpr, falseExpr) across <, <=, >, >=, == and nested expressions', () => {
+    const piecewise = parseMathExpression('if(x < 8, x / 2, 4)');
+    expect(piecewise.ok).toBe(true);
+    if (piecewise.ok) {
+      expect(piecewise.fn(0)).toBeCloseTo(0, 6);
+      expect(piecewise.fn(6)).toBeCloseTo(3, 6);
+      expect(piecewise.fn(8)).toBeCloseTo(4, 6);
+      expect(piecewise.fn(20)).toBeCloseTo(4, 6);
+    }
+
+    const leExpr = parseMathExpression('if(x <= 5, x^2, -x)');
+    expect(leExpr.ok).toBe(true);
+    if (leExpr.ok) {
+      expect(leExpr.fn(5)).toBeCloseTo(25, 6);
+      expect(leExpr.fn(6)).toBeCloseTo(-6, 6);
+    }
+
+    const gtExpr = parseMathExpression('if(x > 3, 10, 1)');
+    expect(gtExpr.ok).toBe(true);
+    if (gtExpr.ok) {
+      expect(gtExpr.fn(3)).toBe(1);
+      expect(gtExpr.fn(3.1)).toBe(10);
+    }
+
+    const geExpr = parseMathExpression('if(x >= 10, 2*x, x/2)');
+    expect(geExpr.ok).toBe(true);
+    if (geExpr.ok) {
+      expect(geExpr.fn(10)).toBe(20);
+      expect(geExpr.fn(8)).toBe(4);
+    }
+
+    const eqExpr = parseMathExpression('if(x == 4, 99, 0)');
+    expect(eqExpr.ok).toBe(true);
+    if (eqExpr.ok) {
+      expect(eqExpr.fn(4)).toBe(99);
+      expect(eqExpr.fn(4.5)).toBe(0);
+    }
+
+    // Lazy branch evaluation avoids NaN from untaken ln(0)
+    const lazyExpr = parseMathExpression('if(x <= 0, 0, ln(x))');
+    expect(lazyExpr.ok).toBe(true);
+    if (lazyExpr.ok) {
+      expect(lazyExpr.fn(0)).toBe(0);
+      expect(lazyExpr.fn(Math.E)).toBeCloseTo(1, 6);
+    }
+  });
+
+  it('parses and evaluates clamp(expr, min, max), ln(...) alias, and reversed clamp bounds', () => {
+    const clampedWave = parseMathExpression('clamp(3*sin(x / 2), -2, 2)');
+    expect(clampedWave.ok).toBe(true);
+    if (clampedWave.ok) {
+      expect(clampedWave.fn(Math.PI)).toBeCloseTo(2, 6);
+      expect(clampedWave.fn(3 * Math.PI)).toBeCloseTo(-2, 6);
+      expect(clampedWave.fn(0)).toBeCloseTo(0, 6);
+      for (let x = -20; x <= 20; x += 0.5) {
+        const y = clampedWave.fn(x);
+        expect(y).toBeGreaterThanOrEqual(-2);
+        expect(y).toBeLessThanOrEqual(2);
+      }
+    }
+
+    // Reversed bounds safety
+    const reversed = parseMathExpression('clamp(x, 5, -5)');
+    expect(reversed.ok).toBe(true);
+    if (reversed.ok) {
+      expect(reversed.fn(12)).toBe(5);
+      expect(reversed.fn(-12)).toBe(-5);
+      expect(reversed.fn(2)).toBe(2);
+    }
+
+    // ln(...) natural log alongside log(...) base-10
+    const lnExpr = parseMathExpression('ln(abs(x))');
+    const logExpr = parseMathExpression('log(abs(x))');
+    expect(lnExpr.ok).toBe(true);
+    expect(logExpr.ok).toBe(true);
+    if (lnExpr.ok && logExpr.ok) {
+      expect(lnExpr.fn(Math.E)).toBeCloseTo(1, 6);
+      expect(logExpr.fn(100)).toBeCloseTo(2, 6);
+    }
+  });
+
+  it('validates pinpoint player/target radii, strict hitbox precision, and 2-row quick-insert + pro-shot formulas', () => {
+    expect(PINPOINT_UNIT_RADIUS).toBeGreaterThanOrEqual(0.35);
+    expect(PINPOINT_UNIT_RADIUS).toBeLessThanOrEqual(0.45);
+    expect(PINPOINT_TARGET_RADIUS).toBeGreaterThanOrEqual(0.35);
+    expect(PINPOINT_TARGET_RADIUS).toBeLessThanOrEqual(0.45);
+    expect(PINPOINT_STAR_RADIUS).toBeGreaterThanOrEqual(0.35);
+    expect(PINPOINT_STAR_RADIUS).toBeLessThanOrEqual(0.45);
+
+    const match = createArenaMatch('solo', 2026);
+    const shooter = getActiveUnit(match)!;
+    expect(shooter.name).toBe('You');
+    expect(shooter.radius).toBe(PINPOINT_UNIT_RADIUS);
+    for (const t of match.targets) {
+      expect(t.radius).toBeGreaterThanOrEqual(0.35);
+      expect(t.radius).toBeLessThanOrEqual(0.45);
+    }
+
+    // Strict pinpoint hitbox check: direct hit succeeds, 0.75-unit graze misses cleanly
+    const testShooter = { ...shooter, x: -10, y: 0 };
+    const pinpointTarget = {
+      id: 'pin-1',
+      shape: 'circle' as const,
+      x: 5,
+      y: 0,
+      radius: PINPOINT_TARGET_RADIUS,
+      points: 100,
+      alive: true,
+      color: '#FB7185',
+    };
+    const directHit = simulateFunctionShot({
+      shooter: testShooter,
+      fn: () => 0,
+      obstacles: [],
+      craters: [],
+      units: [testShooter],
+      targets: [pinpointTarget],
+    });
+    expect(directHit.hitEvents).toHaveLength(1);
+
+    const grazeMiss = simulateFunctionShot({
+      shooter: testShooter,
+      fn: (dx) => (0.75 / 15) * dx,
+      obstacles: [],
+      craters: [],
+      units: [testShooter],
+      targets: [pinpointTarget],
+    });
+    expect(grazeMiss.hitEvents).toHaveLength(0);
+
+    // 2-row prioritized quick-insert workflow + featured Tan Asymptote pro-shot
+    expect(PRIMARY_QUICK_INSERT_PILLS).toEqual(['sin(x)', 'cos(x)', 'tan(x)', 'x', '-x']);
+    expect(SECONDARY_QUICK_INSERT_PILLS).toEqual([
+      'sqrt(abs(x))',
+      'ln(abs(x))',
+      '(x^2)/20',
+      'tanh(x)',
+      'if(x < 8, x/2, 4)',
+      'clamp(3*sin(x/2), -2, 2)',
+    ]);
+    expect(FEATURED_PRO_SHOT.expr).toBe('-0.20 * tan(x / 13) + 0.40 * x');
+    expect(QUICK_INSERT_PILLS.length).toBe(11);
+    expect(SMALL_FORMULAS_TO_TRY.length).toBe(4);
+
+    // Row 1 Core Function Deck builders + Row 2 exact ordering
+    expect(buildCoreSinFormula(3, 2)).toBe('3*sin(x/2)');
+    expect(buildCoreCosFormula(3, 3)).toBe('3*cos(x/3)');
+    expect(buildCoreTanFormula(13)).toBe('-0.20 * tan(x / 13) + 0.40 * x');
+    expect(buildCoreLinearFormula(1)).toBe('x');
+    expect(buildCoreLinearFormula(-1)).toBe('-x');
+    expect(buildCoreLinearFormula(0.4)).toBe('0.4*x');
+    expect(SPECIAL_FUNCTION_TACTICS.map((t) => t.id)).toEqual([
+      'parabola',
+      'sigmoid',
+      'sharp-v',
+      'sqrt-log',
+    ]);
+
+    const allFormulas = [
+      ...PRIMARY_QUICK_INSERT_PILLS,
+      buildCoreSinFormula(3, 2),
+      buildCoreCosFormula(3, 3),
+      buildCoreTanFormula(13),
+      buildCoreLinearFormula(0.4),
+      FEATURED_PRO_SHOT.expr,
+      ...SECONDARY_QUICK_INSERT_PILLS,
+      ...SMALL_FORMULAS_TO_TRY.map((f) => f.expr),
+    ];
+
+    for (const expr of allFormulas) {
+      const parsed = parseMathExpression(expr);
+      expect(parsed.ok, `Expected "${expr}" to parse`).toBe(true);
+      if (parsed.ok) {
+        const sim = simulateFunctionShot({
+          shooter,
+          fn: parsed.fn,
+          obstacles: match.obstacles,
+          craters: match.craters,
+          units: match.units,
+          targets: match.targets,
+        });
+        expect(sim.points.length).toBeGreaterThan(2);
+      }
+    }
+  });
+
+  it('builds, parses, and simulates all 3 Bunker Buster cliff-dive formulas and lists -exp(x - h) in Tabel Cepat', () => {
+    expect(buildBunkerBusterFormula('exp', 23)).toBe('-exp(x - 23)');
+    expect(buildBunkerBusterFormula('tan', 23)).toBe('-0.25 * tan(x / (23 * 0.68))');
+    expect(buildBunkerBusterFormula('piecewise', 23)).toBe('if(x < 23, 0, -8*(x - 23))');
+
+    // Clamp h inside [10, 30]
+    expect(buildBunkerBusterFormula('exp', 4)).toBe('-exp(x - 10)');
+    expect(buildBunkerBusterFormula('piecewise', 99)).toBe('if(x < 30, 0, -8*(x - 30))');
+
+    const bunkerFormulas = [
+      buildBunkerBusterFormula('exp', 23),
+      buildBunkerBusterFormula('tan', 23),
+      buildBunkerBusterFormula('piecewise', 23),
+    ];
+
+    const match = createArenaMatch('solo', 909);
+    const shooter = getActiveUnit(match);
+
+    for (const expr of bunkerFormulas) {
+      const parsed = parseMathExpression(expr);
+      expect(parsed.ok, `Expected Bunker Buster formula "${expr}" to parse`).toBe(true);
+      if (parsed.ok) {
+        // Flies flat near y = 0 over the early corridor, then dives steeply near/past h = 23
+        expect(Math.abs(parsed.fn(10))).toBeLessThan(0.5);
+        expect(parsed.fn(24.5)).toBeLessThan(-4);
+
+        const sim = simulateFunctionShot({
+          shooter,
+          fn: parsed.fn,
+          obstacles: match.obstacles,
+          craters: match.craters,
+          units: match.units,
+          targets: match.targets,
+        });
+        expect(sim.points.length).toBeGreaterThan(5);
+      }
+    }
+
+    const bunkerRow = MID_FLIGHT_CHEAT_TABLE.find((row) => row.id === 'bunker-buster-cliff');
+    expect(bunkerRow).toBeDefined();
+    expect(bunkerRow?.formula).toBe('-exp(x - 23)');
+    expect(bunkerRow?.goal.toLowerCase()).toContain('ngumpet di bawah');
+  });
+
+  it('serializes live Function Wars arena objects into valid GeoGebra syntax and locks base formulas behind passcode 74', () => {
+    const match = createArenaMatch('solo', 2026);
+    const geo = buildGeoGebraCoordinates(match);
+
+    expect(geo.playerLine).toMatch(/^P = \(-?\d+(?:\.\d{1,2})?, -?\d+(?:\.\d{1,2})?\)$/);
+    expect(geo.targetLines.length).toBe(match.targets.filter((t) => t.alive).length);
+    expect(geo.targetLines[0]).toMatch(/^A = \(-?\d+(?:\.\d{1,2})?, -?\d+(?:\.\d{1,2})?\)$/);
+    expect(geo.targetLines[1]).toMatch(/^B = \(-?\d+(?:\.\d{1,2})?, -?\d+(?:\.\d{1,2})?\)$/);
+
+    const circleCount = match.obstacles.filter((o) => o.kind === 'circle').length;
+    const rectCount = match.obstacles.filter((o) => o.kind === 'rect').length;
+    expect(geo.circleLines.length).toBe(circleCount);
+    expect(geo.rectLines.length).toBe(rectCount);
+
+    for (const cLine of geo.circleLines) {
+      expect(cLine).toMatch(/^O\d+ = Circle\(\(-?\d+(?:\.\d{1,2})?, -?\d+(?:\.\d{1,2})?\), \d+(?:\.\d{1,2})?\)$/);
+    }
+
+    for (const rLine of geo.rectLines) {
+      const m = rLine.match(
+        /^R\d+ = Polygon\(\((-?\d+(?:\.\d+)?), (-?\d+(?:\.\d+)?)\), \((-?\d+(?:\.\d+)?), (-?\d+(?:\.\d+)?)\), \((-?\d+(?:\.\d+)?), (-?\d+(?:\.\d+)?)\), \((-?\d+(?:\.\d+)?), (-?\d+(?:\.\d+)?)\)\)$/
+      );
+      expect(m).not.toBeNull();
+      if (m) {
+        const pts = [
+          [Number(m[1]), Number(m[2])],
+          [Number(m[3]), Number(m[4])],
+          [Number(m[5]), Number(m[6])],
+          [Number(m[7]), Number(m[8])],
+        ];
+        // Shoelace signed area > 0 guarantees strict counter-clockwise vertex ordering
+        let signedArea2 = 0;
+        for (let i = 0; i < 4; i++) {
+          const [x1, y1] = pts[i];
+          const [x2, y2] = pts[(i + 1) % 4];
+          signedArea2 += x1 * y2 - x2 * y1;
+        }
+        expect(signedArea2).toBeGreaterThan(0);
+      }
+    }
+
+    expect(geo.clipboardText).toBe(geo.allLines.join('\n'));
+    expect(geo.executeCommand.includes('\n')).toBe(false);
+    expect(geo.executeCommand.startsWith('Execute({"P=(')).toBe(true);
+    expect(geo.executeCommand).toContain('"A=(');
+    expect(geo.executeCommand).toContain('"B=(');
+    expect(geo.executeCommand).toContain('"Obs={Circle((');
+    expect(geo.executeCommand).not.toContain('O1 =');
+    expect(geo.executeCommand).not.toContain('R1 =');
+    if (rectCount > 0) {
+      expect(geo.executeCommand).toContain('Polygon((');
+    }
+    expect(geo.executeCommand.endsWith('}"})')).toBe(true);
+
+    // Exact count verification fields
+    expect(geo.playerCount).toBe(1);
+    expect(geo.aliveTargetCount).toBe(match.targets.length);
+    expect(geo.obstacleCount).toBe(match.obstacles.length);
+
+    // Mid-game destruction: destroy 5 of 6 targets, leave only 1 block (+150) target at (5.3, 5.4)
+    const midGameMatch = {
+      ...match,
+      targets: match.targets.map((t, idx) =>
+        idx === match.targets.length - 1
+          ? { ...t, x: 5.3, y: 5.4, points: 150, shape: 'block' as const, alive: true }
+          : { ...t, alive: false }
+      ),
+    };
+    const midGeo = buildGeoGebraCoordinates(midGameMatch);
+    expect(midGeo.aliveTargetCount).toBe(1);
+    expect(midGeo.targetLines).toEqual(['A = (5.3, 5.4)']);
+    expect(midGeo.executeCommand).toContain('"A=(5.3,5.4)"');
+    expect(midGeo.executeCommand).not.toContain('"B=(');
+
+    // Also works in 3v3 vs-ai mode by listing alive opposing squad units as targets
+    const aiMatch = createArenaMatch('vs-ai', 4040);
+    const aiGeo = buildGeoGebraCoordinates(aiMatch);
+    expect(aiGeo.playerLine).toMatch(/^P = \(/);
+    expect(aiGeo.aliveTargetCount).toBe(3);
+    expect(aiGeo.targetLines.length).toBe(3);
+
+    // Secret GeoGebra base formula vault config
+    expect(SECRET_GEOGEBRA_PASSCODE).toBe('74');
+    expect(SECRET_GEOGEBRA_FORMULAS).toEqual([
+      'p = {P, A, B, ...}',
+      'f(x) = FitPoly(p, n)',
+      'g(x) = Expand(f(x + x0))',
+    ]);
+  });
+});
+
+describe('Earthquake & Structural Resilience Simulator (MDOF, Resonance, Liquefaction & Retrofit)', () => {
+  it('computes accurate building natural frequencies, logarithmic PGA/MMI, and seismology calculators', () => {
+    // 10-story reinforced concrete -> fn ≈ 10/10 = 1.00 Hz
+    const fn10 = computeNaturalFrequencyHz(DEFAULT_BUILDING_A);
+    expect(fn10).toBeCloseTo(1.0, 1);
+
+    // 2-story building has much higher fn (~5 Hz) than 15-story skyscraper (~0.67 Hz)
+    const fn2 = computeNaturalFrequencyHz({ ...DEFAULT_BUILDING_A, floors: 2 });
+    const fn15 = computeNaturalFrequencyHz({ ...DEFAULT_BUILDING_A, floors: 15 });
+    expect(fn2).toBeGreaterThan(4.0);
+    expect(fn15).toBeLessThan(0.8);
+
+    // Base Isolation shifts natural frequency substantially lower (~0.4 Hz)
+    const fnIsolated = computeNaturalFrequencyHz(DEFAULT_BUILDING_B);
+    expect(fnIsolated).toBeLessThan(0.55);
+
+    // PGA scales monotonically with Mw and amplifies on soft soil
+    const pga5 = computePgaFromMw(5.0, 'bedrock', 1.0);
+    const pga8 = computePgaFromMw(8.0, 'bedrock', 1.0);
+    const pga8Soft = computePgaFromMw(8.0, 'soft-soil', 0.9);
+    expect(pga8).toBeGreaterThan(pga5 * 5);
+    expect(pga8Soft).toBeGreaterThan(pga8);
+    expect(computeMmiFromPga(0.01).roman).toBe('II–III');
+    expect(computeMmiFromPga(1.3).level).toBeGreaterThanOrEqual(10);
+
+    // Seismology calculators: +1 Mw -> 10x amplitude & ~31.6x energy; +2 Mw -> 1000x energy
+    const ratio1 = computeMagnitudeEnergyRatio(6.0, 7.0);
+    expect(ratio1.amplitudeRatio).toBeCloseTo(10, 4);
+    expect(ratio1.energyRatio).toBeCloseTo(31.6227, 2);
+    const ratio2 = computeMagnitudeEnergyRatio(6.0, 8.0);
+    expect(ratio2.energyRatio).toBeCloseTo(1000, 1);
+
+    // S-P epicenter distance: 10s delay -> ~84 km
+    expect(computeEpicenterDistanceKm(10)).toBeCloseTo(84, 1);
+
+    // Response spectrum curve spans 0.2..5.0 Hz with finite positive values
+    const spec = computeResponseSpectrumCurve('soft-soil', 8.0);
+    expect(spec.length).toBeGreaterThan(30);
+    expect(spec.every((p) => Number.isFinite(p.saG) && p.saG > 0)).toBe(true);
+    expect(EARTHQUAKE_PRESETS).toHaveLength(4);
+  });
+
+  it('demonstrates resonance amplification, Base Isolation + TMD protection, liquefaction tilt, and Global Search registration', () => {
+    // 1. Compare standard Building A vs Base Isolation + TMD Building B under M 7.8 near Building A's fn (1.0 Hz)
+    const stateA = createBuildingRuntimeState(DEFAULT_BUILDING_A);
+    const stateB = createBuildingRuntimeState(DEFAULT_BUILDING_B);
+    const params = {
+      mw: 7.8,
+      freqHz: 1.0,
+      waveMode: 'resonance' as const,
+      soil: 'bedrock' as const,
+      autoSweep: false,
+    };
+
+    for (let step = 0; step < 360; step++) {
+      const t = step * (1 / 60);
+      const g = synthesizeGroundMotion(params, t, true);
+      stepBuildingMDOF(stateA, DEFAULT_BUILDING_A, g.accelX, g.accelY, params.soil, params.mw, 1 / 60);
+      stepBuildingMDOF(stateB, DEFAULT_BUILDING_B, g.accelX, g.accelY, params.soil, params.mw, 1 / 60);
+    }
+
+    // Standard unretrofitted tower suffers far larger drift/damage than Base Isolated + TMD twin
+    expect(stateA.damageIndex).toBeGreaterThan(stateB.damageIndex + 20);
+    expect(stateA.maxDriftPct).toBeGreaterThan(stateB.maxDriftPct);
+    expect(Number.isFinite(stateA.currentRoofCm)).toBe(true);
+    expect(Number.isFinite(stateB.currentRoofCm)).toBe(true);
+
+    // 2. Liquefaction at Mw 7.5 causes unanchored building to tilt & sink, while bedrock does not
+    const liqState = createBuildingRuntimeState(DEFAULT_BUILDING_A);
+    const bedState = createBuildingRuntimeState(DEFAULT_BUILDING_A);
+    const paluParams = {
+      mw: 7.5,
+      freqHz: 1.2,
+      waveMode: 's-wave' as const,
+      soil: 'liquefaction' as const,
+      autoSweep: false,
+    };
+    for (let step = 0; step < 300; step++) {
+      const t = step * (1 / 60);
+      const g = synthesizeGroundMotion(paluParams, t, true);
+      stepBuildingMDOF(liqState, DEFAULT_BUILDING_A, g.accelX, g.accelY, 'liquefaction', 7.5, 1 / 60);
+      stepBuildingMDOF(bedState, DEFAULT_BUILDING_A, g.accelX, g.accelY, 'bedrock', 7.5, 1 / 60);
+    }
+    expect(liqState.porePressure).toBeGreaterThan(0.3);
+    expect(liqState.liquefactionSinkM).toBeGreaterThan(0.2);
+    expect(Math.abs(liqState.liquefactionTiltRad)).toBeGreaterThan(0.02);
+    expect(bedState.liquefactionSinkM).toBe(0);
+
+    // 3. Global Search & Theory Data registration
+    const searchGempa = searchScienceHub('gempa');
+    expect(searchGempa.some((r) => r.id === 'phys-earthquake')).toBe(true);
+    const searchLiq = searchScienceHub('likuifaksi');
+    expect(searchLiq.some((r) => r.id === 'phys-earthquake')).toBe(true);
+    expect(THEORY_DATA.earthquake.title).toContain('Seismologi');
+  });
+});
+
+
 
 
 

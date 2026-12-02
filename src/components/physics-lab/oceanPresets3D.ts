@@ -19,6 +19,7 @@ export interface OceanPreset3DAudit {
   maxY: number;
   hasHumanAnchor: boolean;
   isAnchoredDeepOrWaterline: boolean;
+  lighthouseBeamApexAtLantern?: boolean;
 }
 
 function createHelipadTexture(): THREE.CanvasTexture | null {
@@ -738,27 +739,72 @@ function buildIslandLighthouse3D(): OceanPresetAssemblyResult {
   const domeRoof = new THREE.Mesh(new THREE.ConeGeometry(2.2, 2.4, 14), roofMat);
   domeRoof.position.set(-2.2, 31.8, -1.5);
 
-  // Rotating Volumetric Light Beam Cone
+  // Rotating Volumetric Light Beam Cone — FIXED 180° orientation:
+  // Narrow apex originates directly inside the lantern room at local (0, 0, 0)
+  // and flares wide outward across the stormy sea (-X) with a gentle downward sea-sweep tilt.
   const beamPivot = new THREE.Group();
+  beamPivot.name = 'lighthouse_beam_pivot';
   beamPivot.position.set(-2.2, 29.3, -1.5);
-  const beamMat = new THREE.MeshBasicMaterial({
+
+  const buildOutwardFlareConeGeo = (farRadius: number, length: number, radialSegs: number) => {
+    const geo = new THREE.ConeGeometry(farRadius, length, radialSegs, 1, true);
+    // ConeGeometry places apex at +length/2 and wide open base at -length/2.
+    // Translate by -length/2 along Y so apex sits at (0, 0, 0) and wide base at y = -length.
+    geo.translate(0, -length / 2, 0);
+    // Rotate -90° around Z so -Y (wide flaring mouth) points outward along -X while apex remains at (0, 0, 0).
+    geo.rotateZ(-Math.PI / 2);
+    return geo;
+  };
+
+  const outerBeamMat = new THREE.MeshBasicMaterial({
     color: 0xfef08a,
     transparent: true,
-    opacity: 0.16,
+    opacity: 0.11,
     blending: THREE.AdditiveBlending,
     depthWrite: false,
     side: THREE.DoubleSide,
   });
-  const beamCone = new THREE.Mesh(new THREE.ConeGeometry(7.5, 48, 18, 1, true), beamMat);
-  beamCone.rotation.z = Math.PI / 2;
-  beamCone.position.set(-24, -2.5, 0);
-  const lighthousePoint = new THREE.PointLight(0xfde047, 50, 65, 1.4);
-  beamPivot.add(beamCone, lighthousePoint);
+  const outerBeamCone = new THREE.Mesh(buildOutwardFlareConeGeo(10.5, 56, 24), outerBeamMat);
+  outerBeamCone.name = 'lighthouse_beam_cone';
+  outerBeamCone.rotation.z = 0.085; // Gentle downward tilt sweeping across stormy crests
+
+  const innerBeamMat = new THREE.MeshBasicMaterial({
+    color: 0xfffbeb,
+    transparent: true,
+    opacity: 0.22,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+  });
+  const innerBeamCone = new THREE.Mesh(buildOutwardFlareConeGeo(4.8, 50, 20), innerBeamMat);
+  innerBeamCone.name = 'lighthouse_beam_core';
+  innerBeamCone.rotation.z = 0.085;
+
+  // Bright fresnel lens core right at the apex inside the lantern room
+  const lensCore = new THREE.Mesh(
+    new THREE.SphereGeometry(0.9, 12, 10),
+    new THREE.MeshBasicMaterial({
+      color: 0xfffbeb,
+      transparent: true,
+      opacity: 0.92,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    })
+  );
+  lensCore.name = 'lighthouse_lens_core';
+
+  const lighthousePoint = new THREE.PointLight(0xfde047, 58, 72, 1.35);
+  beamPivot.add(outerBeamCone, innerBeamCone, lensCore, lighthousePoint);
 
   group.add(tower, gallery, lanternGlass, domeRoof, beamPivot);
 
   group.traverse((c) => {
-    if ((c as THREE.Mesh).isMesh && c !== beamCone) {
+    if (
+      (c as THREE.Mesh).isMesh &&
+      c !== outerBeamCone &&
+      c !== innerBeamCone &&
+      c !== lensCore
+    ) {
       c.castShadow = true;
       c.receiveShadow = true;
     }
@@ -896,8 +942,31 @@ export function getOceanPreset3DAssemblyAudit(
 ): OceanPreset3DAudit {
   const { group, humanAnchor } = buildOceanPreset3D(presetId);
   let partsCount = 0;
+  let lighthouseBeamApexAtLantern: boolean | undefined;
+
   group.traverse((c) => {
-    if ((c as THREE.Mesh).isMesh) partsCount++;
+    const m = c as THREE.Mesh;
+    if (m.isMesh) {
+      partsCount++;
+      if (m.name === 'lighthouse_beam_cone') {
+        const pos = m.geometry.attributes.position as THREE.BufferAttribute;
+        let maxNearLanternRadius = 0;
+        let maxFarEndRadius = 0;
+        for (let i = 0; i < pos.count; i++) {
+          const vx = pos.getX(i);
+          const vy = pos.getY(i);
+          const vz = pos.getZ(i);
+          const radial = Math.hypot(vy, vz);
+          if (Math.abs(vx) < 2) {
+            if (radial > maxNearLanternRadius) maxNearLanternRadius = radial;
+          } else if (vx < -40) {
+            if (radial > maxFarEndRadius) maxFarEndRadius = radial;
+          }
+        }
+        // Apex right inside lantern (radius ~ 0) and flaring wide outward across the sea (> 6 m)
+        lighthouseBeamApexAtLantern = maxNearLanternRadius < 0.5 && maxFarEndRadius > 6.0;
+      }
+    }
   });
   const box = new THREE.Box3().setFromObject(group);
   const minY = Number(box.min.y.toFixed(2));
@@ -923,5 +992,6 @@ export function getOceanPreset3DAssemblyAudit(
     maxY,
     hasHumanAnchor: Number.isFinite(humanAnchor.y),
     isAnchoredDeepOrWaterline,
+    ...(lighthouseBeamApexAtLantern !== undefined ? { lighthouseBeamApexAtLantern } : {}),
   };
 }

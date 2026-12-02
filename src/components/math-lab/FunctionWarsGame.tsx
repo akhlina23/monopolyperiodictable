@@ -1,14 +1,18 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  BookOpen,
   Bot,
+  Check,
   CheckCircle2,
   Clock,
   Compass,
+  Copy,
   Crosshair,
   Delete,
   Eye,
   EyeOff,
   Flame,
+  KeyRound,
   Maximize2,
   Moon,
   RefreshCw,
@@ -17,6 +21,7 @@ import {
   Target,
   Trophy,
   Users,
+  X,
   ZoomIn,
   ZoomOut,
   AlertTriangle,
@@ -33,6 +38,7 @@ import {
   WORLD_MAX_Y,
   WORLD_MIN_X,
   WORLD_MIN_Y,
+  buildGeoGebraCoordinates,
   computeAiShotExpression,
   computeLaunchAngleDeg,
   createArenaMatch,
@@ -167,13 +173,55 @@ interface CameraState {
 
 const DEFAULT_CAMERA: CameraState = { centerX: 0, centerY: 0, zoom: 1 };
 
-const QUICK_FORMULA_PRESETS: Array<{ label: string; expr: string }> = [
-  { label: 'sin(x/2)*3', expr: '3*sin(x/2)' },
-  { label: 'Parabola', expr: '-0.025*x^2 + 0.6*x' },
-  { label: 'tanh S-Curve', expr: '5*tanh(x/4)' },
-  { label: 'abs V-Curve', expr: 'abs(x/2 - 5) - 5' },
-  { label: 'log Curve', expr: '3*log(abs(x)+1)' },
-  { label: '√x Arc', expr: '2.5*sqrt(abs(x))' },
+export function shouldShowTurnTimer(mode: GameMode, hotseatTimerEnabled: boolean): boolean {
+  return mode === 'hotseat' && hotseatTimerEnabled;
+}
+
+export const PRIMARY_QUICK_INSERT_PILLS: readonly string[] = [
+  'sin(x)',
+  'cos(x)',
+  'tan(x)',
+  'x',
+  '-x',
+];
+
+export const FEATURED_PRO_SHOT = {
+  expr: '-0.20 * tan(x / 13) + 0.40 * x',
+  label: 'Trik Asimtot Tan',
+  description: 'Trik Asimtot Tan: naik melewati tembok lalu menukik tajam ke target',
+} as const;
+
+export const SECONDARY_QUICK_INSERT_PILLS: readonly string[] = [
+  'sqrt(abs(x))',
+  'ln(abs(x))',
+  '(x^2)/20',
+  'tanh(x)',
+  'if(x < 8, x/2, 4)',
+  'clamp(3*sin(x/2), -2, 2)',
+];
+
+export const QUICK_INSERT_PILLS: readonly string[] = [
+  ...PRIMARY_QUICK_INSERT_PILLS,
+  ...SECONDARY_QUICK_INSERT_PILLS,
+];
+
+export const SMALL_FORMULAS_TO_TRY: ReadonlyArray<{ expr: string; description: string }> = [
+  {
+    expr: 'sqrt(x)',
+    description: 'Naik perlahan dan melandai dari meriam.',
+  },
+  {
+    expr: '-x^2 / 24 + 4x',
+    description: 'Busur parabola bersih untuk melompati rintangan.',
+  },
+  {
+    expr: 'if(x < 8, x / 2, 4)',
+    description: 'Fungsi piecewise: menanjak lalu mendatar lurus di x = 8.',
+  },
+  {
+    expr: 'clamp(3*sin(x / 2), -2, 2)',
+    description: 'Gelombang sinus yang puncaknya dipotong batas atas & bawah.',
+  },
 ];
 
 const FUNCTION_KEYS = [
@@ -187,6 +235,41 @@ const FUNCTION_KEYS = [
   { label: 'pi', insert: 'pi' },
 ];
 
+export const SECRET_GEOGEBRA_PASSCODE = '74';
+
+export const SECRET_GEOGEBRA_FORMULAS: readonly string[] = [
+  'p = {P, A, B, ...}',
+  'f(x) = FitPoly(p, n)',
+  'g(x) = Expand(f(x + x0))',
+];
+
+async function copyTextToClipboard(text: string): Promise<boolean> {
+  if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+    try {
+      await navigator.clipboard.writeText(text);
+      return true;
+    } catch {
+      // Fallback below when Clipboard API is blocked inside iframe
+    }
+  }
+  if (typeof document === 'undefined') return false;
+  try {
+    const textarea = document.createElement('textarea');
+    textarea.value = text;
+    textarea.setAttribute('readonly', '');
+    textarea.style.position = 'fixed';
+    textarea.style.opacity = '0';
+    textarea.style.pointerEvents = 'none';
+    document.body.appendChild(textarea);
+    textarea.select();
+    const ok = document.execCommand('copy');
+    document.body.removeChild(textarea);
+    return ok;
+  } catch {
+    return false;
+  }
+}
+
 // ============================================================================
 // MAIN FUNCTION WARS GAME COMPONENT
 // ============================================================================
@@ -194,12 +277,14 @@ export const FunctionWarsGame: React.FC = () => {
   const [mode, setMode] = useState<GameMode>('solo');
   const [theme, setTheme] = useState<ArenaTheme>('neon');
   const [livePreview, setLivePreview] = useState<boolean>(true);
+  const [hotseatTimerEnabled, setHotseatTimerEnabled] = useState<boolean>(true);
   const [match, setMatch] = useState<ArenaMatchState>(() => createArenaMatch('solo'));
   const [phase, setPhase] = useState<'AIMING' | 'FIRING' | 'AI_THINKING' | 'VICTORY'>('AIMING');
 
   const [expression, setExpression] = useState<string>('2.5*sin(x/3)');
   const [timeLeft, setTimeLeft] = useState<number>(TURN_DURATION_SEC);
   const [camera, setCamera] = useState<CameraState>(DEFAULT_CAMERA);
+  const isTimerActive = shouldShowTurnTimer(mode, hotseatTimerEnabled);
 
   // Scoring & history
   const [scores, setScores] = useState<Record<TeamId, number>>({ p1: 0, p2: 0, ai: 0 });
@@ -207,6 +292,15 @@ export const FunctionWarsGame: React.FC = () => {
   const [bestCombo, setBestCombo] = useState<number>(1);
   const [winnerLabel, setWinnerLabel] = useState<string>('');
   const [shotLog, setShotLog] = useState<ShotLogEntry[]>([]);
+
+  // Secret GeoGebra Formula Modal (unlocked exclusively with passcode "74")
+  const [secretModalOpen, setSecretModalOpen] = useState<boolean>(false);
+  const [secretUnlocked, setSecretUnlocked] = useState<boolean>(false);
+  const [secretInput, setSecretInput] = useState<string>('');
+  const [secretError, setSecretError] = useState<string>('');
+  const [secretShakeStep, setSecretShakeStep] = useState<0 | 1 | 2>(0);
+  const [copiedKey, setCopiedKey] = useState<string | null>(null);
+  const copyResetTimerRef = useRef<number | null>(null);
 
   // Refs for 60 FPS canvas animation & smooth interaction
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -249,7 +343,59 @@ export const FunctionWarsGame: React.FC = () => {
   });
 
   const activeUnit = useMemo(() => getActiveUnit(match), [match]);
+  const geoCoordinates = useMemo(() => buildGeoGebraCoordinates(match), [match]);
   const parsedExpr = useMemo(() => parseMathExpression(expression), [expression]);
+
+  const triggerCopyFeedback = useCallback(async (key: string, text: string) => {
+    const ok = await copyTextToClipboard(text);
+    if (!ok) return;
+    playArcadeSfx('tap');
+    setCopiedKey(key);
+    if (copyResetTimerRef.current !== null) {
+      window.clearTimeout(copyResetTimerRef.current);
+    }
+    copyResetTimerRef.current = window.setTimeout(() => {
+      setCopiedKey((cur) => (cur === key ? null : cur));
+      copyResetTimerRef.current = null;
+    }, 1900);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (copyResetTimerRef.current !== null) {
+        window.clearTimeout(copyResetTimerRef.current);
+      }
+    };
+  }, []);
+
+  // Close secret modal on Escape
+  useEffect(() => {
+    if (!secretModalOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setSecretModalOpen(false);
+        setSecretError('');
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [secretModalOpen]);
+
+  const handleSecretSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (secretInput.trim() === SECRET_GEOGEBRA_PASSCODE) {
+      playArcadeSfx('hit');
+      setSecretUnlocked(true);
+      setSecretError('');
+      setSecretInput('');
+      return;
+    }
+    playArcadeSfx('crater');
+    setSecretError('Kode akses salah');
+    setSecretShakeStep(1);
+    window.setTimeout(() => setSecretShakeStep(2), 75);
+    window.setTimeout(() => setSecretShakeStep(0), 160);
+  };
 
   const previewData = useMemo(() => {
     if (!parsedExpr.ok || !activeUnit) return null;
@@ -517,9 +663,9 @@ export const FunctionWarsGame: React.FC = () => {
     return () => window.clearTimeout(timer);
   }, [phase, launchShot, advanceTurnAfterShot]);
 
-  // 30-Second Turn Timer (active strictly during AIMING)
+  // 30-Second Turn Timer (active strictly during 2-Player Hotseat AIMING when enabled)
   useEffect(() => {
-    if (phase !== 'AIMING') return;
+    if (!isTimerActive || phase !== 'AIMING') return;
     const interval = window.setInterval(() => {
       setTimeLeft((prev) => {
         if (prev <= 0.1) {
@@ -529,11 +675,11 @@ export const FunctionWarsGame: React.FC = () => {
       });
     }, 100);
     return () => window.clearInterval(interval);
-  }, [phase]);
+  }, [isTimerActive, phase]);
 
-  // Auto-fire or auto-skip cleanly when 30s turn timer reaches 0
+  // Auto-fire or auto-skip cleanly when 30s turn timer reaches 0 (Hotseat only)
   useEffect(() => {
-    if (phase !== 'AIMING' || timeLeft > 0) return;
+    if (!isTimerActive || phase !== 'AIMING' || timeLeft > 0) return;
     if (parsedExpr.ok && expression.trim().length > 0) {
       launchShot(expression);
     } else {
@@ -544,7 +690,16 @@ export const FunctionWarsGame: React.FC = () => {
         advanceTurnAfterShot(cur, shooter.team);
       }
     }
-  }, [phase, timeLeft, parsedExpr.ok, expression, launchShot, spawnBanner, advanceTurnAfterShot]);
+  }, [
+    isTimerActive,
+    phase,
+    timeLeft,
+    parsedExpr.ok,
+    expression,
+    launchShot,
+    spawnBanner,
+    advanceTurnAfterShot,
+  ]);
 
   // ============================================================================
   // HIGH-DPI 60 FPS CARTESIAN CANVAS RENDERING LOOP
@@ -583,25 +738,6 @@ export const FunctionWarsGame: React.FC = () => {
 
     let rafId = 0;
     let lastTs = performance.now();
-
-    const drawStar = (
-      c: CanvasRenderingContext2D,
-      cx: number,
-      cy: number,
-      outerR: number,
-      innerR: number
-    ) => {
-      c.beginPath();
-      for (let i = 0; i < 10; i++) {
-        const r = i % 2 === 0 ? outerR : innerR;
-        const a = (i * Math.PI) / 5 - Math.PI / 2;
-        const px = cx + Math.cos(a) * r;
-        const py = cy + Math.sin(a) * r;
-        if (i === 0) c.moveTo(px, py);
-        else c.lineTo(px, py);
-      }
-      c.closePath();
-    };
 
     const renderFrame = (now: number) => {
       const dt = Math.min(0.05, (now - lastTs) / 1000);
@@ -792,134 +928,147 @@ export const FunctionWarsGame: React.FC = () => {
         ctx.restore();
       }
 
-      // 6. Solo Targets (Circles, Stars, Blocks)
-      const pulse = 0.5 + 0.5 * Math.sin(now * 0.005);
+      // 6. Pinpoint Precision Targets (compact glowing dot + thin crisp outer indicator ring)
+      const pulse = 0.5 + 0.5 * Math.sin(now * 0.0045);
       for (const t of curMatch.targets) {
         if (!t.alive) continue;
         const tx = toScreenX(t.x);
         const ty = toScreenY(t.y);
-        const tr = t.radius * scale;
+        const hitPx = Math.max(4.5, t.radius * scale);
+        const coreR = Math.max(3.2, Math.min(5.5, hitPx * 0.62));
+        const ringR = Math.max(coreR + 4.5, hitPx * 1.42);
 
         ctx.save();
-        // Glow halo
+        // Soft radial pinpoint glow
         ctx.beginPath();
-        ctx.arc(tx, ty, tr * (1.28 + pulse * 0.12), 0, Math.PI * 2);
-        ctx.fillStyle = `${t.color}28`;
+        ctx.arc(tx, ty, coreR * 2.1, 0, Math.PI * 2);
+        ctx.fillStyle = `${t.color}30`;
         ctx.fill();
 
-        if (t.shape === 'star') {
-          drawStar(ctx, tx, ty, tr * 1.15, tr * 0.52);
-          ctx.fillStyle = t.color;
-          ctx.fill();
-          ctx.lineWidth = 2;
-          ctx.strokeStyle = '#FFFFFF';
-          ctx.stroke();
-        } else if (t.shape === 'block') {
+        // Thin, crisp outer indicator ring (subtle shape accent for circle / star / block)
+        ctx.strokeStyle = isClassic ? t.color : `${t.color}CC`;
+        ctx.lineWidth = 1.4;
+        if (t.shape === 'block') {
           ctx.beginPath();
-          ctx.roundRect(tx - tr * 0.9, ty - tr * 0.9, tr * 1.8, tr * 1.8, 5);
-          ctx.fillStyle = t.color;
-          ctx.fill();
-          ctx.lineWidth = 2;
-          ctx.strokeStyle = '#FFFFFF';
-          ctx.stroke();
-          // Inner cross accent
-          ctx.strokeStyle = 'rgba(255,255,255,0.45)';
-          ctx.lineWidth = 1.5;
-          ctx.beginPath();
-          ctx.moveTo(tx - tr * 0.45, ty);
-          ctx.lineTo(tx + tr * 0.45, ty);
-          ctx.moveTo(tx, ty - tr * 0.45);
-          ctx.lineTo(tx, ty + tr * 0.45);
+          ctx.roundRect(tx - ringR * 0.92, ty - ringR * 0.92, ringR * 1.84, ringR * 1.84, 3);
           ctx.stroke();
         } else {
-          // Bullseye circle target
           ctx.beginPath();
-          ctx.arc(tx, ty, tr, 0, Math.PI * 2);
-          ctx.fillStyle = t.color;
-          ctx.fill();
-          ctx.lineWidth = 2;
-          ctx.strokeStyle = '#FFFFFF';
+          ctx.arc(tx, ty, ringR, 0, Math.PI * 2);
           ctx.stroke();
-
-          ctx.beginPath();
-          ctx.arc(tx, ty, tr * 0.45, 0, Math.PI * 2);
-          ctx.fillStyle = '#FFFFFF';
-          ctx.fill();
+          if (t.shape === 'star') {
+            // Crisp 4-point precision reticle ticks for bonus targets
+            const tickIn = ringR - 2;
+            const tickOut = ringR + 3.5;
+            ctx.beginPath();
+            ctx.moveTo(tx - tickOut, ty);
+            ctx.lineTo(tx - tickIn, ty);
+            ctx.moveTo(tx + tickIn, ty);
+            ctx.lineTo(tx + tickOut, ty);
+            ctx.moveTo(tx, ty - tickOut);
+            ctx.lineTo(tx, ty - tickIn);
+            ctx.moveTo(tx, ty + tickIn);
+            ctx.lineTo(tx, ty + tickOut);
+            ctx.stroke();
+          }
         }
 
-        // Points tag
-        ctx.font = '700 9.5px ui-monospace, monospace';
+        // Pinpoint glowing center dot
+        ctx.beginPath();
+        ctx.arc(tx, ty, coreR, 0, Math.PI * 2);
+        ctx.fillStyle = t.color;
+        ctx.fill();
+        ctx.lineWidth = 1.25;
+        ctx.strokeStyle = '#FFFFFF';
+        ctx.stroke();
+
+        ctx.beginPath();
+        ctx.arc(tx, ty, Math.max(1.4, coreR * 0.42), 0, Math.PI * 2);
+        ctx.fillStyle = '#FFFFFF';
+        ctx.fill();
+
+        // Clean compact target label beneath outer ring
+        ctx.font = '700 9px ui-monospace, SFMono-Regular, Menlo, monospace';
         ctx.textAlign = 'center';
         ctx.textBaseline = 'top';
-        ctx.fillStyle = isClassic ? '#0F172A' : '#E2E8F0';
-        ctx.fillText(`+${t.points}`, tx, ty + tr + 4);
+        ctx.fillStyle = isClassic ? '#334155' : '#CBD5E1';
+        ctx.fillText(`+${t.points}`, tx, ty + ringR + 3);
         ctx.restore();
       }
 
-      // 7. Squad Units (Graphwar-style Soldiers with Visors & Active Ring)
+      // 7. Pinpoint Precision Player ("You") & Squad Units
       const currentActiveUnit = getActiveUnit(curMatch);
       for (const u of curMatch.units) {
         if (!u.alive) continue;
         const ux = toScreenX(u.x);
         const uy = toScreenY(u.y);
-        const ur = u.radius * scale;
+        const hitPx = Math.max(4.5, u.radius * scale);
+        const coreR = Math.max(3.5, Math.min(5.8, hitPx * 0.68));
+        const ringR = Math.max(coreR + 5, hitPx * 1.5);
         const isTurnUnit = currentActiveUnit?.id === u.id && curPhase !== 'VICTORY';
+        const unitAccent = isClassic && u.team === 'p1' ? '#2563EB' : u.color;
 
         ctx.save();
 
-        // Active shooter rotating dashed ring + firing arrow
+        // Soft glow behind pinpoint core
+        ctx.beginPath();
+        ctx.arc(ux, uy, coreR * 2.3, 0, Math.PI * 2);
+        ctx.fillStyle = `${unitAccent}36`;
+        ctx.fill();
+
+        // Thin, crisp outer indicator ring
+        ctx.beginPath();
+        ctx.arc(ux, uy, ringR, 0, Math.PI * 2);
+        ctx.strokeStyle = unitAccent;
+        ctx.lineWidth = isTurnUnit ? 1.6 : 1.25;
+        ctx.stroke();
+
+        // Active shooter rotating precision dashed reticle + crisp direction arrow
         if (isTurnUnit) {
           ctx.save();
           ctx.translate(ux, uy);
-          ctx.rotate(now * 0.0022);
+          ctx.rotate(now * 0.002);
           ctx.beginPath();
-          ctx.arc(0, 0, ur + 7 + pulse * 2.5, 0, Math.PI * 2);
-          ctx.setLineDash([5, 4]);
-          ctx.strokeStyle = isClassic ? '#2563EB' : u.color;
-          ctx.lineWidth = 2.2;
+          ctx.arc(0, 0, ringR + 4.5 + pulse * 1.2, 0, Math.PI * 2);
+          ctx.setLineDash([4, 4]);
+          ctx.strokeStyle = isClassic ? 'rgba(37, 99, 235, 0.7)' : `${unitAccent}AA`;
+          ctx.lineWidth = 1.3;
           ctx.stroke();
           ctx.restore();
 
-          // Directional chevron
-          const dirX = ux + u.facing * (ur + 15);
-          ctx.fillStyle = isClassic ? '#2563EB' : u.color;
+          // Compact firing direction chevron
+          const dirX = ux + u.facing * (ringR + 10);
+          ctx.fillStyle = unitAccent;
           ctx.beginPath();
-          ctx.moveTo(dirX + u.facing * 7, uy);
-          ctx.lineTo(dirX - u.facing * 3, uy - 5);
-          ctx.lineTo(dirX - u.facing * 3, uy + 5);
+          ctx.moveTo(dirX + u.facing * 5.5, uy);
+          ctx.lineTo(dirX - u.facing * 2.5, uy - 3.6);
+          ctx.lineTo(dirX - u.facing * 2.5, uy + 3.6);
           ctx.closePath();
           ctx.fill();
         }
 
-        // Soldier helmet & body sphere
+        // Glowing pinpoint center dot
         ctx.beginPath();
-        ctx.arc(ux, uy, ur, 0, Math.PI * 2);
-        ctx.fillStyle = isClassic ? '#FACC15' : u.color;
+        ctx.arc(ux, uy, coreR, 0, Math.PI * 2);
+        ctx.fillStyle = unitAccent;
         ctx.fill();
-        ctx.lineWidth = 2;
-        ctx.strokeStyle = isClassic ? '#0F172A' : '#F8FAFC';
+        ctx.lineWidth = 1.4;
+        ctx.strokeStyle = '#FFFFFF';
         ctx.stroke();
 
-        // Tactical dark helmet top arc (Graphwar nod!)
         ctx.beginPath();
-        ctx.arc(ux, uy, ur, Math.PI * 1.05, Math.PI * 1.95);
-        ctx.fillStyle = u.team === 'p1' ? '#0F172A' : u.team === 'ai' ? '#881337' : '#78350F';
-        ctx.fill();
-
-        // Eye facing direction
-        ctx.beginPath();
-        ctx.arc(ux + u.facing * ur * 0.35, uy + ur * 0.1, Math.max(2, ur * 0.18), 0, Math.PI * 2);
+        ctx.arc(ux, uy, Math.max(1.5, coreR * 0.44), 0, Math.PI * 2);
         ctx.fillStyle = '#FFFFFF';
         ctx.fill();
 
-        // Crisp nameplate above soldier
+        // Crisp compact nameplate above outer ring
         ctx.font = '700 10px ui-sans-serif, system-ui, sans-serif';
         const nameW = ctx.measureText(u.name).width + 10;
         const pillX = ux - nameW * 0.5;
-        const pillY = uy - ur - 22;
-        ctx.fillStyle = isClassic ? 'rgba(255,255,255,0.94)' : 'rgba(15, 23, 42, 0.88)';
-        ctx.strokeStyle = isTurnUnit ? u.color : isClassic ? '#334155' : 'rgba(255,255,255,0.22)';
-        ctx.lineWidth = isTurnUnit ? 1.6 : 1;
+        const pillY = uy - ringR - 20;
+        ctx.fillStyle = isClassic ? 'rgba(255,255,255,0.92)' : 'rgba(15, 23, 42, 0.88)';
+        ctx.strokeStyle = isTurnUnit ? unitAccent : isClassic ? '#334155' : 'rgba(255,255,255,0.22)';
+        ctx.lineWidth = isTurnUnit ? 1.4 : 1;
         ctx.beginPath();
         ctx.roundRect(pillX, pillY, nameW, 15, 4);
         ctx.fill();
@@ -1136,14 +1285,27 @@ export const FunctionWarsGame: React.FC = () => {
     dragRef.current.active = false;
   };
 
-  const handleCanvasWheel = (e: React.WheelEvent<HTMLCanvasElement>) => {
-    e.preventDefault();
-    const factor = e.deltaY < 0 ? 1.12 : 0.89;
-    setCamera((prev) => ({
-      ...prev,
-      zoom: Math.max(0.65, Math.min(3.2, Number((prev.zoom * factor).toFixed(3)))),
-    }));
-  };
+  // Native non-passive wheel listener so scrolling over the canvas strictly zooms the grid
+  // without ever scrolling the main browser page.
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+
+    const handleNativeWheel = (e: WheelEvent) => {
+      e.preventDefault();
+      e.stopPropagation();
+      const factor = e.deltaY < 0 ? 1.12 : 0.89;
+      setCamera((prev) => ({
+        ...prev,
+        zoom: Math.max(0.65, Math.min(3.2, Number((prev.zoom * factor).toFixed(3)))),
+      }));
+    };
+
+    canvas.addEventListener('wheel', handleNativeWheel, { passive: false });
+    return () => {
+      canvas.removeEventListener('wheel', handleNativeWheel);
+    };
+  }, []);
 
   // ============================================================================
   // CHUNKY KEYPAD INPUT HELPERS
@@ -1167,8 +1329,8 @@ export const FunctionWarsGame: React.FC = () => {
   const handleBackspace = () => {
     playArcadeSfx('tap');
     setExpression((prev) => {
-      // Smartly delete whole function name like "tanh(" or "sin(" in one tap
-      const fnMatch = prev.match(/(tanh|sqrt|sin|cos|tan|abs|log|ln|exp|pi)\($/);
+      // Smartly delete whole function name like "clamp(", "tanh(", "sin(", or "if(" in one tap
+      const fnMatch = prev.match(/(clamp|tanh|sqrt|sin|cos|tan|abs|log|ln|exp|if|pi)\($/);
       if (fnMatch) return prev.slice(0, prev.length - fnMatch[0].length);
       return prev.slice(0, -1);
     });
@@ -1256,8 +1418,30 @@ export const FunctionWarsGame: React.FC = () => {
             </button>
           </div>
 
-          {/* Controls: Preview / Hard Mode, Theme Toggle, New Map */}
+          {/* Controls: Hotseat Timer Toggle, Preview / Hard Mode, Theme Toggle, New Map */}
           <div className="flex flex-wrap items-center gap-2">
+            {mode === 'hotseat' && (
+              <button
+                type="button"
+                onClick={() => {
+                  playArcadeSfx('tap');
+                  setHotseatTimerEnabled((prev) => {
+                    const next = !prev;
+                    if (next) setTimeLeft(TURN_DURATION_SEC);
+                    return next;
+                  });
+                }}
+                className={`px-3 py-1.5 rounded-lg text-xs font-semibold border inline-flex items-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap ${
+                  hotseatTimerEnabled
+                    ? 'bg-amber-500/18 border-amber-400/55 text-amber-200'
+                    : 'bg-slate-900/85 border-white/15 text-[#94A3B8] hover:text-white'
+                }`}
+              >
+                <Clock className="w-3.5 h-3.5" />
+                <span>{hotseatTimerEnabled ? 'Timer 30s: ON' : 'Timer 30s: OFF'}</span>
+              </button>
+            )}
+
             <button
               type="button"
               onClick={() => setLivePreview((v) => !v)}
@@ -1297,13 +1481,30 @@ export const FunctionWarsGame: React.FC = () => {
               <RefreshCw className="w-3.5 h-3.5 text-[#34D399]" />
               <span>Acak Peta</span>
             </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                setSecretError('');
+                setSecretModalOpen(true);
+              }}
+              title="ƒ(x)"
+              aria-label="Buka akses formula"
+              className="w-7 h-7 rounded-lg bg-slate-900/60 hover:bg-slate-800/80 border border-white/10 hover:border-white/20 text-[#64748B] hover:text-[#CBD5E1] inline-flex items-center justify-center cursor-pointer transition-colors"
+            >
+              <KeyRound className="w-3.5 h-3.5" />
+            </button>
           </div>
         </div>
 
-        {/* Turn Status + 30-Second Countdown Bar + Live Tabular Scoreboard */}
+        {/* Turn Status + Optional Hotseat 30-Second Countdown Bar + Live Tabular Scoreboard */}
         <div className="grid grid-cols-1 md:grid-cols-12 gap-3 items-center pt-2 border-t border-white/10">
           {/* Active Shooter Info */}
-          <div className="md:col-span-5 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs">
+          <div
+            className={`${
+              isTimerActive ? 'md:col-span-5' : 'md:col-span-7'
+            } flex flex-wrap items-center gap-x-3 gap-y-1 text-xs`}
+          >
             <span className="inline-flex items-center gap-1.5 font-display font-bold text-[#F4F1EA]">
               <Crosshair
                 className="w-4 h-4 shrink-0"
@@ -1323,36 +1524,50 @@ export const FunctionWarsGame: React.FC = () => {
             )}
           </div>
 
-          {/* 30-Second Turn Timer Bar */}
-          <div className="md:col-span-4 flex items-center gap-2.5">
-            <Clock
-              className={`w-4 h-4 shrink-0 ${
-                timeLeft <= 5 ? 'text-rose-400' : timeLeft <= 10 ? 'text-amber-400' : 'text-[#38BDF8]'
-              }`}
-            />
-            <div className="flex-1 h-2.5 rounded-full bg-slate-900 border border-white/10 overflow-hidden">
-              <div
-                className={`h-full transition-all duration-100 ${
+          {/* 30-Second Turn Timer Bar (2-Player Hotseat only, toggleable) */}
+          {isTimerActive && (
+            <div className="md:col-span-4 flex items-center gap-2.5">
+              <Clock
+                className={`w-4 h-4 shrink-0 ${
                   timeLeft <= 5
-                    ? 'bg-rose-500'
+                    ? 'text-rose-400'
                     : timeLeft <= 10
-                      ? 'bg-amber-400'
-                      : 'bg-[#38BDF8]'
+                      ? 'text-amber-400'
+                      : 'text-[#38BDF8]'
                 }`}
-                style={{ width: `${timerPct}%` }}
               />
+              <div className="flex-1 h-2.5 rounded-full bg-slate-900 border border-white/10 overflow-hidden">
+                <div
+                  className={`h-full transition-all duration-100 ${
+                    timeLeft <= 5
+                      ? 'bg-rose-500'
+                      : timeLeft <= 10
+                        ? 'bg-amber-400'
+                        : 'bg-[#38BDF8]'
+                  }`}
+                  style={{ width: `${timerPct}%` }}
+                />
+              </div>
+              <span
+                className={`font-mono tabular-nums text-xs font-bold w-11 text-right ${
+                  timeLeft <= 5
+                    ? 'text-rose-300'
+                    : timeLeft <= 10
+                      ? 'text-amber-300'
+                      : 'text-[#E2E8F0]'
+                }`}
+              >
+                {timeLeft.toFixed(1)}s
+              </span>
             </div>
-            <span
-              className={`font-mono tabular-nums text-xs font-bold w-11 text-right ${
-                timeLeft <= 5 ? 'text-rose-300' : timeLeft <= 10 ? 'text-amber-300' : 'text-[#E2E8F0]'
-              }`}
-            >
-              {timeLeft.toFixed(1)}s
-            </span>
-          </div>
+          )}
 
           {/* Unboxed Tabular Score / Squad Counter */}
-          <div className="md:col-span-3 flex items-center justify-start md:justify-end gap-3 text-xs font-mono tabular-nums">
+          <div
+            className={`${
+              isTimerActive ? 'md:col-span-3' : 'md:col-span-5'
+            } flex items-center justify-start md:justify-end gap-3 text-xs font-mono tabular-nums`}
+          >
             {mode === 'solo' ? (
               <>
                 <span className="text-[#34D399] font-bold">Skor: {scores.p1}</span>
@@ -1388,9 +1603,27 @@ export const FunctionWarsGame: React.FC = () => {
             onPointerMove={handleCanvasPointerMove}
             onPointerUp={handleCanvasPointerUp}
             onPointerCancel={handleCanvasPointerUp}
-            onWheel={handleCanvasWheel}
-            className="block w-full cursor-grab active:cursor-grabbing touch-none"
+            className="block w-full cursor-grab active:cursor-grabbing touch-none overscroll-contain"
           />
+
+          {/* Clean Subtle Scale Bar Overlay (Bottom-Left) */}
+          <div
+            className={`pointer-events-none absolute left-3 bottom-3 inline-flex items-center gap-2 rounded-xl px-2.5 py-1.5 text-[11px] font-mono tabular-nums backdrop-blur-md border ${
+              theme === 'classic'
+                ? 'bg-white/90 border-slate-300 text-slate-700 shadow-sm'
+                : 'bg-slate-950/85 border-white/15 text-[#CBD5E1] shadow-lg'
+            }`}
+          >
+            <span
+              aria-hidden="true"
+              className={`inline-block w-3.5 h-3.5 rounded-[2px] border ${
+                theme === 'classic'
+                  ? 'border-slate-500 bg-slate-200/60'
+                  : 'border-[#38BDF8]/70 bg-[#38BDF8]/15'
+              }`}
+            />
+            <span>1 kotak = 1 satuan</span>
+          </div>
 
           {/* Compact Pan / Zoom Controls Overlay (Bottom-Right) */}
           <div className="absolute right-3 bottom-3 flex items-center gap-1 rounded-xl bg-slate-950/85 backdrop-blur-md border border-white/15 p-1 shadow-lg">
@@ -1521,31 +1754,67 @@ export const FunctionWarsGame: React.FC = () => {
             </button>
           </div>
 
-          {/* Validation message OR Quick Curve Starters */}
-          <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-            {'error' in parsedExpr ? (
-              <div className="text-[#FDA4AF] font-medium flex items-center gap-1.5">
-                <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
-                <span>{parsedExpr.error}</span>
-              </div>
-            ) : (
-              <div className="flex flex-wrap items-center gap-1.5">
-                <span className="text-[11px] font-mono text-[#94A3B8] mr-1">Contoh cepat:</span>
-                {QUICK_FORMULA_PRESETS.map((preset) => (
-                  <button
-                    key={preset.label}
-                    type="button"
-                    onClick={() => {
-                      playArcadeSfx('tap');
-                      setExpression(preset.expr);
-                    }}
-                    className="px-2.5 py-1 rounded-lg bg-slate-900 hover:bg-slate-800 border border-white/10 hover:border-[#38BDF8]/50 text-[11px] font-mono text-[#CBD5E1] hover:text-white cursor-pointer transition-colors whitespace-nowrap"
-                  >
-                    {preset.label}
-                  </button>
-                ))}
-              </div>
-            )}
+          {/* Compact Parser Status Badge + Prioritized 2-Row Quick-Insert Workflow */}
+          <div className="space-y-2">
+            {/* Compact Parser Status Badge (ACCEPTED / SYNTAX ERROR) */}
+            <div className="flex flex-wrap items-center gap-2 text-xs">
+              {'error' in parsedExpr ? (
+                <>
+                  <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md bg-rose-500/15 border border-rose-400/50 font-mono text-[11px] font-bold tracking-wider text-rose-300">
+                    <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+                    <span>SYNTAX ERROR</span>
+                  </span>
+                  <span className="text-[#FDA4AF] text-xs font-medium">{parsedExpr.error}</span>
+                </>
+              ) : (
+                <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md bg-emerald-500/15 border border-emerald-400/45 font-mono text-[11px] font-bold tracking-wider text-emerald-300">
+                  <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+                  <span>ACCEPTED</span>
+                </span>
+              )}
+            </div>
+
+            {/* Primary Quick-Insert Bar (Top Row: 5 Core Building Blocks Only) */}
+            <div
+              className="flex flex-wrap items-center gap-1.5"
+              aria-label="Fungsi inti cepat"
+            >
+              <span className="text-[11px] font-mono text-[#7DD3FC] font-semibold shrink-0 pr-0.5">
+                Inti:
+              </span>
+              {PRIMARY_QUICK_INSERT_PILLS.map((snippet) => (
+                <button
+                  key={snippet}
+                  type="button"
+                  onClick={() => insertToken(snippet)}
+                  title={`Sisipkan ${snippet} ke kotak f(x)`}
+                  className="shrink-0 px-3 py-1.5 rounded-lg bg-[#0C2544] hover:bg-[#133A68] active:translate-y-0.5 border border-[#38BDF8]/50 hover:border-[#7DD3FC] text-xs font-mono font-bold text-[#F0F9FF] cursor-pointer transition-colors whitespace-nowrap"
+                >
+                  {snippet}
+                </button>
+              ))}
+            </div>
+
+            {/* Secondary Row (Fungsi Tambahan — underneath in a smaller strip) */}
+            <div
+              className="flex items-center gap-1.5 overflow-x-auto pt-0.5 pb-1"
+              aria-label="Fungsi tambahan"
+            >
+              <span className="text-[10px] font-mono text-[#94A3B8] shrink-0 pr-0.5">
+                Fungsi Tambahan:
+              </span>
+              {SECONDARY_QUICK_INSERT_PILLS.map((snippet) => (
+                <button
+                  key={snippet}
+                  type="button"
+                  onClick={() => insertToken(snippet)}
+                  title={`Sisipkan ${snippet} ke kotak f(x)`}
+                  className="shrink-0 px-2 py-1 rounded-md bg-slate-900/90 hover:bg-slate-800 active:translate-y-0.5 border border-white/10 hover:border-[#38BDF8]/50 text-[11px] font-mono font-medium text-[#CBD5E1] hover:text-white cursor-pointer transition-colors whitespace-nowrap"
+                >
+                  {snippet}
+                </button>
+              ))}
+            </div>
           </div>
 
           {/* Chunky Mobile-Friendly On-Screen Math Keypad (>=44px tap targets) */}
@@ -1733,8 +2002,375 @@ export const FunctionWarsGame: React.FC = () => {
         </div>
       </section>
 
+      {/* KOORDINAT OBJEK (GEOGEBRA READY) BOTTOM BAR */}
+      <section className="rounded-2xl bg-slate-950/75 backdrop-blur-md border border-white/12 p-3.5 sm:p-4 space-y-3">
+        <div className="flex flex-wrap items-start justify-between gap-2.5">
+          <div className="space-y-1 min-w-0 pt-0.5">
+            <div className="flex items-center gap-2 min-w-0">
+              <Crosshair className="w-4 h-4 text-[#38BDF8] shrink-0" />
+              <h2 className="font-display text-sm font-extrabold text-[#F4F1EA]">
+                Koordinat Objek (GeoGebra Ready)
+              </h2>
+            </div>
+            <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] font-mono text-[#94A3B8] tabular-nums">
+              <span>{geoCoordinates.playerCount} Player</span>
+              <span aria-hidden="true">·</span>
+              <span className="text-[#FDA4AF] font-semibold">
+                {geoCoordinates.aliveTargetCount} Target Aktif
+              </span>
+              <span aria-hidden="true">·</span>
+              <span>{geoCoordinates.obstacleCount} Rintangan</span>
+            </div>
+          </div>
+
+          <div className="flex flex-col items-start sm:items-end gap-1">
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => triggerCopyFeedback('geo-all', geoCoordinates.executeCommand)}
+                title='Salin format Hybrid Execute({"P=(...)", "A=(...)", ..., "Obs={Circle(...), Polygon(...)}"}) untuk paste sekali di kotak + Input... GeoGebra'
+                className={`px-3.5 py-2 rounded-xl text-xs font-bold border inline-flex items-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap ${
+                  copiedKey === 'geo-all'
+                    ? 'bg-emerald-500/20 border-emerald-400/60 text-emerald-200'
+                    : 'bg-[#0C2544] hover:bg-[#133A68] border-[#38BDF8]/55 text-[#E0F2FE]'
+                }`}
+              >
+                {copiedKey === 'geo-all' ? (
+                  <>
+                    <Check className="w-3.5 h-3.5 shrink-0" />
+                    <span>Tersalin!</span>
+                  </>
+                ) : (
+                  <>
+                    <Copy className="w-3.5 h-3.5 shrink-0" />
+                    <span>Copy Semua ke Clipboard</span>
+                  </>
+                )}
+              </button>
+
+              <button
+                type="button"
+                onClick={() => triggerCopyFeedback('geo-raw', geoCoordinates.clipboardText)}
+                title="Salin daftar baris mentah dipisahkan enter (P, A, B, O1, R1...)"
+                className={`px-3 py-2 rounded-xl text-xs font-semibold border inline-flex items-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap ${
+                  copiedKey === 'geo-raw'
+                    ? 'bg-emerald-500/20 border-emerald-400/60 text-emerald-200'
+                    : 'bg-slate-900/90 hover:bg-slate-800 border-white/15 text-[#CBD5E1] hover:text-white'
+                }`}
+              >
+                {copiedKey === 'geo-raw' ? (
+                  <>
+                    <Check className="w-3.5 h-3.5 shrink-0" />
+                    <span>Tersalin!</span>
+                  </>
+                ) : (
+                  <>
+                    <Copy className="w-3.5 h-3.5 shrink-0" />
+                    <span>Copy Raw Lines</span>
+                  </>
+                )}
+              </button>
+            </div>
+            <p className="text-[11px] text-[#94A3B8] sm:text-right leading-snug">
+              Paste langsung ke kotak Input Algebra GeoGebra (bukan Spreadsheet) agar koma tidak terpisah kolom.
+            </p>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-3 font-mono text-xs tabular-nums">
+          {/* Left 5 cols: Player + Targets */}
+          <div className="lg:col-span-5 rounded-xl bg-slate-900/80 border border-white/10 p-3 space-y-2.5">
+            {geoCoordinates.playerLine && (
+              <div className="space-y-1">
+                <div className="text-[11px] font-sans font-semibold text-[#7DD3FC]">
+                  Penembak Aktif
+                </div>
+                <div className="flex items-center justify-between gap-2 rounded-lg bg-slate-950/75 border border-white/8 px-2.5 py-1.5 text-[#E0F2FE]">
+                  <span className="truncate">{geoCoordinates.playerLine}</span>
+                  <button
+                    type="button"
+                    onClick={() => triggerCopyFeedback('geo-player', geoCoordinates.playerLine!)}
+                    aria-label="Salin koordinat penembak"
+                    className="text-[#94A3B8] hover:text-white cursor-pointer shrink-0 p-0.5"
+                  >
+                    {copiedKey === 'geo-player' ? (
+                      <Check className="w-3.5 h-3.5 text-[#34D399]" />
+                    ) : (
+                      <Copy className="w-3.5 h-3.5" />
+                    )}
+                  </button>
+                </div>
+              </div>
+            )}
+
+            <div className="space-y-1">
+              <div className="text-[11px] font-sans font-semibold text-[#FDA4AF]">
+                Target Aktif ({geoCoordinates.aliveTargetCount})
+              </div>
+              {geoCoordinates.targetEntries.length === 0 ? (
+                <div className="text-[11px] text-[#64748B]">Tidak ada target tersisa</div>
+              ) : (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                  {geoCoordinates.targetEntries.map((entry) => (
+                    <div
+                      key={entry.id}
+                      className="flex items-center justify-between gap-1.5 rounded-lg bg-slate-950/75 border border-white/8 px-2.5 py-1.5 text-[#F8FAFC]"
+                    >
+                      <span className="truncate">{entry.line}</span>
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        {entry.points !== undefined && (
+                          <span className="text-[10px] text-[#94A3B8]">+{entry.points}</span>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => triggerCopyFeedback(`geo-${entry.id}`, entry.line)}
+                          aria-label={`Salin ${entry.line}`}
+                          className="text-[#64748B] hover:text-white cursor-pointer shrink-0 p-0.5"
+                        >
+                          {copiedKey === `geo-${entry.id}` ? (
+                            <Check className="w-3 h-3 text-[#34D399]" />
+                          ) : (
+                            <Copy className="w-3 h-3" />
+                          )}
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          </div>
+
+          {/* Right 7 cols: Circular + Rectangular Obstacles */}
+          <div className="lg:col-span-7 rounded-xl bg-slate-900/80 border border-white/10 p-3 space-y-2.5">
+            <div className="space-y-1">
+              <div className="text-[11px] font-sans font-semibold text-[#CBD5E1]">
+                Rintangan Lingkaran ({geoCoordinates.circleLines.length})
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                {geoCoordinates.circleLines.map((line) => (
+                  <div
+                    key={line}
+                    className="flex items-center justify-between gap-1.5 rounded-lg bg-slate-950/75 border border-white/8 px-2.5 py-1.5 text-[#CBD5E1]"
+                  >
+                    <span className="truncate">{line}</span>
+                    <button
+                      type="button"
+                      onClick={() => triggerCopyFeedback(`geo-${line}`, line)}
+                      aria-label={`Salin ${line}`}
+                      className="text-[#64748B] hover:text-white cursor-pointer shrink-0 p-0.5"
+                    >
+                      {copiedKey === `geo-${line}` ? (
+                        <Check className="w-3 h-3 text-[#34D399]" />
+                      ) : (
+                        <Copy className="w-3 h-3" />
+                      )}
+                    </button>
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            {geoCoordinates.rectLines.length > 0 && (
+              <div className="space-y-1">
+                <div className="text-[11px] font-sans font-semibold text-[#FDE68A]">
+                  Rintangan Persegi Panjang ({geoCoordinates.rectLines.length})
+                </div>
+                <div className="space-y-1.5">
+                  {geoCoordinates.rectLines.map((line) => (
+                    <div
+                      key={line}
+                      className="flex items-center justify-between gap-2 rounded-lg bg-slate-950/75 border border-white/8 px-2.5 py-1.5 text-[#E2E8F0]"
+                    >
+                      <span className="overflow-x-auto whitespace-nowrap">{line}</span>
+                      <button
+                        type="button"
+                        onClick={() => triggerCopyFeedback(`geo-${line}`, line)}
+                        aria-label={`Salin ${line}`}
+                        className="text-[#64748B] hover:text-white cursor-pointer shrink-0 p-0.5"
+                      >
+                        {copiedKey === `geo-${line}` ? (
+                          <Check className="w-3 h-3 text-[#34D399]" />
+                        ) : (
+                          <Copy className="w-3 h-3" />
+                        )}
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+          </div>
+        </div>
+      </section>
+
+      {/* COMPACT "LATIHAN CEPAT / SMALL FORMULAS TO TRY" LESSONS CARD */}
+      <section className="rounded-2xl bg-slate-950/75 backdrop-blur-md border border-white/12 p-3.5 sm:p-4 space-y-2.5">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <BookOpen className="w-4 h-4 text-[#38BDF8] shrink-0" />
+            <h2 className="font-display text-sm font-extrabold text-[#F4F1EA]">
+              Latihan Cepat · Small Formulas to Try
+            </h2>
+          </div>
+          <span className="text-[11px] font-mono text-[#94A3B8]">
+            Klik rumus untuk memuat langsung ke f(x) & pratinjau lintasan
+          </span>
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
+          {SMALL_FORMULAS_TO_TRY.map((item) => {
+            const isSelected = expression.trim() === item.expr;
+            return (
+              <button
+                key={item.expr}
+                type="button"
+                onClick={() => {
+                  playArcadeSfx('tap');
+                  setExpression(item.expr);
+                }}
+                className={`text-left rounded-xl p-3 border transition-colors cursor-pointer space-y-1.5 ${
+                  isSelected
+                    ? 'bg-[#38BDF8]/12 border-[#38BDF8]/65'
+                    : 'bg-slate-900/80 hover:bg-slate-800/85 border-white/10 hover:border-[#38BDF8]/45'
+                }`}
+              >
+                <div className="font-mono text-xs sm:text-[13px] font-bold text-[#7DD3FC] break-words">
+                  f(x) = {item.expr}
+                </div>
+                <p className="text-[11px] leading-snug text-[#CBD5E1]">{item.description}</p>
+              </button>
+            );
+          })}
+        </div>
+      </section>
+
       {/* INTERACTIVE MATH FUNCTION STRATEGY & INTUITION DECK */}
       <FunctionWarsGuideDeck onApplyFormula={handleApplyGuideFormula} />
+
+      {/* DISCREET PASSWORD-GATED GEOGEBRA FORMULA MODAL */}
+      {secretModalOpen && (
+        <div
+          className="fixed inset-0 z-50 bg-slate-950/75 backdrop-blur-sm flex items-center justify-center p-4"
+          onClick={() => {
+            setSecretModalOpen(false);
+            setSecretError('');
+          }}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label={secretUnlocked ? 'Formula GeoGebra' : 'Masukkan kode akses'}
+            onClick={(e) => e.stopPropagation()}
+            className={`w-full max-w-sm rounded-2xl bg-slate-900/95 border border-white/15 p-4 shadow-[0_24px_60px_rgba(2,6,23,0.9)] space-y-3 transition-transform duration-75 ${
+              secretShakeStep === 1
+                ? 'translate-x-2'
+                : secretShakeStep === 2
+                  ? '-translate-x-2'
+                  : 'translate-x-0'
+            }`}
+          >
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2 text-xs font-display font-bold text-[#F4F1EA]">
+                <KeyRound className="w-3.5 h-3.5 text-[#7DD3FC]" />
+                <span>{secretUnlocked ? 'GeoGebra Base Formulas' : 'Masukkan kode akses'}</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setSecretModalOpen(false);
+                  setSecretError('');
+                }}
+                aria-label="Tutup"
+                className="w-7 h-7 rounded-lg hover:bg-white/10 text-[#94A3B8] hover:text-white inline-flex items-center justify-center cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            {!secretUnlocked ? (
+              <form onSubmit={handleSecretSubmit} className="space-y-2.5">
+                <div className="flex items-center gap-2">
+                  <input
+                    type="password"
+                    inputMode="numeric"
+                    autoFocus
+                    value={secretInput}
+                    onChange={(e) => {
+                      setSecretInput(e.target.value);
+                      if (secretError) setSecretError('');
+                    }}
+                    placeholder="Kode akses"
+                    aria-label="Masukkan kode akses"
+                    className="flex-1 min-h-[40px] rounded-xl bg-slate-950 border border-white/15 focus:border-[#38BDF8] px-3 font-mono text-sm text-[#F8FAFC] placeholder:text-[#64748B] focus:outline-none"
+                  />
+                  <button
+                    type="submit"
+                    className="min-h-[40px] px-4 rounded-xl bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-xs font-bold cursor-pointer transition-colors whitespace-nowrap"
+                  >
+                    Buka
+                  </button>
+                </div>
+                {secretError && (
+                  <p className="text-xs font-medium text-rose-400" role="alert">
+                    {secretError}
+                  </p>
+                )}
+              </form>
+            ) : (
+              <div className="space-y-2">
+                {SECRET_GEOGEBRA_FORMULAS.map((formula, idx) => {
+                  const key = `secret-formula-${idx}`;
+                  return (
+                    <div
+                      key={formula}
+                      className="flex items-center justify-between gap-2 rounded-xl bg-slate-950/90 border border-white/10 px-3 py-2 font-mono text-xs text-[#E0F2FE]"
+                    >
+                      <code className="overflow-x-auto whitespace-nowrap">{formula}</code>
+                      <button
+                        type="button"
+                        onClick={() => triggerCopyFeedback(key, formula)}
+                        aria-label={`Salin ${formula}`}
+                        className="shrink-0 w-7 h-7 rounded-lg hover:bg-white/10 text-[#94A3B8] hover:text-white inline-flex items-center justify-center cursor-pointer"
+                      >
+                        {copiedKey === key ? (
+                          <Check className="w-3.5 h-3.5 text-[#34D399]" />
+                        ) : (
+                          <Copy className="w-3.5 h-3.5" />
+                        )}
+                      </button>
+                    </div>
+                  );
+                })}
+
+                <button
+                  type="button"
+                  onClick={() =>
+                    triggerCopyFeedback('secret-all', SECRET_GEOGEBRA_FORMULAS.join('\n'))
+                  }
+                  className={`w-full min-h-[38px] rounded-xl text-xs font-bold border inline-flex items-center justify-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap ${
+                    copiedKey === 'secret-all'
+                      ? 'bg-emerald-500/20 border-emerald-400/60 text-emerald-200'
+                      : 'bg-[#0C2544] hover:bg-[#133A68] border-[#38BDF8]/55 text-[#E0F2FE]'
+                  }`}
+                >
+                  {copiedKey === 'secret-all' ? (
+                    <>
+                      <Check className="w-3.5 h-3.5" />
+                      <span>Tersalin!</span>
+                    </>
+                  ) : (
+                    <>
+                      <Copy className="w-3.5 h-3.5" />
+                      <span>Copy</span>
+                    </>
+                  )}
+                </button>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
     </div>
   );
 };

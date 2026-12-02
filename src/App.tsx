@@ -6,6 +6,7 @@ import { PhysicsLabHub } from './components/physics-lab/PhysicsLabHub';
 import { FunctionWarsGame } from './components/math-lab/FunctionWarsGame';
 import { GalaxyBackground } from './components/ui/GalaxyBackground';
 import { GlobalNavbar } from './components/ui/GlobalNavbar';
+import { UniversalCalculator } from './components/ui/UniversalCalculator';
 import { AISettingsModal } from './components/ai/AISettingsModal';
 import { AdminConsoleModal } from './components/admin/AdminConsoleModal';
 import { ELEMENTS_LIST } from './engine/gameEngine';
@@ -16,7 +17,9 @@ import {
   FluidThemeId,
   HubLaunchIntent,
   HubTab,
+  PhysicsChapterLaunchId,
   PhysicsModuleId,
+  PhysicsSectionMode,
   loadStoredFluidTheme,
   resolveFluidPalette,
   saveStoredFluidTheme,
@@ -62,10 +65,14 @@ export function App() {
   const [physicsLaunch, setPhysicsLaunch] = useState<{
     moduleId: PhysicsModuleId;
     windTunnelMode: '2d' | '3d';
+    section: PhysicsSectionMode;
+    chapter: PhysicsChapterLaunchId;
     nonce: number;
   }>({
     moduleId: 'wind-tunnel',
     windTunnelMode: '2d',
+    section: 'simulasi',
+    chapter: 'besaran',
     nonce: 0,
   });
 
@@ -135,6 +142,8 @@ export function App() {
         setPhysicsLaunch({
           moduleId: intent?.physicsModule ?? 'wind-tunnel',
           windTunnelMode: intent?.windTunnelMode ?? '2d',
+          section: intent?.physicsSection ?? 'simulasi',
+          chapter: intent?.physicsChapter ?? 'besaran',
           nonce,
         });
       } else if (tab === 'monopoly') {
@@ -264,6 +273,8 @@ export function App() {
           <PhysicsLabHub
             initialModuleId={physicsLaunch.moduleId}
             initialWindTunnelMode={physicsLaunch.windTunnelMode}
+            initialSection={physicsLaunch.section}
+            initialChapter={physicsLaunch.chapter}
             launchNonce={physicsLaunch.nonce}
             onHeavy3DChange={setPhysicsHeavy3D}
           />
@@ -296,6 +307,9 @@ export function App() {
           onClose={() => setIsRootAdminOpen(false)}
         />
       )}
+
+      {/* Persistent Global Floating Desmos-Style Scientific Calculator (Portal across all tabs) */}
+      <UniversalCalculator />
     </div>
   );
 }

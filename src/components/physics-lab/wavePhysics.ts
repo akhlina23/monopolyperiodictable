@@ -111,6 +111,9 @@ export class WaveTank2DSolver {
   oscilloscope: Float32Array = new Float32Array(120);
   oscCursor = 0;
 
+  /** Continuous accumulated phase for standing wave mode (prevents jumps on frequency drag) */
+  standingPhase = 0;
+
   constructor(initialMode: WaveLabMode = 'double_slit') {
     const n = this.width * this.height;
     this.prev = new Float32Array(n);
@@ -149,6 +152,7 @@ export class WaveTank2DSolver {
     this.oscilloscope.fill(0);
     this.oscCursor = 0;
     this.time = 0;
+    this.standingPhase = 0;
     this.sourceU = this.mode === 'doppler' ? 0.14 : 0.3;
     this.sourceV = 0.5;
   }
@@ -193,14 +197,16 @@ export class WaveTank2DSolver {
     let latestProbeVal = 0;
 
     if (this.mode === 'standing') {
-      // Exact resonant 2D cavity standing-wave heightfield for crisp 2D & 3D harmonic visualization
+      // Exact resonant 2D cavity standing-wave heightfield with smooth frequency-coupled phase integration
       const n = Math.max(1, Math.min(6, Math.round(this.config.standingHarmonicN)));
       const endMode = this.config.standingEnd;
       const kx = endMode === 'fixed' ? n * Math.PI : (n - 0.5) * Math.PI;
+      const standingOmega = computeStandingWaveOmegaRadSec(frequencyHz);
       for (let s = 0; s < substeps; s++) {
         this.time += 1.0;
+        this.standingPhase += (standingOmega / 60) * 0.5;
       }
-      const phase = Math.cos(this.time * omega * 0.55);
+      const phase = Math.cos(this.standingPhase);
       for (let y = 0; y < H; y++) {
         const vNorm = y / (H - 1);
         const transEnv = Math.sin(Math.PI * vNorm); // smooth transverse envelope
@@ -352,17 +358,50 @@ export class WaveTank2DSolver {
 }
 
 /**
+ * Direct visual angular velocity ω ∝ f for 2D & 3D Standing Wave oscillation.
+ * Scaled smoothly so 120 Hz oscillates slowly (~2.25 rad/s) and 860 Hz vibrates rapidly (~16.1 rad/s).
+ */
+export function computeStandingWaveOmegaRadSec(frequencyHz: number): number {
+  const safeF = Math.max(40, Math.min(1200, frequencyHz));
+  return (safeF / 120) * 2.25;
+}
+
+/**
+ * Live acoustic Frequency, Period (T = 1/f), and Wavelength (λ = c/f) HUD metrics.
+ */
+export function computeStandingWaveHudMetrics(frequencyHz: number): {
+  frequencyHz: number;
+  periodMs: number;
+  wavelengthCm: number;
+} {
+  const safeF = Math.max(20, frequencyHz);
+  return {
+    frequencyHz: Math.round(safeF),
+    periodMs: 1000 / safeF,
+    wavelengthCm: (SPEED_OF_SOUND_MS / safeF) * 100,
+  };
+}
+
+/**
  * Compute exact 1D standing wave harmonic displacement, envelope, nodes (Simpul), and antinodes (Perut).
+ * Supports direct frequency coupling (ω ∝ f) or continuous integrated phaseRad for glitch-free slider dragging.
  */
 export function computeStandingWaveProfile(
   harmonicN: number,
   endMode: StandingBoundaryEnd,
   timeSec: number,
-  sampleCount = 120
+  sampleCount = 120,
+  options?: { frequencyHz?: number; phaseRad?: number }
 ): StandingWaveProfile {
   const n = Math.max(1, Math.min(6, Math.round(harmonicN)));
   const k = endMode === 'fixed' ? n * Math.PI : (n - 0.5) * Math.PI;
-  const phase = Math.cos(timeSec * (2.6 + n * 0.55));
+  const phaseAngle =
+    typeof options?.phaseRad === 'number'
+      ? options.phaseRad
+      : typeof options?.frequencyHz === 'number'
+        ? timeSec * computeStandingWaveOmegaRadSec(options.frequencyHz)
+        : timeSec * (2.6 + n * 0.55);
+  const phase = Math.cos(phaseAngle);
   const samples: Array<{ u: number; y: number; envPos: number; envNeg: number }> = [];
 
   for (let i = 0; i <= sampleCount; i++) {

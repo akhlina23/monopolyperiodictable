@@ -378,6 +378,7 @@ async function startServer() {
       configFile: path.resolve(__appRoot, 'vite.config.ts'),
       server: {
         middlewareMode: true,
+        allowedHosts: true,
         hmr: false,
         ws: false,
         watch: process.env.DISABLE_HMR === 'true' ? null : {},

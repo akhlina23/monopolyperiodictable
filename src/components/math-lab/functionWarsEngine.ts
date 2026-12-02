@@ -9,6 +9,10 @@ export const WORLD_MIN_Y = -15;
 export const WORLD_MAX_Y = 15;
 export const TURN_DURATION_SEC = 30;
 export const CRATER_RADIUS = 2.4;
+export const PINPOINT_UNIT_RADIUS = 0.4;
+export const PINPOINT_TARGET_RADIUS = 0.42;
+export const PINPOINT_STAR_RADIUS = 0.44;
+export const HITBOX_PADDING = 0.12;
 
 export interface CircleObstacle {
   id: string;
@@ -93,11 +97,14 @@ export interface SimulatedShot {
 // ============================================================================
 // SAFE, ZERO-DEPENDENCY RECURSIVE-DESCENT MATH EXPRESSION PARSER
 // Supports: +, -, *, /, ^, (), unary -, implicit multiplication (2x, 3sin(x)),
-// constants (pi, e), and functions (sin, cos, tan, tanh, sinh, cosh, abs,
-// sqrt, log, ln, exp, asin, acos, atan, floor, ceil)
+// constants (pi, e), unary functions (sin, cos, tan, tanh, sinh, cosh, abs,
+// sqrt, log, ln, exp, asin, acos, atan, floor, ceil), piecewise conditional
+// if(cond, trueExpr, falseExpr) with <, <=, >, >=, ==, and clamp(expr, min, max)
 // ============================================================================
 
-type TokenType = 'NUM' | 'IDENT' | 'OP' | 'LPAREN' | 'RPAREN' | 'EOF';
+type TokenType = 'NUM' | 'IDENT' | 'OP' | 'CMP' | 'COMMA' | 'LPAREN' | 'RPAREN' | 'EOF';
+
+type CmpOp = '<' | '<=' | '>' | '>=' | '==';
 
 interface Token {
   type: TokenType;
@@ -124,6 +131,8 @@ const MATH_FUNCTIONS: Record<string, (v: number) => number> = {
   ceil: Math.ceil,
 };
 
+const MULTI_ARG_FUNCTIONS = new Set(['if', 'clamp']);
+
 const MATH_CONSTANTS: Record<string, number> = {
   pi: Math.PI,
   π: Math.PI,
@@ -135,14 +144,29 @@ type AstNode =
   | { kind: 'var' }
   | { kind: 'unary'; op: '+' | '-'; arg: AstNode }
   | { kind: 'binary'; op: '+' | '-' | '*' | '/' | '^'; left: AstNode; right: AstNode }
-  | { kind: 'call'; name: string; fn: (v: number) => number; arg: AstNode };
+  | { kind: 'call'; name: string; fn: (v: number) => number; arg: AstNode }
+  | {
+      kind: 'if';
+      condLeft: AstNode;
+      cmpOp: CmpOp;
+      condRight: AstNode;
+      trueBranch: AstNode;
+      falseBranch: AstNode;
+    }
+  | { kind: 'clamp'; value: AstNode; minExpr: AstNode; maxExpr: AstNode };
 
 export type ParsedMathExpr =
   | { ok: true; fn: (x: number) => number; normalized: string }
   | { ok: false; error: string };
 
 function tokenize(raw: string): { ok: true; tokens: Token[] } | { ok: false; error: string } {
-  const input = raw.trim().replace(/×/g, '*').replace(/÷/g, '/').replace(/−/g, '-');
+  const input = raw
+    .trim()
+    .replace(/×/g, '*')
+    .replace(/÷/g, '/')
+    .replace(/−/g, '-')
+    .replace(/≤/g, '<=')
+    .replace(/≥/g, '>=');
   if (!input) {
     return { ok: false, error: 'Masukkan persamaan f(x), mis. sin(x) atau 0.1*x^2' };
   }
@@ -179,12 +203,37 @@ function tokenize(raw: string): { ok: true; tokens: Token[] } | { ok: false; err
         i++;
       }
       const lower = ident.toLowerCase();
-      if (lower === 'x' || lower in MATH_FUNCTIONS || lower in MATH_CONSTANTS) {
+      if (
+        lower === 'x' ||
+        lower in MATH_FUNCTIONS ||
+        MULTI_ARG_FUNCTIONS.has(lower) ||
+        lower in MATH_CONSTANTS
+      ) {
         rawTokens.push({ type: 'IDENT', value: lower });
       } else {
         // Handle concatenated shorthand like "xsin" or "pix" -> reject unknown identifier clearly
         return { ok: false, error: `Fungsi/variabel tidak dikenal: "${ident}"` };
       }
+      continue;
+    }
+
+    // Two-character comparison operators: <=, >=, ==
+    const twoChar = input.slice(i, i + 2);
+    if (twoChar === '<=' || twoChar === '>=' || twoChar === '==') {
+      rawTokens.push({ type: 'CMP', value: twoChar });
+      i += 2;
+      continue;
+    }
+
+    if (ch === '<' || ch === '>') {
+      rawTokens.push({ type: 'CMP', value: ch });
+      i++;
+      continue;
+    }
+
+    if (ch === ',') {
+      rawTokens.push({ type: 'COMMA', value: ',' });
+      i++;
       continue;
     }
 
@@ -210,7 +259,7 @@ function tokenize(raw: string): { ok: true; tokens: Token[] } | { ok: false; err
   }
 
   // Insert implicit multiplication tokens where mathematically unambiguous:
-  // e.g. 2x -> 2*x, 2(x+1) -> 2*(x+1), (x+1)(x-1) -> (x+1)*(x-1), 2sin(x) -> 2*sin(x), xpi -> handled via tokens
+  // e.g. 2x -> 2*x, 2(x+1) -> 2*(x+1), (x+1)(x-1) -> (x+1)*(x-1), 2sin(x) -> 2*sin(x)
   const tokens: Token[] = [];
   for (let idx = 0; idx < rawTokens.length; idx++) {
     const cur = rawTokens[idx];
@@ -221,7 +270,9 @@ function tokenize(raw: string): { ok: true; tokens: Token[] } | { ok: false; err
     const curIsValue =
       cur.type === 'NUM' ||
       cur.type === 'RPAREN' ||
-      (cur.type === 'IDENT' && !(cur.value in MATH_FUNCTIONS));
+      (cur.type === 'IDENT' &&
+        !(cur.value in MATH_FUNCTIONS) &&
+        !MULTI_ARG_FUNCTIONS.has(cur.value));
 
     const nextStartsFactor =
       next.type === 'LPAREN' || next.type === 'IDENT' || next.type === 'NUM';
@@ -263,6 +314,39 @@ function evalAst(node: AstNode, x: number): number {
     }
     case 'call':
       return node.fn(evalAst(node.arg, x));
+    case 'if': {
+      const l = evalAst(node.condLeft, x);
+      const r = evalAst(node.condRight, x);
+      if (!Number.isFinite(l) || !Number.isFinite(r)) return NaN;
+      let passed = false;
+      switch (node.cmpOp) {
+        case '<':
+          passed = l < r;
+          break;
+        case '<=':
+          passed = l <= r;
+          break;
+        case '>':
+          passed = l > r;
+          break;
+        case '>=':
+          passed = l >= r;
+          break;
+        case '==':
+          passed = Math.abs(l - r) < 1e-9;
+          break;
+      }
+      return passed ? evalAst(node.trueBranch, x) : evalAst(node.falseBranch, x);
+    }
+    case 'clamp': {
+      const v = evalAst(node.value, x);
+      const lo = evalAst(node.minExpr, x);
+      const hi = evalAst(node.maxExpr, x);
+      if (!Number.isFinite(v) || !Number.isFinite(lo) || !Number.isFinite(hi)) return NaN;
+      const minV = Math.min(lo, hi);
+      const maxV = Math.max(lo, hi);
+      return Math.max(minV, Math.min(maxV, v));
+    }
   }
 }
 
@@ -327,6 +411,57 @@ export function parseMathExpression(raw: string): ParsedMathExpr {
       if (tok.value === 'x') return { kind: 'var' };
       if (tok.value in MATH_CONSTANTS) {
         return { kind: 'num', value: MATH_CONSTANTS[tok.value] };
+      }
+      if (tok.value === 'if') {
+        if (peek().type !== 'LPAREN') {
+          throw new Error('Fungsi if(kondisi, benar, salah) memerlukan tanda kurung');
+        }
+        consume(); // '('
+        const condLeft = parseExpr();
+        if (peek().type !== 'CMP') {
+          throw new Error(
+            'Kondisi if(...) memerlukan operator perbandingan (<, <=, >, >=, ==)'
+          );
+        }
+        const cmpOp = consume().value as CmpOp;
+        const condRight = parseExpr();
+        if (peek().type !== 'COMMA') {
+          throw new Error('Format if(kondisi, benar, salah) memerlukan tanda koma ","');
+        }
+        consume(); // ','
+        const trueBranch = parseExpr();
+        if (peek().type !== 'COMMA') {
+          throw new Error('Format if(kondisi, benar, salah) memerlukan cabang kedua setelah ","');
+        }
+        consume(); // ','
+        const falseBranch = parseExpr();
+        if (peek().type !== 'RPAREN') {
+          throw new Error('Tanda kurung tutup ")" kurang pada if(...)');
+        }
+        consume(); // ')'
+        return { kind: 'if', condLeft, cmpOp, condRight, trueBranch, falseBranch };
+      }
+      if (tok.value === 'clamp') {
+        if (peek().type !== 'LPAREN') {
+          throw new Error('Fungsi clamp(ekspresi, min, max) memerlukan tanda kurung');
+        }
+        consume(); // '('
+        const value = parseExpr();
+        if (peek().type !== 'COMMA') {
+          throw new Error('Format clamp(ekspresi, min, max) memerlukan batas min setelah ","');
+        }
+        consume(); // ','
+        const minExpr = parseExpr();
+        if (peek().type !== 'COMMA') {
+          throw new Error('Format clamp(ekspresi, min, max) memerlukan batas max setelah ","');
+        }
+        consume(); // ','
+        const maxExpr = parseExpr();
+        if (peek().type !== 'RPAREN') {
+          throw new Error('Tanda kurung tutup ")" kurang pada clamp(...)');
+        }
+        consume(); // ')'
+        return { kind: 'clamp', value, minExpr, maxExpr };
       }
       if (tok.value in MATH_FUNCTIONS) {
         if (peek().type !== 'LPAREN') {
@@ -426,17 +561,17 @@ export function isPointInObstacleSolid(
 
 function isPointHittingTarget(x: number, y: number, target: SoloTarget): boolean {
   if (target.shape === 'block') {
-    const half = target.radius * 1.05;
+    const half = target.radius + HITBOX_PADDING;
     return Math.abs(x - target.x) <= half && Math.abs(y - target.y) <= half;
   }
-  const hitR = target.radius + 0.25;
+  const hitR = target.radius + HITBOX_PADDING;
   const dx = x - target.x;
   const dy = y - target.y;
   return dx * dx + dy * dy <= hitR * hitR;
 }
 
 function isPointHittingUnit(x: number, y: number, unit: ArtilleryUnit): boolean {
-  const hitR = unit.radius + 0.25;
+  const hitR = unit.radius + HITBOX_PADDING;
   const dx = x - unit.x;
   const dy = y - unit.y;
   return dx * dx + dy * dy <= hitR * hitR;
@@ -486,9 +621,9 @@ export function simulateFunctionShot(params: {
       break;
     }
 
-    // Sub-step steeply sloped segments so projectiles never skip over targets or obstacles
+    // Sub-step steeply sloped segments so projectiles never skip over pinpoint targets or obstacles
     const segLen = Math.hypot(worldX - prevX, worldY - prevY);
-    const subSteps = Math.max(1, Math.min(14, Math.ceil(segLen / 0.14)));
+    const subSteps = Math.max(1, Math.min(20, Math.ceil(segLen / 0.1)));
 
     let stopped = false;
     for (let s = 1; s <= subSteps; s++) {
@@ -497,8 +632,8 @@ export function simulateFunctionShot(params: {
       const sy = prevY + (worldY - prevY) * t;
       const distFromShooter = Math.hypot(sx - shooter.x, sy - shooter.y);
 
-      // Clear shooter's own body before arming collisions
-      if (distFromShooter >= shooter.radius + 0.55) {
+      // Clear shooter's own pinpoint body before arming collisions
+      if (distFromShooter >= shooter.radius + 0.35) {
         // 1. Check solid obstacles (minus carved craters)
         if (isPointInObstacleSolid(sx, sy, obstacles, craters)) {
           points.push({ x: sx, y: sy });
@@ -605,10 +740,10 @@ export function createArenaMatch(mode: GameMode, seedInput?: number): ArenaMatch
     units.push({
       id: 'p1-0',
       team: 'p1',
-      name: 'Calculon',
+      name: 'You',
       x: Number(randRange(rng, -21.5, -18.5).toFixed(1)),
       y: Number(randRange(rng, -8.5, 4.5).toFixed(1)),
-      radius: 1.05,
+      radius: PINPOINT_UNIT_RADIUS,
       alive: true,
       facing: 1,
       color: '#38BDF8',
@@ -644,7 +779,7 @@ export function createArenaMatch(mode: GameMode, seedInput?: number): ArenaMatch
             shape: shapes[i].shape,
             x: tx,
             y: ty,
-            radius: shapes[i].shape === 'star' ? 1.15 : 1.05,
+            radius: shapes[i].shape === 'star' ? PINPOINT_STAR_RADIUS : PINPOINT_TARGET_RADIUS,
             points: shapes[i].points,
             alive: true,
             color: shapes[i].color,
@@ -659,7 +794,7 @@ export function createArenaMatch(mode: GameMode, seedInput?: number): ArenaMatch
           shape: shapes[i].shape,
           x: -2 + i * 4.2,
           y: (i % 2 === 0 ? 1 : -1) * 5.5,
-          radius: 1.05,
+          radius: PINPOINT_TARGET_RADIUS,
           points: shapes[i].points,
           alive: true,
           color: shapes[i].color,
@@ -668,7 +803,7 @@ export function createArenaMatch(mode: GameMode, seedInput?: number): ArenaMatch
     }
   } else {
     // 3v3 Squad Battle (Vs. AI or 2-Player Hotseat)
-    const leftNames = ['Calculon α', 'Calculon β', 'Calculon γ'];
+    const leftNames = ['You α', 'You β', 'You γ'];
     const rightNames =
       mode === 'vs-ai'
         ? ['Deep Thought α', 'Deep Thought β', 'Deep Thought γ']
@@ -683,7 +818,7 @@ export function createArenaMatch(mode: GameMode, seedInput?: number): ArenaMatch
         name: leftNames[i],
         x: Number(randRange(rng, -21.5, -13.0).toFixed(1)),
         y: Number(Math.max(-12, Math.min(12, ySlots[i] + randRange(rng, -2.5, 2.5))).toFixed(1)),
-        radius: 1.0,
+        radius: PINPOINT_UNIT_RADIUS,
         alive: true,
         facing: 1,
         color: '#38BDF8',
@@ -695,7 +830,7 @@ export function createArenaMatch(mode: GameMode, seedInput?: number): ArenaMatch
         name: rightNames[i],
         x: Number(randRange(rng, 13.0, 21.5).toFixed(1)),
         y: Number(Math.max(-12, Math.min(12, ySlots[i] + randRange(rng, -2.5, 2.5))).toFixed(1)),
-        radius: 1.0,
+        radius: PINPOINT_UNIT_RADIUS,
         alive: true,
         facing: -1,
         color: mode === 'vs-ai' ? '#FB7185' : '#F59E0B',
@@ -873,3 +1008,151 @@ export function computeAiShotExpression(
   const check = parseMathExpression(noisyExpr);
   return check.ok ? noisyExpr : bestExpr;
 }
+
+// ============================================================================
+// GEOGEBRA READY COORDINATE SERIALIZER
+// ============================================================================
+
+export interface GeoGebraTargetEntry {
+  id: string;
+  symbol: string;
+  line: string;
+  compactLine: string;
+  points?: number;
+}
+
+export interface GeoGebraCoordinateBundle {
+  playerLine: string | null;
+  playerX: number | null;
+  playerCount: number;
+  aliveTargetCount: number;
+  obstacleCount: number;
+  targetEntries: GeoGebraTargetEntry[];
+  targetLines: string[];
+  circleLines: string[];
+  rectLines: string[];
+  allLines: string[];
+  clipboardText: string;
+  executeCommand: string;
+}
+
+function formatGeoNumber(value: number): string {
+  const rounded = Math.round(value * 100) / 100;
+  return Object.is(rounded, -0) ? '0' : String(rounded);
+}
+
+function getTargetSymbol(index: number): string {
+  // Sequential A, B, C, D, E, F, G... via String.fromCharCode(65 + idx),
+  // skipping 'P' (charCode 80, index 15) so it never overwrites Player P in GeoGebra.
+  if (index < 15) return String.fromCharCode(65 + index);
+  if (index < 25) return String.fromCharCode(66 + index);
+  return `T${index + 1}`;
+}
+
+export function buildGeoGebraCoordinates(match: ArenaMatchState): GeoGebraCoordinateBundle {
+  const activeUnit =
+    getActiveUnit(match) ??
+    match.units.find((u) => u.team === 'p1' && u.alive) ??
+    match.units[0] ??
+    null;
+
+  const playerLine = activeUnit
+    ? `P = (${formatGeoNumber(activeUnit.x)}, ${formatGeoNumber(activeUnit.y)})`
+    : null;
+
+  // Strictly include 100% of currently alive / unhit targets (all shapes & point tiers,
+  // zero caps/slices) and strictly exclude already-destroyed targets.
+  const aliveTargets: Array<{ id: string; x: number; y: number; points?: number }> =
+    match.mode === 'solo'
+      ? match.targets
+          .filter((t) => Boolean(t.alive))
+          .map((t) => ({ id: t.id, x: t.x, y: t.y, points: t.points }))
+      : match.units
+          .filter((u) => Boolean(u.alive) && (!activeUnit || u.team !== activeUnit.team))
+          .map((u) => ({ id: u.id, x: u.x, y: u.y }));
+
+  const targetEntries: GeoGebraTargetEntry[] = aliveTargets.map((pt, idx) => {
+    const symbol = getTargetSymbol(idx);
+    const fx = formatGeoNumber(pt.x);
+    const fy = formatGeoNumber(pt.y);
+    return {
+      id: pt.id,
+      symbol,
+      line: `${symbol} = (${fx}, ${fy})`,
+      compactLine: `${symbol}=(${fx},${fy})`,
+      points: pt.points,
+    };
+  });
+
+  const targetLines = targetEntries.map((entry) => entry.line);
+
+  const circleLines: string[] = [];
+  const rectLines: string[] = [];
+  const obstacleExprs: string[] = [];
+  let circleIdx = 1;
+  let rectIdx = 1;
+
+  for (const obs of match.obstacles) {
+    if (obs.kind === 'circle') {
+      const cx = formatGeoNumber(obs.x);
+      const cy = formatGeoNumber(obs.y);
+      const r = formatGeoNumber(obs.radius);
+      circleLines.push(`O${circleIdx} = Circle((${cx}, ${cy}), ${r})`);
+      obstacleExprs.push(`Circle((${cx},${cy}),${r})`);
+      circleIdx++;
+    } else {
+      const halfW = obs.width * 0.5;
+      const halfH = obs.height * 0.5;
+      const xMin = formatGeoNumber(obs.x - halfW);
+      const xMax = formatGeoNumber(obs.x + halfW);
+      const yMin = formatGeoNumber(obs.y - halfH);
+      const yMax = formatGeoNumber(obs.y + halfH);
+      // 4 vertices in counter-clockwise order: bottom-left -> bottom-right -> top-right -> top-left
+      rectLines.push(
+        `R${rectIdx} = Polygon((${xMin}, ${yMin}), (${xMax}, ${yMin}), (${xMax}, ${yMax}), (${xMin}, ${yMax}))`
+      );
+      obstacleExprs.push(
+        `Polygon((${xMin},${yMin}),(${xMax},${yMin}),(${xMax},${yMax}),(${xMin},${yMax}))`
+      );
+      rectIdx++;
+    }
+  }
+
+  const allLines = [
+    ...(playerLine ? [playerLine] : []),
+    ...targetLines,
+    ...circleLines,
+    ...rectLines,
+  ];
+
+  // Hybrid GeoGebra Execute format: named points P, A, B... for FitPoly + bundled Obs={...} list
+  // so obstacles never collide with GeoGebra Spreadsheet cell names like O1 or R1.
+  const executeEntries: string[] = [];
+  if (activeUnit) {
+    executeEntries.push(`P=(${formatGeoNumber(activeUnit.x)},${formatGeoNumber(activeUnit.y)})`);
+  }
+  for (const entry of targetEntries) {
+    executeEntries.push(entry.compactLine);
+  }
+  if (obstacleExprs.length > 0) {
+    executeEntries.push(`Obs={${obstacleExprs.join(', ')}}`);
+  }
+
+  const executeCommand = `Execute({${executeEntries.map((entry) => JSON.stringify(entry)).join(', ')}})`;
+
+  return {
+    playerLine,
+    playerX: activeUnit ? Math.round(activeUnit.x * 100) / 100 : null,
+    playerCount: activeUnit ? 1 : 0,
+    aliveTargetCount: targetEntries.length,
+    obstacleCount: match.obstacles.length,
+    targetEntries,
+    targetLines,
+    circleLines,
+    rectLines,
+    allLines,
+    clipboardText: allLines.join('\n'),
+    executeCommand,
+  };
+}
+

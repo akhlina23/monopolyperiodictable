@@ -29,17 +29,27 @@ import {
   WaveTank2DSolver,
   WaveTelemetry,
   computeDopplerTelemetry,
+  computeStandingWaveHudMetrics,
+  computeStandingWaveOmegaRadSec,
   computeStandingWaveProfile,
 } from './wavePhysics';
 import {
   DEFAULT_OCEAN_PARAMS,
+  MAX_WIND_KNOTS,
+  MIN_WIND_KNOTS,
   OCEAN_PRESETS,
   OCEAN_WAVE_MODES,
   OceanPresetId,
   OceanSimParams,
   OceanTelemetry,
   OceanWaveMode,
+  computeCoupledHsFromWindAndDepth,
+  computeDepthBreakingCapHs,
   computeOceanTelemetry,
+  computeWindKnotsFromTargetHs,
+  getBeaufortScaleInfo,
+  getWindCompassInfo,
+  resolveEffectiveWindKnots,
 } from './oceanWavePhysics';
 import { Custom2DSilhouette, OceanRogueWave2D } from './OceanRogueWave2D';
 import { Custom3DUploadedVessel, OceanRogueWave3D } from './OceanRogueWave3D';
@@ -69,6 +79,7 @@ interface BasicWave2DProps {
   running: boolean;
   resetNonce: number;
   solverConfig: WaveSolverConfig;
+  showWavelengthBracket: boolean;
   probePos: { u: number; v: number };
   onProbePosChange: (pos: { u: number; v: number }) => void;
   onTelemetry: (t: WaveTelemetry, osc: number[]) => void;
@@ -82,6 +93,7 @@ const BasicWave2DCanvas: React.FC<BasicWave2DProps> = ({
   running,
   resetNonce,
   solverConfig,
+  showWavelengthBracket,
   probePos,
   onProbePosChange,
   onTelemetry,
@@ -97,6 +109,7 @@ const BasicWave2DCanvas: React.FC<BasicWave2DProps> = ({
     damping,
     running,
     solverConfig,
+    showWavelengthBracket,
     probePos,
     onTelemetry,
   });
@@ -107,6 +120,7 @@ const BasicWave2DCanvas: React.FC<BasicWave2DProps> = ({
     damping,
     running,
     solverConfig,
+    showWavelengthBracket,
     probePos,
     onTelemetry,
   };
@@ -136,6 +150,7 @@ const BasicWave2DCanvas: React.FC<BasicWave2DProps> = ({
     let rafId = 0;
     let lastHud = 0;
     let simTimeSec = 0;
+    let standingPhaseRad = 0;
     let lastTs = performance.now();
 
     const tick = (now: number) => {
@@ -147,6 +162,8 @@ const BasicWave2DCanvas: React.FC<BasicWave2DProps> = ({
 
       if (s.running) {
         simTimeSec += dt;
+        // Continuous phase integration strictly coupled to frequencyHz (ω ∝ f) so low Hz oscillates slowly and high Hz vibrates rapidly without phase jumps
+        standingPhaseRad += dt * computeStandingWaveOmegaRadSec(s.frequencyHz);
         probeVal = solver.step(
           s.frequencyHz,
           s.machNumber,
@@ -191,9 +208,9 @@ const BasicWave2DCanvas: React.FC<BasicWave2DProps> = ({
 
         const padX = 52;
         const rightX = cssW - 44;
-        const midY = cssH * 0.5;
+        const midY = cssH * 0.54;
         const spanW = rightX - padX;
-        const ampPx = cssH * 0.28;
+        const ampPx = cssH * 0.23;
 
         // Subtle grid
         ctx.strokeStyle = 'rgba(148,163,184,0.12)';
@@ -201,8 +218,8 @@ const BasicWave2DCanvas: React.FC<BasicWave2DProps> = ({
         for (let g = 0; g <= 8; g++) {
           const gx = padX + (g / 8) * spanW;
           ctx.beginPath();
-          ctx.moveTo(gx, 36);
-          ctx.lineTo(gx, cssH - 36);
+          ctx.moveTo(gx, 62);
+          ctx.lineTo(gx, cssH - 42);
           ctx.stroke();
         }
         ctx.beginPath();
@@ -216,8 +233,10 @@ const BasicWave2DCanvas: React.FC<BasicWave2DProps> = ({
           s.solverConfig.standingHarmonicN,
           s.solverConfig.standingEnd,
           simTimeSec,
-          120
+          120,
+          { phaseRad: standingPhaseRad, frequencyHz: s.frequencyHz }
         );
+        const hudMetrics = computeStandingWaveHudMetrics(s.frequencyHz);
 
         // Positive & Negative Standing Envelope (dashed)
         ctx.strokeStyle = 'rgba(56, 189, 248, 0.35)';
@@ -271,7 +290,6 @@ const BasicWave2DCanvas: React.FC<BasicWave2DProps> = ({
         if (s.solverConfig.standingEnd === 'fixed') {
           ctx.fillRect(rightX, midY - 26, 8, 52);
         } else {
-          // Free vertical guide rod + sliding ring
           ctx.strokeStyle = '#64748B';
           ctx.lineWidth = 3;
           ctx.beginPath();
@@ -299,7 +317,7 @@ const BasicWave2DCanvas: React.FC<BasicWave2DProps> = ({
           ctx.lineWidth = 1.6;
           ctx.stroke();
           ctx.fillStyle = '#FDA4AF';
-          ctx.fillText(`S${idx + 1}`, nx, midY + 20);
+          ctx.fillText(`S${idx + 1}`, nx, midY + 19);
         });
 
         // Clearly Mark Perut (Antinodes) at Envelope Maxima
@@ -311,23 +329,119 @@ const BasicWave2DCanvas: React.FC<BasicWave2DProps> = ({
           ctx.arc(ax, ay, 5, 0, Math.PI * 2);
           ctx.fill();
           ctx.fillStyle = '#FEF08A';
-          ctx.fillText(`P${idx + 1}`, ax, ay - 11);
+          ctx.fillText(`P${idx + 1}`, ax, ay - 10);
         });
 
-        // Legend Header
+        // Toggleable 1-Wavelength (λ) Bracket Indicator between two matching crests/nodes
+        if (s.showWavelengthBracket) {
+          let uStart = 0;
+          let uEnd = 1;
+          let bracketText = `1λ = ${hudMetrics.wavelengthCm.toFixed(1)} cm`;
+          let guideFromY = midY;
+
+          if (profile.wavelengthRatio <= 1.001) {
+            // Prefer spanning 1 full wavelength between matching positive antinodes (P1 -> P3) if both fit, else matching nodes (S1 -> S3)
+            if (
+              profile.antinodesU.length >= 3 &&
+              profile.antinodesU[0] + profile.wavelengthRatio <= 1.001
+            ) {
+              uStart = profile.antinodesU[0];
+              uEnd = profile.antinodesU[0] + profile.wavelengthRatio;
+              guideFromY = midY + ampPx;
+            } else {
+              uStart = profile.nodesU[0] ?? 0;
+              uEnd = Math.min(1, uStart + profile.wavelengthRatio);
+              guideFromY = midY + 24;
+            }
+          } else {
+            // Fundamental n=1 spans ½λ (fixed) or ¼λ (free) across string length L
+            const fracLabel = s.solverConfig.standingEnd === 'fixed' ? '½λ' : '¼λ';
+            const fracCm =
+              s.solverConfig.standingEnd === 'fixed'
+                ? hudMetrics.wavelengthCm * 0.5
+                : hudMetrics.wavelengthCm * 0.25;
+            bracketText = `${fracLabel} = ${fracCm.toFixed(1)} cm  (1λ = ${hudMetrics.wavelengthCm.toFixed(1)} cm)`;
+            guideFromY = midY + 24;
+          }
+
+          const bx1 = padX + uStart * spanW;
+          const bx2 = padX + uEnd * spanW;
+          const bracketY = cssH - 22;
+
+          // Subtle vertical reference guides
+          ctx.strokeStyle = 'rgba(56, 189, 248, 0.42)';
+          ctx.lineWidth = 1.2;
+          ctx.setLineDash([3, 3]);
+          ctx.beginPath();
+          ctx.moveTo(bx1, guideFromY);
+          ctx.lineTo(bx1, bracketY);
+          ctx.moveTo(bx2, guideFromY);
+          ctx.lineTo(bx2, bracketY);
+          ctx.stroke();
+          ctx.setLineDash([]);
+
+          // Horizontal dimension line + end ticks + arrowheads
+          ctx.strokeStyle = '#38BDF8';
+          ctx.lineWidth = 2;
+          ctx.beginPath();
+          ctx.moveTo(bx1, bracketY);
+          ctx.lineTo(bx2, bracketY);
+          ctx.moveTo(bx1, bracketY - 6);
+          ctx.lineTo(bx1, bracketY + 6);
+          ctx.moveTo(bx2, bracketY - 6);
+          ctx.lineTo(bx2, bracketY + 6);
+          // Arrowheads
+          ctx.moveTo(bx1 + 7, bracketY - 4);
+          ctx.lineTo(bx1 + 1, bracketY);
+          ctx.lineTo(bx1 + 7, bracketY + 4);
+          ctx.moveTo(bx2 - 7, bracketY - 4);
+          ctx.lineTo(bx2 - 1, bracketY);
+          ctx.lineTo(bx2 - 7, bracketY + 4);
+          ctx.stroke();
+
+          // Dark label backing centered cleanly on the bracket
+          ctx.font = 'bold 11px ui-monospace, monospace';
+          const textW = ctx.measureText(bracketText).width;
+          const midBx = Math.max(
+            padX + textW * 0.5 + 8,
+            Math.min(rightX - textW * 0.5 - 8, (bx1 + bx2) * 0.5)
+          );
+          ctx.fillStyle = '#060B16';
+          ctx.fillRect(midBx - textW * 0.5 - 8, bracketY - 10, textW + 16, 20);
+          ctx.strokeStyle = 'rgba(56, 189, 248, 0.5)';
+          ctx.lineWidth = 1;
+          ctx.strokeRect(midBx - textW * 0.5 - 8, bracketY - 10, textW + 16, 20);
+          ctx.fillStyle = '#BAE6FD';
+          ctx.textAlign = 'center';
+          ctx.fillText(bracketText, midBx, bracketY + 4);
+        }
+
+        // Top Canvas HUD: Live Frequency, Period & Wavelength Badge + Harmonic Legend
+        const freqBadgeText = `f = ${hudMetrics.frequencyHz} Hz · T = ${hudMetrics.periodMs.toFixed(2)} ms · λ = ${hudMetrics.wavelengthCm.toFixed(1)} cm`;
+        ctx.font = 'bold 11.5px ui-monospace, monospace';
+        const badgeW = Math.min(cssW - 32, ctx.measureText(freqBadgeText).width + 24);
+        ctx.fillStyle = 'rgba(7, 17, 32, 0.94)';
+        ctx.fillRect(14, 10, badgeW, 26);
+        ctx.strokeStyle = 'rgba(45, 212, 191, 0.55)';
+        ctx.lineWidth = 1.2;
+        ctx.strokeRect(14, 10, badgeW, 26);
         ctx.textAlign = 'left';
-        ctx.font = '600 11px ui-monospace, monospace';
-        ctx.fillStyle = '#E2E8F0';
+        ctx.fillStyle = '#5EEAD4';
+        ctx.fillText(freqBadgeText, 26, 27);
+
+        // Second subtle line for Harmonic Mode + Simpul/Perut counts
+        ctx.font = '600 10.5px ui-monospace, monospace';
+        ctx.fillStyle = '#CBD5E1';
         ctx.fillText(
           `Harmonik ke-${profile.harmonicN} · ${profile.endMode === 'fixed' ? 'Ujung Terikat (Fixed-Fixed)' : 'Ujung Bebas (Fixed-Free)'} · λ = ${profile.wavelengthRatio.toFixed(2)} L`,
           16,
-          24
+          51
         );
         ctx.textAlign = 'right';
         ctx.fillStyle = '#FDA4AF';
-        ctx.fillText(`● Simpul / Node (${profile.nodesU.length})`, cssW - 150, 24);
+        ctx.fillText(`● Simpul (${profile.nodesU.length})`, cssW - 122, 27);
         ctx.fillStyle = '#FEF08A';
-        ctx.fillText(`● Perut / Antinode (${profile.antinodesU.length})`, cssW - 16, 24);
+        ctx.fillText(`● Perut (${profile.antinodesU.length})`, cssW - 16, 27);
 
         ctx.restore();
         rafId = requestAnimationFrame(tick);
@@ -811,6 +925,7 @@ export const WaveTankLabView: React.FC<WaveTankLabViewProps> = ({
   const [machNumber, setMachNumber] = useState<number>(1.35);
   const [damping, setDamping] = useState<number>(0.18);
   const [solverConfig, setSolverConfig] = useState<WaveSolverConfig>(DEFAULT_WAVE_SOLVER_CONFIG);
+  const [showWavelengthBracket, setShowWavelengthBracket] = useState<boolean>(true);
   const [probePos, setProbePos] = useState<{ u: number; v: number }>({ u: 0.72, v: 0.5 });
   const [resetNonce, setResetNonce] = useState<number>(0);
   const [basicTelemetry, setBasicTelemetry] = useState<WaveTelemetry>(() =>
@@ -841,25 +956,119 @@ export const WaveTankLabView: React.FC<WaveTankLabViewProps> = ({
     });
   }, []);
 
+  const handleWindKnotsChange = useCallback((nextKnots: number) => {
+    setOceanParams((prev) => {
+      const coupled = computeCoupledHsFromWindAndDepth(
+        nextKnots,
+        prev.waterDepthM,
+        prev.crossingAngleDeg,
+        prev.mode
+      );
+      return {
+        ...prev,
+        windSpeedKnots: coupled.windSpeedKnots,
+        windEnergyPct: coupled.windEnergyPct,
+        significantHeightM: coupled.significantHeightM,
+        depthLimited: coupled.depthLimited,
+      };
+    });
+  }, []);
+
+  const handleWaterDepthChange = useCallback((nextDepthM: number) => {
+    setOceanParams((prev) => {
+      const currentKnots = resolveEffectiveWindKnots(prev);
+      const coupled = computeCoupledHsFromWindAndDepth(
+        currentKnots,
+        nextDepthM,
+        prev.crossingAngleDeg,
+        prev.mode
+      );
+      return {
+        ...prev,
+        waterDepthM: nextDepthM,
+        significantHeightM: coupled.significantHeightM,
+        windEnergyPct: coupled.windEnergyPct,
+        depthLimited: coupled.depthLimited,
+      };
+    });
+  }, []);
+
+  const handleCrossingAngleChange = useCallback((nextAngleDeg: number) => {
+    setOceanParams((prev) => {
+      const currentKnots = resolveEffectiveWindKnots(prev);
+      const coupled = computeCoupledHsFromWindAndDepth(
+        currentKnots,
+        prev.waterDepthM,
+        nextAngleDeg,
+        prev.mode
+      );
+      return {
+        ...prev,
+        crossingAngleDeg: nextAngleDeg,
+        significantHeightM: coupled.significantHeightM,
+        depthLimited: coupled.depthLimited,
+      };
+    });
+  }, []);
+
+  const handleManualHsChange = useCallback((targetHsM: number) => {
+    setOceanParams((prev) => {
+      const coupled = computeWindKnotsFromTargetHs(
+        targetHsM,
+        prev.waterDepthM,
+        prev.crossingAngleDeg,
+        prev.mode
+      );
+      return {
+        ...prev,
+        significantHeightM: coupled.significantHeightM,
+        windSpeedKnots: coupled.windSpeedKnots,
+        windEnergyPct: coupled.windEnergyPct,
+        depthLimited: coupled.depthLimited,
+      };
+    });
+  }, []);
+
   const handleTriggerRogueWave = useCallback(() => {
     setRunning(true);
-    setOceanParams((prev) => ({
-      ...prev,
-      significantHeightM: Math.max(prev.significantHeightM, 11.5),
-      windEnergyPct: Math.max(prev.windEnergyPct, 75),
-      roguePulseAgeSec: 0.01,
-    }));
+    setOceanParams((prev) => {
+      const targetDepth = Math.max(prev.waterDepthM, 35);
+      const targetKnots = Math.max(resolveEffectiveWindKnots(prev), 61);
+      const coupled = computeCoupledHsFromWindAndDepth(
+        targetKnots,
+        targetDepth,
+        prev.crossingAngleDeg,
+        prev.mode
+      );
+      return {
+        ...prev,
+        waterDepthM: targetDepth,
+        windSpeedKnots: coupled.windSpeedKnots,
+        windEnergyPct: coupled.windEnergyPct,
+        significantHeightM: coupled.significantHeightM,
+        depthLimited: coupled.depthLimited,
+        roguePulseAgeSec: 0.01,
+      };
+    });
   }, []);
 
   const handleSelectOceanMode = useCallback((mode: OceanWaveMode) => {
     setOceanParams((prev) => {
-      if (mode === 'tsunami') {
-        return { ...prev, mode, waterDepthM: 120, rogueHoleMode: false, roguePulseAgeSec: 0.01 };
-      }
-      if (mode === 'crossing_seas') {
-        return { ...prev, mode, crossingAngleDeg: 45, waterDepthM: 70 };
-      }
-      return { ...prev, mode, rogueHoleMode: false };
+      const nextDepth = mode === 'tsunami' ? 120 : mode === 'crossing_seas' ? 70 : prev.waterDepthM;
+      const nextAngle = mode === 'crossing_seas' ? 45 : prev.crossingAngleDeg;
+      const currentKnots = resolveEffectiveWindKnots(prev);
+      const coupled = computeCoupledHsFromWindAndDepth(currentKnots, nextDepth, nextAngle, mode);
+      return {
+        ...prev,
+        mode,
+        waterDepthM: nextDepth,
+        crossingAngleDeg: nextAngle,
+        significantHeightM: coupled.significantHeightM,
+        windEnergyPct: coupled.windEnergyPct,
+        depthLimited: coupled.depthLimited,
+        rogueHoleMode: mode === 'crossing_seas' ? prev.rogueHoleMode : false,
+        roguePulseAgeSec: mode === 'tsunami' ? 0.01 : prev.roguePulseAgeSec,
+      };
     });
     if (mode === 'tsunami') {
       setOceanPreset('island_lighthouse');
@@ -1221,83 +1430,161 @@ export const WaveTankLabView: React.FC<WaveTankLabViewProps> = ({
                 )}
               </div>
 
-              {/* Ocean Hydrodynamics Parameter Sliders */}
-              <div className="space-y-3 pt-1 border-t border-white/10">
-                <label className="block space-y-1 text-xs">
-                  <div className="flex justify-between">
-                    <span className="text-[#CBD5E1]">Significant Wave Height (H_s)</span>
-                    <span className="font-mono tabular-nums font-bold text-[#38BDF8]">
-                      {oceanParams.significantHeightM.toFixed(1)} m
-                    </span>
-                  </div>
-                  <input
-                    type="range"
-                    min={2}
-                    max={15}
-                    step={0.2}
-                    value={oceanParams.significantHeightM}
-                    onChange={(e) => updateOcean({ significantHeightM: Number(e.target.value) })}
-                    className="w-full accent-[#38BDF8] cursor-pointer"
-                  />
-                </label>
+              {/* Physically Coupled Ocean Hydrodynamics Controls (Wind Knots/Beaufort ↔ Depth Cap ↔ Hs) */}
+              {(() => {
+                const windKnots = resolveEffectiveWindKnots(oceanParams);
+                const beaufort = getBeaufortScaleInfo(windKnots);
+                const compass = getWindCompassInfo(oceanParams.windDirectionDeg ?? 90);
+                const depthCap = computeDepthBreakingCapHs(oceanParams.waterDepthM);
+                return (
+                  <div className="space-y-3.5 pt-2 border-t border-white/10">
+                    {/* 1. Primary Driver: Wind Speed (Knots + Beaufort Scale) */}
+                    <label className="block space-y-1 text-xs">
+                      <div className="flex items-baseline justify-between gap-2">
+                        <span className="text-[#CBD5E1]">Kecepatan Angin</span>
+                        <span className="font-mono tabular-nums font-bold text-[#2DD4BF] text-right">
+                          {windKnots} kt{' '}
+                          <span className="text-[10.5px] font-normal text-[#99F6E4]">
+                            · Bft {beaufort.scale} ({beaufort.labelId})
+                          </span>
+                        </span>
+                      </div>
+                      <input
+                        type="range"
+                        min={MIN_WIND_KNOTS}
+                        max={MAX_WIND_KNOTS}
+                        step={1}
+                        value={windKnots}
+                        onChange={(e) => handleWindKnotsChange(Number(e.target.value))}
+                        className="w-full accent-[#2DD4BF] cursor-pointer"
+                      />
+                    </label>
 
-                <label className="block space-y-1 text-xs">
-                  <div className="flex justify-between">
-                    <span className="text-[#CBD5E1]">Kecepatan Angin / Energi Badai</span>
-                    <span className="font-mono tabular-nums font-bold text-[#2DD4BF]">
-                      {oceanParams.windEnergyPct}%
-                    </span>
-                  </div>
-                  <input
-                    type="range"
-                    min={10}
-                    max={100}
-                    step={2}
-                    value={oceanParams.windEnergyPct}
-                    onChange={(e) => updateOcean({ windEnergyPct: Number(e.target.value) })}
-                    className="w-full accent-[#2DD4BF] cursor-pointer"
-                  />
-                </label>
+                    {/* 2. Wind Direction Dial (0°–360° rotating 3D swells, wind arrows & rain streaks) */}
+                    <div className="space-y-1.5 text-xs">
+                      <label className="block space-y-1">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-[#CBD5E1] flex items-center gap-1.5">
+                            <Compass className="w-3.5 h-3.5 text-[#38BDF8]" />
+                            <span>Arah Angin &amp; Alun</span>
+                          </span>
+                          <span className="font-mono tabular-nums font-bold text-[#38BDF8]">
+                            {compass.deg}° {compass.cardinalLabel}
+                          </span>
+                        </div>
+                        <input
+                          type="range"
+                          min={0}
+                          max={360}
+                          step={5}
+                          value={oceanParams.windDirectionDeg ?? 90}
+                          onChange={(e) =>
+                            updateOcean({ windDirectionDeg: Number(e.target.value) % 360 })
+                          }
+                          className="w-full accent-[#38BDF8] cursor-pointer"
+                        />
+                      </label>
+                      <div className="grid grid-cols-4 gap-1">
+                        {[
+                          { label: 'U 0°', deg: 0 },
+                          { label: 'T 90°', deg: 90 },
+                          { label: 'S 180°', deg: 180 },
+                          { label: 'B 270°', deg: 270 },
+                        ].map((dir) => {
+                          const isDirActive = (oceanParams.windDirectionDeg ?? 90) === dir.deg;
+                          return (
+                            <button
+                              key={dir.deg}
+                              type="button"
+                              onClick={() => updateOcean({ windDirectionDeg: dir.deg })}
+                              className={`py-1 rounded-md border font-mono text-[10px] font-semibold cursor-pointer transition-colors ${
+                                isDirActive
+                                  ? 'bg-[#0284C7]/35 border-[#38BDF8]/75 text-[#E0F2FE]'
+                                  : 'bg-slate-950/75 border-white/10 text-[#94A3B8] hover:text-white'
+                              }`}
+                            >
+                              {dir.label}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
 
-                <label className="block space-y-1 text-xs">
-                  <div className="flex justify-between">
-                    <span className="text-[#CBD5E1]">Kedalaman Laut (d)</span>
-                    <span className="font-mono tabular-nums font-bold text-[#F59E0B]">
-                      {oceanParams.waterDepthM} m{' '}
-                      <span className="text-[10px] font-normal text-[#94A3B8]">
-                        ({oceanParams.waterDepthM < 25 ? 'Dangkal' : 'Laut Dalam'})
-                      </span>
-                    </span>
-                  </div>
-                  <input
-                    type="range"
-                    min={5}
-                    max={200}
-                    step={5}
-                    value={oceanParams.waterDepthM}
-                    onChange={(e) => updateOcean({ waterDepthM: Number(e.target.value) })}
-                    className="w-full accent-[#F59E0B] cursor-pointer"
-                  />
-                </label>
+                    {/* 3. Water Depth d (Enforces physical shallow breaking limit H_max ≈ 0.78·d) */}
+                    <label className="block space-y-1 text-xs">
+                      <div className="flex justify-between gap-2">
+                        <span className="text-[#CBD5E1]">Kedalaman Laut (d)</span>
+                        <span className="font-mono tabular-nums font-bold text-[#F59E0B]">
+                          {oceanParams.waterDepthM} m{' '}
+                          <span className="text-[10px] font-normal text-[#94A3B8]">
+                            ({oceanParams.waterDepthM < 25 ? 'Dangkal · Pecah' : 'Laut Dalam'})
+                          </span>
+                        </span>
+                      </div>
+                      <input
+                        type="range"
+                        min={5}
+                        max={200}
+                        step={5}
+                        value={oceanParams.waterDepthM}
+                        onChange={(e) => handleWaterDepthChange(Number(e.target.value))}
+                        className="w-full accent-[#F59E0B] cursor-pointer"
+                      />
+                    </label>
 
-                <label className="block space-y-1 text-xs">
-                  <div className="flex justify-between">
-                    <span className="text-[#CBD5E1]">Sudut Silang Badai (θ)</span>
-                    <span className="font-mono tabular-nums font-bold text-[#A78BFA]">
-                      {oceanParams.crossingAngleDeg}°
-                    </span>
+                    {/* 4. Crossing Angle θ (Modulates Crossing Seas amplification & twin arrow convergence) */}
+                    <label className="block space-y-1 text-xs">
+                      <div className="flex justify-between gap-2">
+                        <span className="text-[#CBD5E1]">Sudut Silang Badai (θ)</span>
+                        <span className="font-mono tabular-nums font-bold text-[#A78BFA]">
+                          {oceanParams.crossingAngleDeg}°
+                        </span>
+                      </div>
+                      <input
+                        type="range"
+                        min={0}
+                        max={90}
+                        step={5}
+                        value={oceanParams.crossingAngleDeg}
+                        onChange={(e) => handleCrossingAngleChange(Number(e.target.value))}
+                        className="w-full accent-[#A78BFA] cursor-pointer"
+                      />
+                    </label>
+
+                    {/* 5. Bidirectional Coupled Dependent Variable: Significant Wave Height (Hs) */}
+                    <label className="block space-y-1 text-xs pt-1.5 border-t border-white/10">
+                      <div className="flex items-baseline justify-between gap-2">
+                        <span className="text-[#CBD5E1]">Significant Wave Height (H_s)</span>
+                        <span
+                          className={`font-mono tabular-nums font-bold ${
+                            oceanParams.depthLimited ? 'text-[#FCD34D]' : 'text-[#38BDF8]'
+                          }`}
+                        >
+                          {oceanParams.significantHeightM.toFixed(1)} m
+                        </span>
+                      </div>
+                      <input
+                        type="range"
+                        min={0.8}
+                        max={15}
+                        step={0.1}
+                        value={oceanParams.significantHeightM}
+                        onChange={(e) => handleManualHsChange(Number(e.target.value))}
+                        className="w-full accent-[#38BDF8] cursor-pointer"
+                      />
+                      <div
+                        className={`font-mono tabular-nums text-[10px] leading-snug ${
+                          oceanParams.depthLimited ? 'text-[#FCD34D]' : 'text-[#94A3B8]'
+                        }`}
+                      >
+                        {oceanParams.depthLimited
+                          ? `Terikat Kedalaman · Pecah dangkal H_max ≈ 0,78·d = ${depthCap.maxIndividualBreakHeightM} m (kap Hs ${depthCap.maxHsForDepthM.toFixed(1)} m)`
+                          : 'Terikat ke Angin & Kedalaman · Seret Hs untuk sinkronkan Angin (kt)'}
+                      </div>
+                    </label>
                   </div>
-                  <input
-                    type="range"
-                    min={0}
-                    max={90}
-                    step={5}
-                    value={oceanParams.crossingAngleDeg}
-                    onChange={(e) => updateOcean({ crossingAngleDeg: Number(e.target.value) })}
-                    className="w-full accent-[#A78BFA] cursor-pointer"
-                  />
-                </label>
-              </div>
+                );
+              })()}
 
               {/* Marine Object Presets + Custom 2D/3D Model Upload */}
               <div className="space-y-2.5 pt-2 border-t border-white/10">
@@ -1424,6 +1711,7 @@ export const WaveTankLabView: React.FC<WaveTankLabViewProps> = ({
                   running={running}
                   resetNonce={resetNonce}
                   solverConfig={solverConfig}
+                  showWavelengthBracket={showWavelengthBracket}
                   probePos={probePos}
                   onProbePosChange={setProbePos}
                   onTelemetry={handleBasicTelemetry}
@@ -1674,6 +1962,20 @@ export const WaveTankLabView: React.FC<WaveTankLabViewProps> = ({
                         </button>
                       ))}
                     </div>
+                    <button
+                      type="button"
+                      onClick={() => setShowWavelengthBracket((v) => !v)}
+                      className={`w-full px-3 py-2 rounded-lg border text-xs font-semibold flex items-center justify-between cursor-pointer transition-colors ${
+                        showWavelengthBracket
+                          ? 'bg-[#0284C7]/25 border-[#38BDF8]/65 text-[#E0F2FE]'
+                          : 'bg-slate-950/75 border-white/12 text-[#94A3B8] hover:text-white'
+                      }`}
+                    >
+                      <span>Penanda Bracket 1λ di Kanvas 2D</span>
+                      <span className="font-mono text-[11px]">
+                        {showWavelengthBracket ? 'Aktif' : 'Tersembunyi'}
+                      </span>
+                    </button>
                   </>
                 )}
 

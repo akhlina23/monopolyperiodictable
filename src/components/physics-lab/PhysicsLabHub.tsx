@@ -1,15 +1,22 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import {
+  Activity,
+  BookOpen,
   Box,
   Crosshair,
   Eye,
   Flame,
+  FlaskConical,
   Magnet,
   Orbit,
   Waves,
   Wind,
 } from 'lucide-react';
-import { PhysicsModuleId } from '../../types/hub';
+import {
+  PhysicsChapterLaunchId,
+  PhysicsModuleId,
+  PhysicsSectionMode,
+} from '../../types/hub';
 import { Point2D } from './windTunnel2DSolver';
 import { WindTunnel2D } from './WindTunnel2D';
 import { WindTunnel3D } from './WindTunnel3D';
@@ -19,7 +26,12 @@ import { WaveTankLabView } from './WaveTankLabView';
 import { ElectromagnetismLabView } from './ElectromagnetismLabView';
 import { MechanicsLabView } from './MechanicsLabView';
 import { ThermodynamicsLabView } from './ThermodynamicsLabView';
+import {
+  EarthquakeLabView,
+  EarthquakeTheorySyncPayload,
+} from './EarthquakeLabView';
 import { PhysicsTheoryPanel } from './PhysicsTheoryPanel';
+import { PhysicsMaterialModule } from './material/PhysicsMaterialModule';
 import {
   DEFAULT_WARP_PARAMS,
   GravityLabSubMode,
@@ -29,6 +41,8 @@ import {
 export interface PhysicsLabHubProps {
   initialModuleId?: PhysicsModuleId;
   initialWindTunnelMode?: '2d' | '3d';
+  initialSection?: PhysicsSectionMode;
+  initialChapter?: PhysicsChapterLaunchId;
   launchNonce?: number;
   onHeavy3DChange?: (isHeavy3D: boolean) => void;
 }
@@ -106,14 +120,26 @@ const ACTIVE_PHYSICS_MODULES: ActivePhysicsModuleMeta[] = [
       'bg-[#C2410C]/24 border-[#FB923C]/75 shadow-[0_8px_24px_rgba(251,146,60,0.28)]',
     icon: Flame,
   },
+  {
+    id: 'earthquake',
+    title: 'Earthquake & Structural',
+    subtitle: 'MDOF · Likuifaksi · TMD 3D',
+    accentHex: '#F59E0B',
+    activeCardClass:
+      'bg-[#B45309]/26 border-[#F59E0B]/75 shadow-[0_8px_24px_rgba(245,158,11,0.28)]',
+    icon: Activity,
+  },
 ];
 
 export const PhysicsLabHub: React.FC<PhysicsLabHubProps> = ({
   initialModuleId = 'wind-tunnel',
   initialWindTunnelMode = '2d',
+  initialSection = 'simulasi',
+  initialChapter = 'besaran',
   launchNonce = 0,
   onHeavy3DChange,
 }) => {
+  const [activeSection, setActiveSection] = useState<PhysicsSectionMode>(initialSection);
   const [activeModule, setActiveModule] = useState<PhysicsModuleId>(initialModuleId);
   const [windTunnelMode, setWindTunnelMode] = useState<'2d' | '3d'>(initialWindTunnelMode);
   const [opticsMode, setOpticsMode] = useState<OpticsViewMode>('2d');
@@ -124,6 +150,14 @@ export const PhysicsLabHub: React.FC<PhysicsLabHubProps> = ({
   const [emMode, setEmMode] = useState<'2d' | '3d'>('2d');
   const [mechanicsMode, setMechanicsMode] = useState<'2d' | '3d'>('2d');
   const [thermoMode, setThermoMode] = useState<'2d' | '3d'>('2d');
+  const [earthquakeMode, setEarthquakeMode] = useState<'2d' | '3d'>('3d');
+  const [earthquakeSync, setEarthquakeSync] = useState<EarthquakeTheorySyncPayload>({
+    earthquakeFreqHz: 1.05,
+    buildingAFreqHz: 1.0,
+    buildingBFreqHz: 0.41,
+    soil: 'soft-soil',
+    mw: 7.4,
+  });
 
   const handleWarpParamsChange = useCallback((patch: Partial<WarpSimParams>) => {
     setWarpParams((prev) => ({ ...prev, ...patch }));
@@ -144,24 +178,28 @@ export const PhysicsLabHub: React.FC<PhysicsLabHubProps> = ({
   // Sync deep-link launch intents into Physics Lab
   useEffect(() => {
     if (launchNonce > 0) {
+      setActiveSection(initialSection);
       setActiveModule(initialModuleId);
       setWindTunnelMode(initialWindTunnelMode);
     }
-  }, [initialModuleId, initialWindTunnelMode, launchNonce]);
+  }, [initialModuleId, initialWindTunnelMode, initialSection, launchNonce]);
 
   // Notify GPU guard whenever any Physics Lab 3D WebGL viewport is active
   useEffect(() => {
     const isAny3DActive =
-      (activeModule === 'wind-tunnel' && windTunnelMode === '3d') ||
-      (activeModule === 'optics' && opticsMode === '3d') ||
-      (activeModule === 'gravity' && (gravityMode === '3d' || gravitySubMode !== 'orbit')) ||
-      (activeModule === 'waves' && wavesMode === '3d') ||
-      (activeModule === 'electromagnetism' && emMode === '3d') ||
-      (activeModule === 'mechanics' && mechanicsMode === '3d') ||
-      (activeModule === 'thermodynamics' && thermoMode === '3d');
+      activeSection === 'simulasi' &&
+      ((activeModule === 'wind-tunnel' && windTunnelMode === '3d') ||
+        (activeModule === 'optics' && opticsMode === '3d') ||
+        (activeModule === 'gravity' && (gravityMode === '3d' || gravitySubMode !== 'orbit')) ||
+        (activeModule === 'waves' && wavesMode === '3d') ||
+        (activeModule === 'electromagnetism' && emMode === '3d') ||
+        (activeModule === 'mechanics' && mechanicsMode === '3d') ||
+        (activeModule === 'thermodynamics' && thermoMode === '3d') ||
+        (activeModule === 'earthquake' && earthquakeMode === '3d'));
     onHeavy3DChange?.(isAny3DActive);
     return () => onHeavy3DChange?.(false);
   }, [
+    activeSection,
     activeModule,
     windTunnelMode,
     opticsMode,
@@ -171,6 +209,7 @@ export const PhysicsLabHub: React.FC<PhysicsLabHubProps> = ({
     emMode,
     mechanicsMode,
     thermoMode,
+    earthquakeMode,
     onHeavy3DChange,
   ]);
 
@@ -192,56 +231,94 @@ export const PhysicsLabHub: React.FC<PhysicsLabHubProps> = ({
 
   return (
     <div className="max-w-[1480px] mx-auto w-full px-3 sm:px-5 pt-2 pb-8 space-y-4">
-      {/* Top Translucent Glass Physics Lab Header + 7-Module Selector Strip */}
+      {/* Top Translucent Glass Physics Lab Header + Simulasi vs Materi Switch */}
       <section className="rounded-2xl bg-slate-950/60 backdrop-blur-md border border-white/12 p-4 sm:p-5 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="space-y-1">
             <div className="flex items-center gap-2 text-xs font-mono text-[#7DD3FC]">
               <span>Physics Lab</span>
               <span aria-hidden="true">·</span>
-              <span>Simulasi Interaktif 2D &amp; 3D WebGL</span>
+              <span>
+                {activeSection === 'simulasi'
+                  ? 'Simulasi Interaktif 2D & 3D WebGL'
+                  : 'Materi Fisika · 3 Bab Interaktif & Mini-Quiz'}
+              </span>
             </div>
             <h1 className="font-display text-xl sm:text-2xl font-bold tracking-tight text-[#F4F1EA]">
               Laboratorium Fisika Komputasi
             </h1>
           </div>
 
-          <div className="text-xs text-[#CBD5E1] font-mono tabular-nums flex items-center gap-2">
-            <span className="text-[#32C48D] font-semibold">7 Modul Aktif</span>
-            <span aria-hidden="true">·</span>
-            <span className="text-[#94A3B8]">Semua Mendukung 2D &amp; 3D</span>
+          {/* Top Header Switch: Simulasi Lab vs Materi Fisika */}
+          <div className="inline-flex rounded-xl bg-slate-950/90 border border-white/15 p-1 text-xs font-semibold">
+            <button
+              type="button"
+              onClick={() => setActiveSection('simulasi')}
+              className={`px-3.5 py-2 rounded-lg flex items-center gap-2 cursor-pointer transition-all whitespace-nowrap ${
+                activeSection === 'simulasi'
+                  ? 'bg-[#2563EB] text-white shadow-[0_4px_16px_rgba(37,99,235,0.42)]'
+                  : 'text-[#94A3B8] hover:text-white'
+              }`}
+            >
+              <FlaskConical className="w-3.5 h-3.5 shrink-0" />
+              <span>Simulasi Lab</span>
+              <span className="font-mono text-[10px] opacity-85">8</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveSection('materi')}
+              className={`px-3.5 py-2 rounded-lg flex items-center gap-2 cursor-pointer transition-all whitespace-nowrap ${
+                activeSection === 'materi'
+                  ? 'bg-[#0284C7] text-white shadow-[0_4px_16px_rgba(2,132,199,0.42)]'
+                  : 'text-[#94A3B8] hover:text-white'
+              }`}
+            >
+              <BookOpen className="w-3.5 h-3.5 shrink-0" />
+              <span>Materi Fisika</span>
+              <span className="font-mono text-[10px] opacity-85">3 Bab</span>
+            </button>
           </div>
         </div>
 
-        {/* 7 Active Module Navigation Grid */}
-        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-7 gap-2">
-          {ACTIVE_PHYSICS_MODULES.map((mod) => {
-            const Icon = mod.icon;
-            const isSelected = activeModule === mod.id;
-            return (
-              <button
-                key={mod.id}
-                type="button"
-                onClick={() => setActiveModule(mod.id)}
-                className={`text-left p-2.5 rounded-xl border cursor-pointer transition-all duration-150 ${
-                  isSelected
-                    ? mod.activeCardClass
-                    : 'bg-slate-900/55 border-white/10 hover:border-white/30 hover:bg-slate-900/75'
-                }`}
-              >
-                <div className="flex items-center justify-between gap-1.5">
-                  <Icon className="w-4 h-4 shrink-0" style={{ color: mod.accentHex }} />
-                  <span className="text-[10px] font-mono font-bold text-[#32C48D]">2D/3D</span>
-                </div>
-                <div className="mt-1.5 font-display text-xs font-bold text-[#F4F1EA] leading-snug">
-                  {mod.title}
-                </div>
-                <div className="mt-0.5 text-[10px] text-[#94A3B8] truncate">{mod.subtitle}</div>
-              </button>
-            );
-          })}
-        </div>
+        {/* 8 Active Module Navigation Grid (only visible in Simulasi Lab mode) */}
+        {activeSection === 'simulasi' && (
+          <div className="grid grid-cols-2 sm:grid-cols-4 xl:grid-cols-8 gap-2">
+            {ACTIVE_PHYSICS_MODULES.map((mod) => {
+              const Icon = mod.icon;
+              const isSelected = activeModule === mod.id;
+              return (
+                <button
+                  key={mod.id}
+                  type="button"
+                  onClick={() => setActiveModule(mod.id)}
+                  className={`text-left p-2.5 rounded-xl border cursor-pointer transition-all duration-150 ${
+                    isSelected
+                      ? mod.activeCardClass
+                      : 'bg-slate-900/55 border-white/10 hover:border-white/30 hover:bg-slate-900/75'
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-1.5">
+                    <Icon className="w-4 h-4 shrink-0" style={{ color: mod.accentHex }} />
+                    <span className="text-[10px] font-mono font-bold text-[#32C48D]">2D/3D</span>
+                  </div>
+                  <div className="mt-1.5 font-display text-xs font-bold text-[#F4F1EA] leading-snug">
+                    {mod.title}
+                  </div>
+                  <div className="mt-0.5 text-[10px] text-[#94A3B8] truncate">{mod.subtitle}</div>
+                </button>
+              );
+            })}
+          </div>
+        )}
       </section>
+
+      {activeSection === 'materi' ? (
+        <PhysicsMaterialModule
+          initialChapter={initialChapter}
+          chapterNonce={launchNonce}
+        />
+      ) : (
+        <>
 
       {/* ACTIVE MODULE 1: Flagship 2D & 3D CFD Aerodynamics & Wind Tunnel */}
       {activeModule === 'wind-tunnel' && (
@@ -357,12 +434,24 @@ export const PhysicsLabHub: React.FC<PhysicsLabHubProps> = ({
         <ThermodynamicsLabView viewMode={thermoMode} onViewModeChange={setThermoMode} />
       )}
 
+      {/* ACTIVE MODULE 8: 2D & 3D Earthquake & Structural Resilience Simulator */}
+      {activeModule === 'earthquake' && (
+        <EarthquakeLabView
+          viewMode={earthquakeMode}
+          onViewModeChange={setEarthquakeMode}
+          onTheorySync={setEarthquakeSync}
+        />
+      )}
+
       {/* Rich Educational Reference Deck for Every Active Physics Lab Module */}
       <PhysicsTheoryPanel
         moduleId={activeModule}
         warpParams={warpParams}
         onWarpParamsChange={handleWarpParamsChange}
+        earthquakeSync={earthquakeSync}
       />
+        </>
+      )}
     </div>
   );
 };

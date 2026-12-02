@@ -5,6 +5,8 @@ import { AerodynamicsTheorySection } from './AerodynamicsTheorySection';
 import { OpticsTheorySection } from './OpticsTheorySection';
 import { GravityTheorySection } from './GravityTheorySection';
 import { WaveTheorySection } from './WaveTheorySection';
+import { EarthquakeTheorySection } from './EarthquakeTheorySection';
+import type { EarthquakeTheorySyncPayload } from './EarthquakeLabView';
 import type { WarpSimParams } from './warpCosmologyPhysics';
 
 interface ScientistProfile {
@@ -528,6 +530,74 @@ export const THEORY_DATA: Record<PhysicsModuleId, ModuleTheoryData> = {
     visualTitle: 'Diagram Kurva P–V & Tabel 4 Proses Utama Termodinamika',
     visualCaption: 'Luas daerah di bawah kurva P–V menyatakan besarnya usaha mekanik W yang dilakukan gas.',
   },
+  earthquake: {
+    title: 'Teori Seismologi, Dinamika Struktur MDOF & Rekayasa Tahan Gempa',
+    subtitle: 'Gelombang P/S/Rayleigh/Love, Resonansi Gedung (fn ≈ 10/N), Likuifaksi & Peredam Modern (Chopra · USGS · BMKG)',
+    accentHex: '#F59E0B',
+    historyText:
+      'Seismologi modern berkembang pesat sejak Charles Richter (1935) merumuskan skala magnitudo logaritmik dan Hiroo Kanamori (1977) menyempurnakannya menjadi Magnitudo Momen (Mw) yang akurat hingga gempa megathrust Mw 9+. Dalam teknik sipil, Anil K. Chopra dan para pelopor teknik kegempaan Jepang–AS memodelkan gedung bertingkat sebagai sistem pegas-massa-peredam terkopel (MDOF) untuk merancang Base Isolation, Cross-Bracing, dan Tuned Mass Damper.',
+    scientists: [
+      {
+        name: 'Charles F. Richter',
+        years: '1900–1985',
+        role: 'Pelopor Skala Magnitudo Logaritmik Gempa',
+        initials: 'CR',
+        accentHex: '#F59E0B',
+        wikipediaSlug: 'Charles_Francis_Richter',
+      },
+      {
+        name: 'Hiroo Kanamori',
+        years: '1936–sekarang',
+        role: 'Pencipta Skala Magnitudo Momen (Mw)',
+        initials: 'HK',
+        accentHex: '#38BDF8',
+        wikipediaSlug: 'Hiroo_Kanamori',
+      },
+    ],
+    howItWorks: [
+      'Saat patahan tektonik bergeser tiba-tiba, energi dilepaskan sebagai Gelombang P (longitudinal cepat tiba lebih dulu), diikuti Gelombang S (geser horizontal merusak setelah jeda t_S − t_P), lalu Gelombang Permukaan Rayleigh/Love yang menggulung bangunan tinggi.',
+      'Setiap lantai gedung terkopel lewat persamaan dinamika struktur M·ü + C·u̇ + K·u = −M·ü_g(t). Jika frekuensi gempa menyamai frekuensi alami gedung (fn ≈ 10/N Hz), terjadi Resonansi yang melipatgandakan simpangan antar-lantai (inter-story drift).',
+      'Kondisi geologi lokal sangat menentukan: cekungan tanah lunak (seperti Mexico City 1985) memperkuat gelombang periode panjang, sedangkan pasir jenuh air pada Mw ≥ 7.0 mengalami Likuifaksi—kehilangan daya dukung sehingga fondasi amblas dan miring.',
+      'Rekayasa tahan gempa modern memutus gaya geser dari tanah (Base Isolation), mengunci rangka lateral (Cross-Bracing), atau memasang bandul puncak anti-fase (Tuned Mass Damper 660 ton ala Taipei 101).',
+    ],
+    formulas: [
+      {
+        name: 'Persamaan Dinamika Struktur MDOF (Chopra)',
+        formula: 'M·ü + C·u̇ + K·u = −M·ü_g(t)',
+        variables: 'M: matriks massa lantai, C: redaman, K: kekakuan kolom, ü_g(t): percepatan tanah',
+      },
+      {
+        name: 'Frekuensi Alami & Rasio Drift Antar-Lantai',
+        formula: 'fn ≈ 10 / N (Hz)   |   Drift = |u_i − u_(i−1)| / h',
+        variables: 'N: jumlah lantai, h: tinggi antar-lantai (~3.2 m); drift > 2.5% memicu keruntuhan beton',
+      },
+      {
+        name: 'Energi Gempa & Jarak Episentrum (S − P)',
+        formula: 'E₂ / E₁ = 31.6^(ΔMw)   |   d ≈ 8.4 · (t_S − t_P) km',
+        variables: 'Kenaikan +1.0 Mw = 10× amplitudo & ~31.6× energi; v_P ≈ 6.0 km/s, v_S ≈ 3.5 km/s',
+      },
+    ],
+    applications: [
+      {
+        title: 'Gedung Pencakar Langit Taipei 101',
+        detail: 'Bola baja emas TMD seberat 660 ton tergantung di lantai 87–92 meredam hingga 40% ayunan gempa & topan.',
+      },
+      {
+        title: 'Rumah Sakit & Pusat Data Ber-Base Isolation',
+        detail: 'Bantalan karet-timbal menjaga fasilitas vital tetap beroperasi utuh meski diguncang gempa Mw 8+.',
+      },
+      {
+        title: 'Sistem Peringatan Dini Gempa (EEWS)',
+        detail: 'Mendeteksi gelombang P cepat lebih dulu untuk mengirim peringatan beberapa detik sebelum gelombang S tiba.',
+      },
+      {
+        title: 'Pemetaan Mikrozonasi & Mitigasi Likuifaksi',
+        detail: 'Mencegah pembangunan tanpa tiang pancang dalam di atas endapan pasir jenuh air rawan likuifaksi.',
+      },
+    ],
+    visualTitle: 'Deck Teori Teknik Kegempaan (4 Tab): Gelombang, Spektrum Resonansi, Retrofit & Kalkulator',
+    visualCaption: 'USGS · Chopra (Dynamics of Structures) · Practical Engineering · BMKG Indonesia',
+  },
 };
 
 // ---------------------------------------------------------------------------
@@ -935,12 +1005,14 @@ export interface PhysicsTheoryPanelProps {
   moduleId: PhysicsModuleId;
   warpParams?: WarpSimParams;
   onWarpParamsChange?: (patch: Partial<WarpSimParams>) => void;
+  earthquakeSync?: EarthquakeTheorySyncPayload;
 }
 
 export const PhysicsTheoryPanel: React.FC<PhysicsTheoryPanelProps> = ({
   moduleId,
   warpParams,
   onWarpParamsChange,
+  earthquakeSync,
 }) => {
   const data = THEORY_DATA[moduleId];
 
@@ -1074,6 +1146,15 @@ export const PhysicsTheoryPanel: React.FC<PhysicsTheoryPanelProps> = ({
         {moduleId === 'electromagnetism' && <ElectromagnetismVisualRef />}
         {moduleId === 'mechanics' && <MechanicsVisualRef />}
         {moduleId === 'thermodynamics' && <ThermodynamicsVisualRef />}
+        {moduleId === 'earthquake' && (
+          <EarthquakeTheorySection
+            liveEarthquakeFreqHz={earthquakeSync?.earthquakeFreqHz}
+            liveBuildingAFreqHz={earthquakeSync?.buildingAFreqHz}
+            liveBuildingBFreqHz={earthquakeSync?.buildingBFreqHz}
+            liveSoil={earthquakeSync?.soil}
+            liveMw={earthquakeSync?.mw}
+          />
+        )}
       </div>
     </section>
   );
