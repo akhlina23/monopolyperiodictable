@@ -20,6 +20,14 @@ import {
 import { Point2D } from './windTunnel2DSolver';
 import { WindTunnel2D } from './WindTunnel2D';
 import { WindTunnel3D } from './WindTunnel3D';
+import {
+  LiveAeroTelemetry,
+  WindTunnelAnalyticsDeck,
+} from './WindTunnelAnalyticsDeck';
+import {
+  CARBON_FIBER_UI_STYLE,
+  WindTunnelMaterialId,
+} from './windTunnelMaterials';
 import { OpticsLabView, OpticsViewMode } from './OpticsLabView';
 import { GravityLabView } from './GravityLabView';
 import { WaveTankLabView } from './WaveTankLabView';
@@ -163,10 +171,28 @@ export const PhysicsLabHub: React.FC<PhysicsLabHubProps> = ({
     setWarpParams((prev) => ({ ...prev, ...patch }));
   }, []);
 
-  // Shared Wind Tunnel environment state bridging 2D CFD grid and 3D WebGL chamber
+  // Shared Wind Tunnel environment state bridging 2D CFD grid, 3D WebGL chamber & live Analytics Deck
   const [windSpeedMs, setWindSpeedMs] = useState<number>(45);
   const [ambientTempC, setAmbientTempC] = useState<number>(20);
   const [rideHeightMm, setRideHeightMm] = useState<number>(30);
+  const [materialId, setMaterialId] = useState<WindTunnelMaterialId>('carbon');
+  const [altitudeM, setAltitudeM] = useState<number>(0);
+  const [liveAeroTelemetry, setLiveAeroTelemetry] = useState<LiveAeroTelemetry>({
+    windSpeedMs: 45,
+    ambientTempC: 20,
+    cd: 0.78,
+    cl: -2.25,
+    dragForceN: 1470,
+    liftForceN: -4241,
+    reynolds: 1.6e7,
+    frontalAreaM2: 1.52,
+    characteristicLengthM: 5.4,
+    pitchDeg: 0,
+    isGroundVehicle: true,
+    groundEffectIntensity: 0.78,
+    modelLabel: '2026 Red Bull RB22 (Formula 1)',
+    mode: initialWindTunnelMode,
+  });
   const [latest2DContour, setLatest2DContour] = useState<Point2D[]>([]);
   const [latest2DLabel, setLatest2DLabel] = useState<string>('Mobil F1');
   const [extrudeSignal, setExtrudeSignal] = useState<{
@@ -323,26 +349,29 @@ export const PhysicsLabHub: React.FC<PhysicsLabHubProps> = ({
       {/* ACTIVE MODULE 1: Flagship 2D & 3D CFD Aerodynamics & Wind Tunnel */}
       {activeModule === 'wind-tunnel' && (
         <section
-          className={`rounded-2xl border border-white/12 p-4 sm:p-5 space-y-4 ${
+          className={`rounded-2xl border border-slate-500/30 p-4 sm:p-5 space-y-4 ${
             windTunnelMode === '3d'
-              ? 'bg-slate-950/78'
-              : 'bg-slate-950/60 backdrop-blur-md'
+              ? 'bg-[#070C18]/92'
+              : 'bg-slate-950/75 backdrop-blur-md'
           }`}
         >
-          {/* Sub-header & Crisp 2D Mode / 3D Mode Toggle */}
-          <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-white/10">
+          {/* Carbon-Fiber Sub-header & Crisp 2D Mode / 3D Mode Toggle */}
+          <div
+            className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-white/10 bg-[#080E1C]/90 px-3.5 py-2.5"
+            style={CARBON_FIBER_UI_STYLE}
+          >
             <div>
               <h2 className="font-display text-lg font-bold text-[#F4F1EA]">
                 Aerodynamics &amp; Wind Tunnel CFD Lab
               </h2>
               <p className="text-xs text-[#94A3B8]">
                 {windTunnelMode === '2d'
-                  ? 'Solver fluida Eulerian 2D real-time: pilih preset kendaraan, gambar bentuk bebas, atau unggah gambar PNG/JPG/SVG.'
-                  : 'Terowongan angin 3D WebGL interaktif: pita streamline kecepatan pelangi, vorteks belakang, extrude 2D, dan unggah model .GLB/.OBJ/.STL.'}
+                  ? 'Solver fluida Eulerian 2D real-time: pilih material permukaan, aliran kolong, sketsa bebas, atau unggah siluet PNG/JPG/SVG.'
+                  : 'Terowongan angin 3D WebGL: 8 model GLB polos (Carbon/Steel/Aluminium/Clay), rotasi 360° X/Y/Z, aliran kolong, extrude 2D & unggah .GLB/.OBJ/.STL/.BLEND.'}
               </p>
             </div>
 
-            <div className="inline-flex rounded-xl bg-slate-950/90 border border-white/12 p-1 text-xs font-semibold">
+            <div className="inline-flex rounded-xl bg-slate-950/90 border border-white/15 p-1 text-xs font-semibold">
               <button
                 type="button"
                 onClick={() => setWindTunnelMode('2d')}
@@ -380,6 +409,9 @@ export const PhysicsLabHub: React.FC<PhysicsLabHubProps> = ({
               onRideHeightChange={setRideHeightMm}
               onExtrudeTo3D={handleExtrudeTo3D}
               onContourSnapshotChange={handleContourSnapshotChange}
+              materialId={materialId}
+              onMaterialChange={setMaterialId}
+              onTelemetryChange={setLiveAeroTelemetry}
             />
           ) : (
             <WindTunnel3D
@@ -392,8 +424,21 @@ export const PhysicsLabHub: React.FC<PhysicsLabHubProps> = ({
               latest2DContour={latest2DContour}
               latest2DLabel={latest2DLabel}
               extrudeSignal={extrudeSignal}
+              materialId={materialId}
+              onMaterialChange={setMaterialId}
+              onTelemetryChange={setLiveAeroTelemetry}
             />
           )}
+
+          {/* Live Analytical Charts (Cp, Forces, Boundary Profile, Drag Polar, Cl-alpha) & ISA Lab Setup */}
+          <WindTunnelAnalyticsDeck
+            telemetry={liveAeroTelemetry}
+            materialId={materialId}
+            altitudeM={altitudeM}
+            onAltitudeChange={setAltitudeM}
+            onWindSpeedChange={setWindSpeedMs}
+            onAmbientTempChange={setAmbientTempC}
+          />
         </section>
       )}
 

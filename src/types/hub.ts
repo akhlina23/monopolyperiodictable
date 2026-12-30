@@ -1,7 +1,9 @@
 import { ELEMENTS_118 } from '../data/elements';
 import { COMPOUNDS_DATABASE } from '../data/compounds';
 
-export type HubTab = 'home' | 'chemistry' | 'physics' | 'math' | 'monopoly';
+export type HubTab = 'home' | 'chemistry' | 'physics' | 'electric' | 'math' | 'monopoly';
+export type ElectricFeatureLaunchId = 'tinkering' | 'pc-builder' | 'cooling-sustainability';
+export type ElectricSubTabLaunchId = 'cooling' | 'sustainability';
 
 export type FluidThemeId =
   | 'auto'
@@ -49,6 +51,8 @@ export interface HubLaunchIntent {
   physicsSection?: PhysicsSectionMode;
   physicsChapter?: PhysicsChapterLaunchId;
   windTunnelMode?: '2d' | '3d';
+  electricFeature?: ElectricFeatureLaunchId;
+  electricSubTab?: ElectricSubTabLaunchId;
   monopolyAction?: 'resume' | 'new-game';
 }
 
@@ -221,6 +225,11 @@ const TAB_DEFAULT_FLUID_MAP: Record<HubTab, FluidTriBandHex> = {
     depth: '#1E3A8A', // Deep Aerospace Blue
     highlight: '#F59E0B', // Telemetry Amber/Orange
   },
+  electric: {
+    primary: '#0EA5E9', // Electric Cyan
+    depth: '#0F172A', // Deep Server Slate
+    highlight: '#F59E0B', // High-Voltage Amber
+  },
   math: {
     primary: '#10B981', // Arcade Emerald
     depth: '#0F172A', // Deep Cartesian Slate
@@ -286,7 +295,14 @@ export interface HubSearchResult {
   id: string;
   title: string;
   subtitle: string;
-  group: 'Simulasi & Lab' | 'Fisika' | 'Math Arena' | 'Unsur SPU' | 'Senyawa 3D' | 'Monopoly';
+  group:
+    | 'Simulasi & Lab'
+    | 'Fisika'
+    | 'Electric'
+    | 'Math Arena'
+    | 'Unsur SPU'
+    | 'Senyawa 3D'
+    | 'Monopoly';
   tab: HubTab;
   intent: Omit<HubLaunchIntent, 'nonce'>;
   keywords: string;
@@ -524,6 +540,44 @@ const STATIC_MODULE_RESULTS: HubSearchResult[] = [
     tab: 'math',
     intent: {},
     keywords: 'function wars graphwar math arena matematika fungsi kurva kartesius artileri sin cos tan parabola',
+  },
+  {
+    id: 'electric-cooling',
+    title: 'Simulasi Cooling PC, Server & Datacenter',
+    subtitle: 'Air Cooling, Watercooling, Evaporative Tower, Direct-to-Chip, Immersion & Uji Cairan',
+    group: 'Electric',
+    tab: 'electric',
+    intent: { electricFeature: 'cooling-sustainability', electricSubTab: 'cooling' },
+    keywords:
+      'electric cooling pendingin pc server datacenter watercooling evaporative tower direct to chip immersion two phase dielektrik air pdam keruh korsleting pue wue',
+  },
+  {
+    id: 'electric-ai-sustainability',
+    title: 'Sustainability of AI & Simulator Dampak Prompt',
+    subtitle: 'Bandingkan air & listrik harian Gemini, ChatGPT, Claude, DeepSeek, Mistral, Copilot, Perplexity',
+    group: 'Electric',
+    tab: 'electric',
+    intent: { electricFeature: 'cooling-sustainability', electricSubTab: 'sustainability' },
+    keywords:
+      'sustainability ai keberlanjutan prompt gemini chatgpt claude deepseek mistral copilot perplexity air listrik datacenter energi konsumen daftar pustaka',
+  },
+  {
+    id: 'electric-tinkering',
+    title: 'Electronics Tinkering Lab (2D & 3D)',
+    subtitle: 'Workbench elektronika ESP32, Arduino, breadboard, sensor & kode C++ ala Tinkercad, Wokwi & BenchTwin',
+    group: 'Electric',
+    tab: 'electric',
+    intent: { electricFeature: 'tinkering' },
+    keywords: 'electric tinkering tinkercad wokwi benchtwin esp32 rangkaian elektronika breadboard arduino osiloskop multimeter',
+  },
+  {
+    id: 'electric-pc-builder',
+    title: '3D PC & AI Server Builder (Sandbox & Tycoon)',
+    subtitle: 'Rakit PC lokal, server AI & cloud rack 3D dengan manajemen panas, training AI & ekspor ke Cooling Lab',
+    group: 'Electric',
+    tab: 'electric',
+    intent: { electricFeature: 'pc-builder' },
+    keywords: 'pc builder buildcores server ai cloud rack 3d tycoon sandbox wiring custom hardware electric',
   },
   {
     id: 'monopoly-play',

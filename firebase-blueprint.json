@@ -27,6 +27,39 @@
         "updatedAt": { "type": "number" }
       },
       "required": ["gameId", "mode", "phase", "activeTeamIndex", "stateVersion", "updatedAt"]
+    },
+    "ElectricBuilderSave": {
+      "title": "ElectricBuilderSave",
+      "description": "Per-user cloud save for Electric Lab Feature 2 (3D PC & AI Server Builder) holding Tycoon and Sandbox world slots.",
+      "type": "object",
+      "properties": {
+        "ownerUid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "schemaVersion": {
+          "type": "integer"
+        },
+        "displayName": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "tycoon": {
+          "type": "object",
+          "description": "Native map storing SiliconForge v2 Tycoon mode economy, 5-tier site progression, rigs, racks, room coolers, workbench benchParts, inventory, and progressive AI training."
+        },
+        "sandbox": {
+          "type": "object",
+          "description": "Native map storing SiliconForge v2 Sandbox mode rigs, racks (up to 120+), room coolers, workbench benchParts, and AI configuration."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of the latest cloud save."
+        }
+      },
+      "required": ["ownerUid", "schemaVersion", "updatedAt"]
     }
   },
   "firestore": {
@@ -37,6 +70,10 @@
     "/rooms_v2/{roomId}/state/{stateId}": {
       "schema": { "$ref": "#/entities/RoomGameState" },
       "description": "Active serialized V2 game state document synced across room players."
+    },
+    "/electric_builder_saves/{userId}": {
+      "schema": { "$ref": "#/entities/ElectricBuilderSave" },
+      "description": "Private owner-only cloud save document for the 3D PC & AI Server Builder (Tycoon & Sandbox slots)."
     }
   }
 }

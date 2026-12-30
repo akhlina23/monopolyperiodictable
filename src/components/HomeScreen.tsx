@@ -14,6 +14,7 @@ import {
   TestTube2,
   Wind,
   X,
+  Zap,
 } from 'lucide-react';
 import {
   HubLaunchIntent,
@@ -48,6 +49,14 @@ const FEATURED_QUICK_LAUNCH: Array<{
     intent: {},
     icon: Sigma,
     accentClass: 'text-[#34D399]',
+  },
+  {
+    id: 'ql-electric-cooling',
+    label: 'Cooling & AI Lab',
+    tab: 'electric',
+    intent: { electricFeature: 'cooling-sustainability', electricSubTab: 'cooling' },
+    icon: Zap,
+    accentClass: 'text-[#38BDF8]',
   },
   {
     id: 'ql-wind-tunnel',
@@ -145,12 +154,12 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ savedSession, onNavigate
 
   return (
     <div className="min-h-[calc(100vh-68px)] flex flex-col justify-between px-4 sm:px-6 lg:px-8 pt-6 sm:pt-10 pb-6">
-      <main className="max-w-[1220px] mx-auto w-full flex-1 flex flex-col justify-center gap-8 sm:gap-10">
+      <main className="max-w-[1380px] mx-auto w-full flex-1 flex flex-col justify-center gap-8 sm:gap-10">
         {/* HERO SECTION + SMART GLOBAL SEARCH */}
         <section className="relative text-center flex flex-col items-center gap-5 max-w-3xl mx-auto w-full">
           <div className="space-y-3">
             <p className="font-mono text-xs text-[#7DD3FC] tracking-wide">
-              Kimia 3D · Fisika Komputasi · Function Wars · Periodic Monopoly
+              Kimia 3D · Fisika Komputasi · Electric &amp; AI Cooling · Function Wars · Periodic Monopoly
             </p>
             <h1
               className="font-display font-extrabold tracking-tight text-[#F4F1EA] leading-[1.06] drop-shadow-[0_4px_24px_rgba(2,6,23,0.9)]"
@@ -162,7 +171,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ savedSession, onNavigate
               Nexus Science Lab 3D
             </h1>
             <p className="text-sm sm:text-base text-[#CBD5E1] max-w-xl mx-auto leading-relaxed drop-shadow-[0_2px_12px_rgba(2,6,23,0.85)]">
-              Pusat laboratorium sains interaktif multi-disiplin untuk mengeksplorasi unsur, reaksi, aerodinamika, artileri kurva matematika, hingga permainan papan 3D.
+              Pusat laboratorium sains interaktif multi-disiplin untuk mengeksplorasi unsur, reaksi, aerodinamika, sistem kelistrikan &amp; pendinginan AI, matematika, hingga permainan papan 3D.
             </p>
           </div>
 
@@ -251,10 +260,10 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ savedSession, onNavigate
           </div>
         </section>
 
-        {/* 4 PRIMARY BENTO GLASS PORTAL CARDS */}
+        {/* 5 PRIMARY BENTO GLASS PORTAL CARDS */}
         <section
           aria-label="Portal Disiplin Sains Utama"
-          className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-4 sm:gap-5 items-stretch"
+          className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5 gap-4 items-stretch"
         >
           {/* Card 1: Chemistry Lab */}
           <article className="group rounded-2xl bg-slate-950/60 backdrop-blur-md border border-white/12 hover:border-[#38BDF8]/60 p-5 sm:p-6 flex flex-col justify-between gap-5 transition-all duration-200 hover:-translate-y-0.5 shadow-[0_16px_44px_rgba(2,6,23,0.45)]">
@@ -324,7 +333,46 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ savedSession, onNavigate
             </button>
           </article>
 
-          {/* Card 3: Function Wars (Math Arena) */}
+          {/* Card 3: Electric Lab */}
+          <article className="group rounded-2xl bg-slate-950/60 backdrop-blur-md border border-white/12 hover:border-[#0EA5E9]/65 p-5 sm:p-6 flex flex-col justify-between gap-5 transition-all duration-200 hover:-translate-y-0.5 shadow-[0_16px_44px_rgba(2,6,23,0.45)]">
+            <div className="space-y-3">
+              <div className="flex items-center justify-between">
+                <div className="w-10 h-10 rounded-xl bg-[#0EA5E9]/20 border border-[#38BDF8]/45 flex items-center justify-center">
+                  <Zap className="w-5 h-5 text-[#38BDF8]" />
+                </div>
+                <span className="font-mono text-[11px] text-[#7DD3FC] tabular-nums">
+                  3 Modul Electric
+                </span>
+              </div>
+
+              <div className="space-y-1.5">
+                <h2 className="font-display text-xl font-bold text-[#F4F1EA]">Electric</h2>
+                <p className="text-xs sm:text-sm text-[#CBD5E1] leading-relaxed">
+                  Cooling PC, Server &amp; Datacenter (7 sistem + uji cairan immersion), Sustainability of AI, serta Tinkering &amp; 3D PC Builder.
+                </p>
+              </div>
+
+              <div className="text-[11px] font-mono text-[#94A3B8] pt-1">
+                Cooling Lab · AI Impact · Builder &amp; Circuits
+              </div>
+            </div>
+
+            <button
+              type="button"
+              onClick={() =>
+                onNavigate('electric', {
+                  electricFeature: 'cooling-sustainability',
+                  electricSubTab: 'cooling',
+                })
+              }
+              className="w-full min-h-[42px] px-4 py-2.5 rounded-xl bg-[#0EA5E9] hover:bg-[#0284C7] text-slate-950 text-xs sm:text-sm font-bold flex items-center justify-between cursor-pointer transition-colors whitespace-nowrap"
+            >
+              <span>Buka Electric Lab</span>
+              <ArrowRight className="w-4 h-4 shrink-0 group-hover:translate-x-0.5 transition-transform" />
+            </button>
+          </article>
+
+          {/* Card 4: Function Wars (Math Arena) */}
           <article className="group rounded-2xl bg-slate-950/60 backdrop-blur-md border border-white/12 hover:border-[#10B981]/65 p-5 sm:p-6 flex flex-col justify-between gap-5 transition-all duration-200 hover:-translate-y-0.5 shadow-[0_16px_44px_rgba(2,6,23,0.45)]">
             <div className="space-y-3">
               <div className="flex items-center justify-between">
@@ -434,7 +482,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ savedSession, onNavigate
       </main>
 
       {/* Quiet Footer */}
-      <footer className="max-w-[1220px] mx-auto w-full pt-6 mt-4 border-t border-white/10 flex flex-wrap items-center justify-between gap-2 text-xs font-mono text-[#94A3B8]">
+      <footer className="max-w-[1380px] mx-auto w-full pt-6 mt-4 border-t border-white/10 flex flex-wrap items-center justify-between gap-2 text-xs font-mono text-[#94A3B8]">
         <span>© Akhdan Habibi Ramadhani</span>
         <span>Nexus Science Lab 3D · Interactive STEM Observatory</span>
       </footer>

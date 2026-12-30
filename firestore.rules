@@ -3,8 +3,25 @@ rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
 
+    // Global safety net: deny all by default
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
     function isSignedIn() {
       return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
     }
 
     function isValidV2RoomId(id) {
@@ -15,8 +32,53 @@ service cloud.firestore {
       return id is string && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
     }
 
-    match /{document=**} {
-      allow read, write: if false;
+    function isValidBuilderSlot(slot, expectedMode) {
+      return slot is map
+        && slot.keys().hasAll([
+          'version', 'mode', 'money', 'totalEarned', 'siteTier', 'breakerLevel',
+          'networkSwitches', 'rigs', 'racks', 'roomCoolers', 'benchParts', 'inventory',
+          'aiGen', 'aiProgress', 'trainingActive', 'trainingBudgetCutPct',
+          'totalPromptsServed', 'elapsedSeconds'
+        ])
+        && slot.keys().hasOnly([
+          'version', 'mode', 'money', 'totalEarned', 'siteTier', 'breakerLevel',
+          'networkSwitches', 'rigs', 'racks', 'roomCoolers', 'furniture', 'benchParts', 'inventory',
+          'aiGen', 'aiProgress', 'trainingActive', 'trainingBudgetCutPct',
+          'totalPromptsServed', 'elapsedSeconds'
+        ])
+        && slot.version is int && slot.version >= 1 && slot.version <= 10
+        && slot.mode is string && slot.mode == expectedMode
+        && slot.money is number && slot.money >= 0 && slot.money <= 10000000000000
+        && slot.totalEarned is number && slot.totalEarned >= 0 && slot.totalEarned <= 10000000000000
+        && slot.siteTier is string && slot.siteTier in ['home-room', 'apartment-studio', 'small-warehouse', 'large-warehouse', 'desert-hall']
+        && slot.breakerLevel is int && slot.breakerLevel >= 0 && slot.breakerLevel <= 10
+        && slot.networkSwitches is int && slot.networkSwitches >= 0 && slot.networkSwitches <= 40
+        && slot.rigs is list && slot.rigs.size() <= 80
+        && slot.racks is list && slot.racks.size() <= 150
+        && slot.roomCoolers is list && slot.roomCoolers.size() <= 60
+        && (!('furniture' in slot) || (slot.furniture is list && slot.furniture.size() <= 60))
+        && slot.benchParts is list && slot.benchParts.size() <= 40
+        && slot.inventory is map && slot.inventory.size() <= 80
+        && slot.aiGen is int && slot.aiGen >= 1 && slot.aiGen <= 9
+        && slot.aiProgress is number && slot.aiProgress >= 0 && slot.aiProgress <= 1
+        && slot.trainingActive is bool
+        && slot.trainingBudgetCutPct is number && slot.trainingBudgetCutPct >= 0 && slot.trainingBudgetCutPct <= 80
+        && slot.totalPromptsServed is number && slot.totalPromptsServed >= 0
+        && slot.elapsedSeconds is number && slot.elapsedSeconds >= 0;
+    }
+
+    function isValidBuilderSave(data, userId) {
+      return data.keys().hasAll(['ownerUid', 'schemaVersion', 'updatedAt'])
+        && data.keys().hasOnly(['ownerUid', 'schemaVersion', 'displayName', 'tycoon', 'sandbox', 'updatedAt'])
+        && data.ownerUid is string
+        && data.ownerUid == request.auth.uid
+        && data.ownerUid == userId
+        && data.ownerUid.size() <= 128
+        && data.schemaVersion is int && data.schemaVersion >= 1 && data.schemaVersion <= 10
+        && (!('displayName' in data) || (data.displayName is string && data.displayName.size() <= 80))
+        && (!('tycoon' in data) || isValidBuilderSlot(data.tycoon, 'tycoon'))
+        && (!('sandbox' in data) || isValidBuilderSlot(data.sandbox, 'sandbox'))
+        && data.updatedAt == request.time;
     }
 
     match /test/connection {
@@ -32,6 +94,23 @@ service cloud.firestore {
         allow read: if isSignedIn() && isValidV2RoomId(roomId) && isValidId(stateId);
         allow create, update: if isSignedIn() && isValidV2RoomId(roomId) && isValidId(stateId);
       }
+    }
+
+    // Owner-only Cloud Save for Electric Lab 3D PC & AI Server Builder (SiliconForge v2)
+    match /electric_builder_saves/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && request.auth.uid == userId;
+      allow list: if false;
+      allow create: if isVerifiedUser()
+        && isValidId(userId)
+        && request.auth.uid == userId
+        && isValidBuilderSave(incoming(), userId);
+      allow update: if isVerifiedUser()
+        && isValidId(userId)
+        && request.auth.uid == userId
+        && isValidBuilderSave(incoming(), userId)
+        && incoming().ownerUid == existing().ownerUid
+        && incoming().diff(existing()).affectedKeys().hasOnly(['schemaVersion', 'displayName', 'tycoon', 'sandbox', 'updatedAt']);
+      allow delete: if isVerifiedUser() && isValidId(userId) && request.auth.uid == userId;
     }
   }
 }

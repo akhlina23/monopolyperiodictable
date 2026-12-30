@@ -3,6 +3,7 @@ import { Loader2 } from 'lucide-react';
 import { GameWorkspace } from './components/GameWorkspace';
 import { HomeScreen, SavedSessionSummary } from './components/HomeScreen';
 import { PhysicsLabHub } from './components/physics-lab/PhysicsLabHub';
+import { ElectricLabHub } from './components/electric-lab/ElectricLabHub';
 import { FunctionWarsGame } from './components/math-lab/FunctionWarsGame';
 import { GalaxyBackground } from './components/ui/GalaxyBackground';
 import { GlobalNavbar } from './components/ui/GlobalNavbar';
@@ -14,6 +15,8 @@ import { createDefaultTeams, createInitialGameState } from './engine/gameActions
 import { loadLocalGame, saveLocalGame } from './storage/indexedDB';
 import { BoardColorMode, ChemicalElement, GameState } from './types/game';
 import {
+  ElectricFeatureLaunchId,
+  ElectricSubTabLaunchId,
   FluidThemeId,
   HubLaunchIntent,
   HubTab,
@@ -76,6 +79,17 @@ export function App() {
     nonce: 0,
   });
 
+  // Electric Lab launch state
+  const [electricLaunch, setElectricLaunch] = useState<{
+    feature: ElectricFeatureLaunchId;
+    subTab: ElectricSubTabLaunchId;
+    nonce: number;
+  }>({
+    feature: 'cooling-sustainability',
+    subTab: 'cooling',
+    nonce: 0,
+  });
+
   // Monopoly launch & modal sync state
   const [monopolyAction, setMonopolyAction] = useState<'resume' | 'new-game' | 'ptable' | null>(
     'resume'
@@ -88,6 +102,7 @@ export function App() {
   // GPU Performance Guard active flags per tab
   const [chemHeavy3D, setChemHeavy3D] = useState<boolean>(false);
   const [physicsHeavy3D, setPhysicsHeavy3D] = useState<boolean>(false);
+  const [electricHeavy3D, setElectricHeavy3D] = useState<boolean>(false);
   const [monopolyHeavy3D, setMonopolyHeavy3D] = useState<boolean>(false);
 
   // Global Navbar audio + root Settings/Admin modals (when outside Monopoly tab)
@@ -144,6 +159,12 @@ export function App() {
           windTunnelMode: intent?.windTunnelMode ?? '2d',
           section: intent?.physicsSection ?? 'simulasi',
           chapter: intent?.physicsChapter ?? 'besaran',
+          nonce,
+        });
+      } else if (tab === 'electric') {
+        setElectricLaunch({
+          feature: intent?.electricFeature ?? 'cooling-sustainability',
+          subTab: intent?.electricSubTab ?? 'cooling',
           nonce,
         });
       } else if (tab === 'monopoly') {
@@ -206,8 +227,9 @@ export function App() {
     if (activeTab === 'monopoly') return monopolyHeavy3D;
     if (activeTab === 'chemistry') return chemHeavy3D;
     if (activeTab === 'physics') return physicsHeavy3D;
+    if (activeTab === 'electric') return electricHeavy3D;
     return false;
-  }, [activeTab, monopolyHeavy3D, chemHeavy3D, physicsHeavy3D]);
+  }, [activeTab, monopolyHeavy3D, chemHeavy3D, physicsHeavy3D, electricHeavy3D]);
 
   return (
     <div className="relative min-h-screen bg-[#04050A] text-[#F4F1EA]">
@@ -277,6 +299,15 @@ export function App() {
             initialChapter={physicsLaunch.chapter}
             launchNonce={physicsLaunch.nonce}
             onHeavy3DChange={setPhysicsHeavy3D}
+          />
+        )}
+
+        {activeTab === 'electric' && (
+          <ElectricLabHub
+            initialFeature={electricLaunch.feature}
+            initialSubTab={electricLaunch.subTab}
+            launchNonce={electricLaunch.nonce}
+            onHeavy3DChange={setElectricHeavy3D}
           />
         )}
 

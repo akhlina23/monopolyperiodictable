@@ -15,10 +15,32 @@ export type Preset2DId =
   | 'missile'
   | 'spacex';
 
+export type ExtendedPreset2DId =
+  | Preset2DId
+  | 'jeep'
+  | 'shinkansen'
+  | 'streamlined'
+  | 'naca0012'
+  | 'sphere'
+  | 'cylinder'
+  | 'cone'
+  | 'flatplate';
+
 export type VisualLayer2D = 'streamlines' | 'pressure' | 'thermal' | 'smoke' | 'vorticity';
 
+export const WT200_CHAMBER_FRAC = {
+  testX0: 0.205,
+  testX1: 0.745,
+  ductTopY: 0.15,
+  ductBotY: 0.76,
+  safeMinX: 0.26,
+  safeMaxX: 0.705,
+  safeMinY: 0.195,
+  safeMaxY: 0.72,
+} as const;
+
 export interface Preset2DMeta {
-  id: Preset2DId;
+  id: ExtendedPreset2DId;
   label: string;
   shortLabel: string;
   category: 'ground' | 'aerospace';
@@ -137,6 +159,127 @@ export const PRESET_2D_LIST: Preset2DMeta[] = [
   },
 ];
 
+export const EXTRA_2D_PRESETS: Preset2DMeta[] = [
+  {
+    id: 'streamlined',
+    label: 'Streamlined Body (Teardrop)',
+    shortLabel: 'Streamlined',
+    category: 'aerospace',
+    characteristicLengthM: 0.2,
+    frontalAreaM2: 0.032,
+    referenceCd: 0.04,
+    referenceCl: 0.0,
+    isGroundVehicle: false,
+    description:
+      'Bentuk tetesan air (teardrop) simetris berhambatan minimum (Cd ≈ 0.04) — standar kalibrasi terowongan angin WT-200.',
+  },
+  {
+    id: 'naca0012',
+    label: 'Airfoil NACA 0012',
+    shortLabel: 'NACA 0012',
+    category: 'aerospace',
+    characteristicLengthM: 0.2,
+    frontalAreaM2: 0.038,
+    referenceCd: 0.06,
+    referenceCl: 0.0,
+    isGroundVehicle: false,
+    description:
+      'Sayap simetris NACA 0012 klasik — ubah Angle of Attack (α) untuk melihat kenaikan Lift (CL) hingga stall aerodinamis.',
+  },
+  {
+    id: 'sphere',
+    label: 'Sphere (Bola Kalibrasi)',
+    shortLabel: 'Sphere',
+    category: 'aerospace',
+    characteristicLengthM: 0.2,
+    frontalAreaM2: 0.031,
+    referenceCd: 0.47,
+    referenceCl: 0.0,
+    isGroundVehicle: false,
+    description:
+      'Bola kalibrasi standar (Cd ≈ 0.47) untuk mengamati titik separasi lapisan batas dan krisis hambatan Reynolds.',
+  },
+  {
+    id: 'cylinder',
+    label: 'Cylinder (Silinder Kármán)',
+    shortLabel: 'Cylinder',
+    category: 'aerospace',
+    characteristicLengthM: 0.2,
+    frontalAreaM2: 0.04,
+    referenceCd: 1.12,
+    referenceCl: 0.0,
+    isGroundVehicle: false,
+    description:
+      'Silinder melintang pembangkit pusaran Kármán Vortex Street periodik di zona bangun belakang.',
+  },
+  {
+    id: 'cone',
+    label: 'Cone (Kerucut Uji)',
+    shortLabel: 'Cone',
+    category: 'aerospace',
+    characteristicLengthM: 0.2,
+    frontalAreaM2: 0.035,
+    referenceCd: 0.5,
+    referenceCl: 0.0,
+    isGroundVehicle: false,
+    description:
+      'Kerucut lancip (Cd ≈ 0.50) — klik Flip untuk membandingkan hambatan ujung lancip vs alas tumpul.',
+  },
+  {
+    id: 'flatplate',
+    label: 'Flat Plate (Pelat Tegak)',
+    shortLabel: 'Flat Plate',
+    category: 'aerospace',
+    characteristicLengthM: 0.2,
+    frontalAreaM2: 0.042,
+    referenceCd: 1.28,
+    referenceCl: 0.0,
+    isGroundVehicle: false,
+    description:
+      'Pelat datar tegak lurus aliran (Cd ≈ 1.28) — hambatan tekanan maksimum dengan zona resirkulasi bangun sangat besar.',
+  },
+  {
+    id: 'jeep',
+    label: 'Jeep Rubicon 4×4 (Bluff Body)',
+    shortLabel: 'Jeep Rubicon',
+    category: 'ground',
+    characteristicLengthM: 4.33,
+    frontalAreaM2: 2.96,
+    referenceCd: 0.56,
+    referenceCl: 0.08,
+    isGroundVehicle: true,
+    description:
+      'SUV off-road kotak berkolong tinggi dengan kaca depan tegak — memperlihatkan aliran kolong deras & wake turbulen besar.',
+  },
+  {
+    id: 'shinkansen',
+    label: 'Shinkansen High-Speed Train',
+    shortLabel: 'Shinkansen',
+    category: 'ground',
+    characteristicLengthM: 25.0,
+    frontalAreaM2: 10.6,
+    referenceCd: 0.19,
+    referenceCl: -0.06,
+    isGroundVehicle: true,
+    description:
+      'Kereta cepat berhidung aerodinamis panjang untuk menekan gelombang tekanan & hambatan gesek kulit berkecepatan tinggi.',
+  },
+];
+
+const ALL_2D_PRESETS: Preset2DMeta[] = [...PRESET_2D_LIST, ...EXTRA_2D_PRESETS];
+
+export interface WindTunnel2DSnapshot {
+  baseSolid: Uint8Array;
+  baseBodyPolygons: Point2D[][];
+  baseAccentPolygons: Point2D[][];
+  baseWheels: Array<{ x: number; y: number; r: number }>;
+  activePreset: ExtendedPreset2DId | 'custom' | 'image';
+  pitchDeg: number;
+  isFlippedX: boolean;
+  objectScale: number;
+  characteristicLengthM: number;
+}
+
 export interface Point2D {
   x: number;
   y: number;
@@ -192,9 +335,12 @@ export class WindTunnel2DSolver {
   solid: Uint8Array;
 
   pitchDeg = 0;
+  isFlippedX = false;
+  objectScale = 1.0; // 1.0 corresponds to 200 mm lab test scale
   rideHeightMm = 35; // 15mm (ultra-low ground effect) .. 120mm (high clearance)
   ambientTempC = 20;
-  activePreset: Preset2DId | 'custom' | 'image' = 'f1';
+  materialSkinFrictionFactor = 1.0;
+  activePreset: ExtendedPreset2DId | 'custom' | 'image' = 'f1';
   characteristicLengthM = 5.5;
   timeSec = 0;
 
@@ -202,16 +348,18 @@ export class WindTunnel2DSolver {
   private baseBodyPolygons: Point2D[][] = [];
   private baseAccentPolygons: Point2D[][] = [];
   private baseWheels: Array<{ x: number; y: number; r: number }> = [];
-  private lastTransformPivot: Point2D = { x: 64, y: 48 };
+  private lastTransformPivot: Point2D = { x: 82, y: 41 };
+  private lastShiftX = 0;
   private lastShiftY = 0;
+  private lastEffectiveScale = 1.0;
 
   // Cached active obstacle bounds for fast Ground Effect & Thermal boundary calculations
-  obsMinX = 40;
-  obsMaxX = 95;
-  obsMinY = 40;
-  obsMaxY = 74;
+  obsMinX = 58;
+  obsMaxX = 108;
+  obsMinY = 30;
+  obsMaxY = 58;
   solidCount = 0;
-  roadRowY = 79; // Moving rolling-road floor row for ground vehicles
+  roadRowY = 68; // Moving rolling-road floor aligned with WT-200 test section bottom glass rail
 
   particles: StreamParticle[] = [];
 
@@ -219,7 +367,7 @@ export class WindTunnel2DSolver {
     this.nx = nx;
     this.ny = ny;
     this.size = nx * ny;
-    this.roadRowY = ny - 9;
+    this.roadRowY = Math.round(ny * WT200_CHAMBER_FRAC.ductBotY);
 
     this.u = new Float32Array(this.size);
     this.v = new Float32Array(this.size);
@@ -246,7 +394,7 @@ export class WindTunnel2DSolver {
 
   isGroundVehicleActive(): boolean {
     if (this.activePreset === 'custom' || this.activePreset === 'image') return false;
-    return PRESET_2D_LIST.find((p) => p.id === this.activePreset)?.isGroundVehicle ?? false;
+    return ALL_2D_PRESETS.find((p) => p.id === this.activePreset)?.isGroundVehicle ?? false;
   }
 
   /**
@@ -256,15 +404,23 @@ export class WindTunnel2DSolver {
     if (!this.isGroundVehicleActive()) return 0;
     const clamped = Math.max(15, Math.min(120, this.rideHeightMm));
     const norm = (120 - clamped) / (120 - 15);
-    const scaleByPreset: Record<Preset2DId, number> = {
+    const scaleByPreset: Record<ExtendedPreset2DId, number> = {
       f1: 1.0,
       lemans: 0.92,
       corvette: 0.85,
       nascar: 0.76,
       civic: 0.52,
+      shinkansen: 0.58,
+      jeep: 0.28,
       f22: 0,
       missile: 0,
       spacex: 0,
+      streamlined: 0,
+      naca0012: 0,
+      sphere: 0,
+      cylinder: 0,
+      cone: 0,
+      flatplate: 0,
     };
     const presetScale =
       this.activePreset !== 'custom' && this.activePreset !== 'image'
@@ -281,17 +437,20 @@ export class WindTunnel2DSolver {
       return null;
     }
     const { x: cx, y: cy } = this.lastTransformPivot;
+    const shiftX = this.lastShiftX;
     const shiftY = this.lastShiftY;
     const rad = (-this.pitchDeg * Math.PI) / 180;
     const cosA = Math.cos(rad);
     const sinA = Math.sin(rad);
+    const sc = this.lastEffectiveScale;
+    const flipSign = this.isFlippedX ? -1 : 1;
 
     const xform = (pt: Point2D): Point2D => {
-      const dx = pt.x - cx;
-      const dy = pt.y - cy;
+      const dx = (pt.x - cx) * sc * flipSign;
+      const dy = (pt.y - cy) * sc;
       // Forward rotation matching inverse sampling in rebuildTransformedSolid
       return {
-        x: cx + dx * cosA - dy * sinA,
+        x: cx + dx * cosA - dy * sinA + shiftX,
         y: cy + dx * sinA + dy * cosA + shiftY,
       };
     };
@@ -301,9 +460,9 @@ export class WindTunnel2DSolver {
       accentPolygons: this.baseAccentPolygons.map((poly) => poly.map(xform)),
       wheels: this.baseWheels.map((w) => {
         const c = xform({ x: w.x, y: w.y });
-        return { x: c.x, y: c.y, r: w.r };
+        return { x: c.x, y: c.y, r: w.r * sc };
       }),
-      pivot: { x: cx, y: cy + shiftY },
+      pivot: { x: cx + shiftX, y: cy + shiftY },
       shiftY,
       pitchDeg: this.pitchDeg,
     };
@@ -420,33 +579,96 @@ export class WindTunnel2DSolver {
     this.ambientTempC = Math.max(-20, Math.min(60, tempC));
   }
 
-  private rebuildTransformedSolid(): void {
-    // Compute vertical offset for ground vehicles based on rideHeightMm:
-    // 15mm -> lowest clearance (2 cells above rolling road); 120mm -> high clearance (12 cells above road)
-    let shiftY = 0;
-    if (this.isGroundVehicleActive()) {
-      let baseMaxY = -1;
+  setMaterialSkinFrictionFactor(factor: number): void {
+    this.materialSkinFrictionFactor = Math.max(0.85, Math.min(1.25, factor));
+  }
+
+  setFlippedX(flipped: boolean): void {
+    if (this.isFlippedX === flipped) return;
+    this.isFlippedX = flipped;
+    this.rebuildTransformedSolid();
+  }
+
+  setObjectScale(scale: number): void {
+    const clamped = Math.max(0.55, Math.min(1.5, scale));
+    if (Math.abs(clamped - this.objectScale) < 0.01) return;
+    this.objectScale = clamped;
+    this.rebuildTransformedSolid();
+  }
+
+  exportSnapshot(): WindTunnel2DSnapshot {
+    return {
+      baseSolid: new Uint8Array(this.baseSolid),
+      baseBodyPolygons: this.baseBodyPolygons.map((poly) => poly.map((pt) => ({ ...pt }))),
+      baseAccentPolygons: this.baseAccentPolygons.map((poly) => poly.map((pt) => ({ ...pt }))),
+      baseWheels: this.baseWheels.map((w) => ({ ...w })),
+      activePreset: this.activePreset,
+      pitchDeg: this.pitchDeg,
+      isFlippedX: this.isFlippedX,
+      objectScale: this.objectScale,
+      characteristicLengthM: this.characteristicLengthM,
+    };
+  }
+
+  restoreSnapshot(snap: WindTunnel2DSnapshot): void {
+    this.baseSolid.set(snap.baseSolid);
+    this.baseBodyPolygons = snap.baseBodyPolygons.map((poly) => poly.map((pt) => ({ ...pt })));
+    this.baseAccentPolygons = snap.baseAccentPolygons.map((poly) => poly.map((pt) => ({ ...pt })));
+    this.baseWheels = snap.baseWheels.map((w) => ({ ...w }));
+    this.activePreset = snap.activePreset;
+    this.pitchDeg = snap.pitchDeg;
+    this.isFlippedX = snap.isFlippedX;
+    this.objectScale = snap.objectScale;
+    this.characteristicLengthM = snap.characteristicLengthM;
+    this.rebuildTransformedSolid();
+  }
+
+  private computeBaseGeometryExtents(cx: number, cy: number, scale: number, rad: number, flipSign: number) {
+    const cosA = Math.cos(rad);
+    const sinA = Math.sin(rad);
+    let minX = Infinity;
+    let maxX = -Infinity;
+    let minY = Infinity;
+    let maxY = -Infinity;
+
+    const includePt = (px: number, py: number, pad = 0) => {
+      const dx = (px - cx) * scale * flipSign;
+      const dy = (py - cy) * scale;
+      const rx = cx + dx * cosA - dy * sinA;
+      const ry = cy + dx * sinA + dy * cosA;
+      if (rx - pad < minX) minX = rx - pad;
+      if (rx + pad > maxX) maxX = rx + pad;
+      if (ry - pad < minY) minY = ry - pad;
+      if (ry + pad > maxY) maxY = ry + pad;
+    };
+
+    if (this.baseBodyPolygons.length > 0) {
+      for (const poly of this.baseBodyPolygons) {
+        for (const pt of poly) includePt(pt.x, pt.y, 0);
+      }
+      for (const w of this.baseWheels) {
+        includePt(w.x, w.y, w.r * scale);
+      }
+    } else {
       for (let y = 1; y < this.ny - 1; y++) {
         const row = y * this.nx;
         for (let x = 1; x < this.nx - 1; x++) {
-          if (this.baseSolid[row + x] && y > baseMaxY) {
-            baseMaxY = y;
-          }
+          if (this.baseSolid[row + x]) includePt(x, y, 0);
         }
-      }
-      if (baseMaxY > 0) {
-        const gapCells = Math.round(2 + ((this.rideHeightMm - 15) / 105) * 10);
-        const targetMaxY = this.roadRowY - gapCells;
-        shiftY = targetMaxY - baseMaxY;
       }
     }
 
+    return { minX, maxX, minY, maxY };
+  }
+
+  private rebuildTransformedSolid(): void {
     let sumX = 0;
     let sumY = 0;
     let count = 0;
     for (let y = 1; y < this.ny - 1; y++) {
+      const row = y * this.nx;
       for (let x = 1; x < this.nx - 1; x++) {
-        if (this.baseSolid[this.idx(x, y)]) {
+        if (this.baseSolid[row + x]) {
           sumX += x;
           sumY += y;
           count++;
@@ -455,7 +677,9 @@ export class WindTunnel2DSolver {
     }
     if (count === 0) {
       this.solid.fill(0);
+      this.lastShiftX = 0;
       this.lastShiftY = 0;
+      this.lastEffectiveScale = this.objectScale;
       this.updateSolidBounds();
       return;
     }
@@ -463,27 +687,80 @@ export class WindTunnel2DSolver {
     const cx = sumX / count;
     const cy = sumY / count;
     this.lastTransformPivot = { x: cx, y: cy };
+
+    const isVehicle = this.isGroundVehicleActive();
+    const isAutoClampedMode = this.activePreset !== 'custom';
+    const rad = (-this.pitchDeg * Math.PI) / 180;
+    const flipSign = this.isFlippedX ? -1 : 1;
+
+    // Strict interior safe envelope inside WT-200 test section (never collides with walls, smoke rake, floor, or ceiling!)
+    const safeMinX = this.nx * WT200_CHAMBER_FRAC.safeMinX;
+    const safeMaxX = this.nx * WT200_CHAMBER_FRAC.safeMaxX;
+    const safeMinY = this.ny * WT200_CHAMBER_FRAC.safeMinY;
+    const safeMaxY = isVehicle ? this.roadRowY - 0.6 : this.ny * WT200_CHAMBER_FRAC.safeMaxY;
+    const safeW = Math.max(20, safeMaxX - safeMinX);
+    const safeH = Math.max(16, safeMaxY - safeMinY);
+
+    let effectiveScale = this.objectScale;
+    let shiftX = 0;
+    let shiftY = 0;
+
+    if (isAutoClampedMode) {
+      // 1. Scale down smoothly if user pushes Object Size + AoA beyond safe chamber span
+      const rawExt = this.computeBaseGeometryExtents(cx, cy, effectiveScale, rad, flipSign);
+      const rawW = Math.max(1, rawExt.maxX - rawExt.minX);
+      const rawH = Math.max(1, rawExt.maxY - rawExt.minY);
+      const fitRatio = Math.min(1.0, safeW / rawW, safeH / rawH);
+      effectiveScale *= fitRatio;
+
+      // 2. Recompute exact rotated extents at effectiveScale
+      const ext = this.computeBaseGeometryExtents(cx, cy, effectiveScale, rad, flipSign);
+
+      // Ground vehicle vertical positioning: tires rest right above rolling road according to rideHeightMm
+      if (isVehicle && Number.isFinite(ext.maxY)) {
+        const gapCells = 0.6 + ((this.rideHeightMm - 15) / 105) * 6.4;
+        const targetMaxY = this.roadRowY - gapCells;
+        shiftY = targetMaxY - ext.maxY;
+      }
+
+      // 3. Clamp X & Y strictly inside the WT-200 glass test section!
+      if (ext.minX + shiftX < safeMinX) shiftX += safeMinX - (ext.minX + shiftX);
+      if (ext.maxX + shiftX > safeMaxX) shiftX -= (ext.maxX + shiftX) - safeMaxX;
+      if (ext.minY + shiftY < safeMinY) shiftY += safeMinY - (ext.minY + shiftY);
+      if (ext.maxY + shiftY > safeMaxY) shiftY -= (ext.maxY + shiftY) - safeMaxY;
+    }
+
+    this.lastEffectiveScale = effectiveScale;
+    this.lastShiftX = shiftX;
     this.lastShiftY = shiftY;
 
-    if (Math.abs(this.pitchDeg) < 0.05 && shiftY === 0) {
+    if (
+      Math.abs(this.pitchDeg) < 0.05 &&
+      Math.abs(shiftX) < 0.05 &&
+      Math.abs(shiftY) < 0.05 &&
+      !this.isFlippedX &&
+      Math.abs(effectiveScale - 1.0) < 0.01
+    ) {
       this.solid.set(this.baseSolid);
       this.clearSolidVelocities();
       this.updateSolidBounds();
       return;
     }
 
-    const rad = (-this.pitchDeg * Math.PI) / 180;
     const cosA = Math.cos(rad);
     const sinA = Math.sin(rad);
-    const maxYAllowed = this.isGroundVehicleActive() ? this.roadRowY - 1 : this.ny - 3;
+    const invScale = 1 / Math.max(0.3, effectiveScale);
+    const maxYAllowed = isVehicle ? this.roadRowY - 1 : this.ny - 3;
 
     this.solid.fill(0);
     for (let y = 2; y <= maxYAllowed; y++) {
       for (let x = 4; x < this.nx - 4; x++) {
-        const dx = x - cx;
+        const dx = x - shiftX - cx;
         const dy = y - shiftY - cy;
-        const sx = Math.round(cx + dx * cosA + dy * sinA);
-        const sy = Math.round(cy - dx * sinA + dy * cosA);
+        const unrotX = dx * cosA + dy * sinA;
+        const unrotY = -dx * sinA + dy * cosA;
+        const sx = Math.round(cx + unrotX * invScale * flipSign);
+        const sy = Math.round(cy + unrotY * invScale);
         if (sx >= 1 && sx < this.nx - 1 && sy >= 1 && sy < this.ny - 1) {
           if (this.baseSolid[this.idx(sx, sy)]) {
             this.solid[this.idx(x, y)] = 1;
@@ -595,23 +872,22 @@ export class WindTunnel2DSolver {
     this.rebuildTransformedSolid();
   }
 
-  loadPreset(presetId: Preset2DId): void {
+  loadPreset(presetId: ExtendedPreset2DId): void {
     this.baseSolid.fill(0);
     this.baseBodyPolygons = [];
     this.baseAccentPolygons = [];
     this.baseWheels = [];
     this.pitchDeg = 0;
     this.activePreset = presetId;
-    const meta = PRESET_2D_LIST.find((p) => p.id === presetId);
+    const meta = ALL_2D_PRESETS.find((p) => p.id === presetId);
     this.characteristicLengthM = meta?.characteristicLengthM ?? 4.8;
 
-    const cx = this.nx * 0.35;
-    const groundCy = this.ny * 0.62;
-    const airCy = this.ny * 0.48;
+    const cx = this.nx * 0.455;
+    const groundCy = this.ny * 0.56;
+    const airCy = this.ny * 0.455;
 
     const addBody = (pts: Point2D[]) => {
       this.baseBodyPolygons.push(pts);
-      this.rasterizeBasePolygon(pts);
     };
 
     if (presetId === 'f1') {
@@ -936,6 +1212,219 @@ export class WindTunnel2DSolver {
       ]);
     }
 
+    if (presetId === 'jeep') {
+      // Clear spacex fallback above and build authentic high-clearance Jeep Rubicon 4x4 bluff body
+      this.baseSolid.fill(0);
+      this.baseBodyPolygons = [];
+      this.baseAccentPolygons = [];
+      this.baseWheels = [];
+      const jeepBody: Point2D[] = [
+        { x: cx - 30, y: groundCy + 1.5 }, // high underbody clearance!
+        { x: cx - 31, y: groundCy - 5.2 }, // vertical grille
+        { x: cx - 16, y: groundCy - 5.8 }, // flat hood
+        { x: cx - 12, y: groundCy - 15.8 }, // steep upright windshield
+        { x: cx + 24, y: groundCy - 15.8 }, // flat boxy hardtop roof
+        { x: cx + 27, y: groundCy - 5.4 },
+        { x: cx + 27, y: groundCy + 1.5 }, // high rear clearance
+      ];
+      const spareWheel: Point2D[] = [
+        { x: cx + 27, y: groundCy - 9.8 },
+        { x: cx + 31.5, y: groundCy - 9.8 },
+        { x: cx + 31.5, y: groundCy - 1.2 },
+        { x: cx + 27, y: groundCy - 1.2 },
+      ];
+      const frontBumper: Point2D[] = [
+        { x: cx - 33, y: groundCy + 2.2 },
+        { x: cx - 33, y: groundCy - 1.5 },
+        { x: cx - 28, y: groundCy - 1.5 },
+        { x: cx - 28, y: groundCy + 2.2 },
+      ];
+      addBody(jeepBody);
+      addBody(spareWheel);
+      addBody(frontBumper);
+      this.baseAccentPolygons.push([
+        { x: cx - 11.2, y: groundCy - 6.4 },
+        { x: cx - 9.8, y: groundCy - 14.5 },
+        { x: cx + 21.5, y: groundCy - 14.5 },
+        { x: cx + 22.5, y: groundCy - 6.4 },
+      ]);
+      this.baseWheels = [
+        { x: cx - 19.5, y: groundCy + 3.2, r: 5.4 },
+        { x: cx + 17.5, y: groundCy + 3.2, r: 5.4 },
+      ];
+    } else if (presetId === 'shinkansen') {
+      // Clear spacex fallback above and build streamlined Shinkansen bullet train lead car
+      this.baseSolid.fill(0);
+      this.baseBodyPolygons = [];
+      this.baseAccentPolygons = [];
+      this.baseWheels = [];
+      const trainBody: Point2D[] = [
+        { x: cx - 42, y: groundCy + 5.8 }, // ultra-sleek duck-bill nose
+        { x: cx - 36, y: groundCy + 2.2 },
+        { x: cx - 24, y: groundCy - 3.8 },
+        { x: cx - 10, y: groundCy - 8.6 },
+        { x: cx + 38, y: groundCy - 8.6 },
+        { x: cx + 39, y: groundCy + 5.8 },
+      ];
+      addBody(trainBody);
+      this.baseAccentPolygons.push([
+        { x: cx - 23, y: groundCy - 3.4 },
+        { x: cx - 12, y: groundCy - 7.6 },
+        { x: cx - 3, y: groundCy - 7.6 },
+        { x: cx - 8, y: groundCy - 3.4 },
+      ]);
+      this.baseWheels = [
+        { x: cx - 18, y: groundCy + 6.2, r: 3.1 },
+        { x: cx + 22, y: groundCy + 6.2, r: 3.1 },
+      ];
+    } else if (
+      presetId === 'streamlined' ||
+      presetId === 'naca0012' ||
+      presetId === 'sphere' ||
+      presetId === 'cylinder' ||
+      presetId === 'cone' ||
+      presetId === 'flatplate'
+    ) {
+      // Classic WT-200 Laboratory Wind Tunnel Test Bodies (centered smoothly in test section!)
+      this.baseSolid.fill(0);
+      this.baseBodyPolygons = [];
+      this.baseAccentPolygons = [];
+      this.baseWheels = [];
+      const labCx = this.nx * 0.46;
+      const labCy = this.ny * 0.455;
+
+      if (presetId === 'streamlined') {
+        // Low-drag symmetrical teardrop (Cd ~ 0.04) matching classic WT-200 calibration body
+        const pts: Point2D[] = [];
+        const chord = 34;
+        const maxHalfH = 7.4;
+        const nSteps = 28;
+        for (let i = 0; i <= nSteps; i++) {
+          const u = i / nSteps; // 0 nose -> 1 tail
+          const x = labCx - chord * 0.45 + u * chord;
+          const halfY = maxHalfH * Math.pow(Math.max(0, u), 0.44) * Math.pow(Math.max(0, 1 - u), 0.96) * 2.42;
+          pts.push({ x, y: labCy - halfY });
+        }
+        for (let i = nSteps - 1; i >= 1; i--) {
+          const u = i / nSteps;
+          const x = labCx - chord * 0.45 + u * chord;
+          const halfY = maxHalfH * Math.pow(Math.max(0, u), 0.44) * Math.pow(Math.max(0, 1 - u), 0.96) * 2.42;
+          pts.push({ x, y: labCy + halfY });
+        }
+        addBody(pts);
+      } else if (presetId === 'naca0012') {
+        // Exact NACA 0012 symmetrical airfoil equation
+        const pts: Point2D[] = [];
+        const chord = 40;
+        const t = 0.14;
+        const nSteps = 28;
+        const yHalf = (u: number) =>
+          5 *
+          t *
+          chord *
+          (0.2969 * Math.sqrt(u) - 0.126 * u - 0.3516 * u * u + 0.2843 * u * u * u - 0.1015 * u * u * u * u);
+        for (let i = 0; i <= nSteps; i++) {
+          const u = i / nSteps;
+          pts.push({ x: labCx - chord * 0.48 + u * chord, y: labCy - yHalf(u) });
+        }
+        for (let i = nSteps - 1; i >= 1; i--) {
+          const u = i / nSteps;
+          pts.push({ x: labCx - chord * 0.48 + u * chord, y: labCy + yHalf(u) });
+        }
+        addBody(pts);
+      } else if (presetId === 'sphere' || presetId === 'cylinder') {
+        const pts: Point2D[] = [];
+        const rx = presetId === 'sphere' ? 10.5 : 8.5;
+        const ry = presetId === 'sphere' ? 10.5 : 8.5;
+        const segs = 32;
+        for (let i = 0; i < segs; i++) {
+          const a = (i / segs) * Math.PI * 2;
+          pts.push({ x: labCx + Math.cos(a) * rx, y: labCy + Math.sin(a) * ry });
+        }
+        addBody(pts);
+      } else if (presetId === 'cone') {
+        addBody([
+          { x: labCx - 16, y: labCy },
+          { x: labCx + 13, y: labCy - 10.5 },
+          { x: labCx + 13, y: labCy + 10.5 },
+        ]);
+      } else {
+        // 'flatplate'
+        addBody([
+          { x: labCx - 2.2, y: labCy - 12.5 },
+          { x: labCx + 2.2, y: labCy - 12.5 },
+          { x: labCx + 2.2, y: labCy + 12.5 },
+          { x: labCx - 2.2, y: labCy + 12.5 },
+        ]);
+      }
+    }
+
+    // Normalize every preset cleanly inside the WT-200 test section with generous wall clearance!
+    const isClassicLabShape =
+      presetId === 'streamlined' ||
+      presetId === 'naca0012' ||
+      presetId === 'sphere' ||
+      presetId === 'cylinder' ||
+      presetId === 'cone' ||
+      presetId === 'flatplate';
+
+    if (this.baseBodyPolygons.length > 0) {
+      let minX = Infinity;
+      let maxX = -Infinity;
+      let minY = Infinity;
+      let maxY = -Infinity;
+      for (const poly of this.baseBodyPolygons) {
+        for (const pt of poly) {
+          if (pt.x < minX) minX = pt.x;
+          if (pt.x > maxX) maxX = pt.x;
+          if (pt.y < minY) minY = pt.y;
+          if (pt.y > maxY) maxY = pt.y;
+        }
+      }
+      for (const w of this.baseWheels) {
+        if (w.x - w.r < minX) minX = w.x - w.r;
+        if (w.x + w.r > maxX) maxX = w.x + w.r;
+        if (w.y - w.r < minY) minY = w.y - w.r;
+        if (w.y + w.r > maxY) maxY = w.y + w.r;
+      }
+
+      const rawW = Math.max(1, maxX - minX);
+      const rawH = Math.max(1, maxY - minY);
+      const rawMidX = (minX + maxX) * 0.5;
+      const rawMidY = (minY + maxY) * 0.5;
+
+      // Sleek vehicles/aircraft target ~50 cells long; compact cars ~45 cells; classic lab shapes keep native calibration scale
+      const isCompactVehicle =
+        presetId === 'civic' || presetId === 'nascar' || presetId === 'corvette' || presetId === 'jeep';
+      const targetMaxW = isClassicLabShape ? 42 : isCompactVehicle ? 46 : 52;
+      const targetMaxH = isClassicLabShape ? 26 : 21;
+      const normScale = isClassicLabShape
+        ? Math.min(1.0, targetMaxW / rawW, targetMaxH / rawH)
+        : Math.min(targetMaxW / rawW, targetMaxH / rawH);
+
+      const targetCenterX = this.nx * 0.455;
+      const targetCenterY = this.isGroundVehicleActive()
+        ? this.roadRowY - 2.0 - rawH * normScale * 0.5
+        : this.ny * 0.455;
+
+      const mapPt = (pt: Point2D): Point2D => ({
+        x: targetCenterX + (pt.x - rawMidX) * normScale,
+        y: targetCenterY + (pt.y - rawMidY) * normScale,
+      });
+
+      this.baseBodyPolygons = this.baseBodyPolygons.map((poly) => poly.map(mapPt));
+      this.baseAccentPolygons = this.baseAccentPolygons.map((poly) => poly.map(mapPt));
+      this.baseWheels = this.baseWheels.map((w) => {
+        const c = mapPt({ x: w.x, y: w.y });
+        return { x: c.x, y: c.y, r: w.r * normScale };
+      });
+
+      this.baseSolid.fill(0);
+      for (const poly of this.baseBodyPolygons) {
+        this.rasterizeBasePolygon(poly);
+      }
+    }
+
     this.rebuildTransformedSolid();
     this.resetFlow();
   }
@@ -1023,13 +1512,13 @@ export class WindTunnel2DSolver {
 
     const srcW = maxX - minX + 1;
     const srcH = maxY - minY + 1;
-    const maxTargetW = this.nx * 0.36;
-    const maxTargetH = this.ny * 0.44;
+    const maxTargetW = this.nx * 0.30;
+    const maxTargetH = this.ny * 0.36;
     const scale = Math.min(maxTargetW / srcW, maxTargetH / srcH);
     const dstW = Math.max(6, Math.round(srcW * scale));
     const dstH = Math.max(6, Math.round(srcH * scale));
-    const offsetX = Math.round(this.nx * 0.35 - dstW * 0.5);
-    const offsetY = Math.round(this.ny * 0.52 - dstH * 0.5);
+    const offsetX = Math.round(this.nx * 0.455 - dstW * 0.5);
+    const offsetY = Math.round(this.ny * 0.455 - dstH * 0.5);
 
     this.baseSolid.fill(0);
     this.pitchDeg = 0;
@@ -1252,6 +1741,29 @@ export class WindTunnel2DSolver {
               // Rear diffuser upsweep draws underbody air upward into the rear wake
               v[idx] -= venturiBoost * 0.08;
             }
+          }
+        }
+      }
+    }
+
+    // 3c. Wind-Speed-Coupled Coanda Surface Adherence + Underbody Kolong Channel Continuity
+    // Faster wind pulls flow layers closer to curved top/bottom contours and pushes cleanly through underbody gaps!
+    if (this.solidCount > 12) {
+      const speedAdhesion = 0.035 + Math.pow((clampedV - 5) / 95, 1.15) * 0.14;
+      for (let y = 2; y < activeNy - 2; y++) {
+        const row = y * nx;
+        for (let x = Math.max(3, this.obsMinX - 2); x <= Math.min(nx - 4, this.obsMaxX + 4); x++) {
+          const i = row + x;
+          if (solid[i]) continue;
+          // Fluid cell right above top contour -> pull gently downward onto surface (Coanda adhesion)
+          if (solid[i + nx] || (y + 2 < activeNy && solid[i + 2 * nx])) {
+            v[i] += speedAdhesion * 0.48;
+            u[i] = Math.min(2.25, u[i] + speedAdhesion * 0.36);
+          }
+          // Fluid cell right below underbody contour (kolong) -> channel air smoothly underneath!
+          if (solid[i - nx] || (y > 2 && solid[i - 2 * nx])) {
+            u[i] = Math.min(2.25, u[i] + speedAdhesion * 0.62);
+            v[i] -= speedAdhesion * 0.24;
           }
         }
       }
@@ -1508,7 +2020,7 @@ export class WindTunnel2DSolver {
 
     const presetMeta =
       this.activePreset !== 'custom' && this.activePreset !== 'image'
-        ? PRESET_2D_LIST.find((m) => m.id === this.activePreset)
+        ? ALL_2D_PRESETS.find((m) => m.id === this.activePreset)
         : null;
 
     const geomCd = Math.max(0.06, Math.min(1.35, 0.92 / Math.pow(fineness, 0.72)));
@@ -1521,7 +2033,17 @@ export class WindTunnel2DSolver {
     const baseCd = presetMeta
       ? presetMeta.referenceCd * 0.65 + gridCd * 0.35
       : geomCd * 0.55 + gridCd * 0.45;
-    const cd = Math.max(0.03, Math.min(1.65, baseCd + pitchDragPenalty + groundEffect * 0.05));
+    const flippedPenalty =
+      this.isFlippedX && (this.activePreset === 'streamlined' || this.activePreset === 'cone' || this.activePreset === 'naca0012')
+        ? 0.24
+        : 0;
+    const cd = Math.max(
+      0.03,
+      Math.min(
+        1.65,
+        (baseCd + pitchDragPenalty + groundEffect * 0.05 + flippedPenalty) * this.materialSkinFrictionFactor
+      )
+    );
 
     const gridCl = (pLiftSum / Math.max(8, widthCells)) * 2.1;
     const pitchCl = Math.sin(2 * pitchRad) * (fineness > 1.8 ? 1.35 : 0.62);
@@ -1530,9 +2052,12 @@ export class WindTunnel2DSolver {
     const groundEffectClDelta = -groundEffect * (this.activePreset === 'f1' ? 1.25 : 0.65);
     const cl = Math.max(-3.4, Math.min(2.4, baseCl + pitchCl + gridCl * 0.3 + groundEffectClDelta));
 
-    const frontalAreaM2 = presetMeta
-      ? presetMeta.frontalAreaM2
-      : Math.max(0.25, (heightCells / 22) * 2.15);
+    const areaScale = this.objectScale * this.objectScale;
+    const frontalAreaM2 = Number(
+      (
+        (presetMeta ? presetMeta.frontalAreaM2 : Math.max(0.25, (heightCells / 22) * 2.15)) * areaScale
+      ).toFixed(4)
+    );
     const dragForceN = qPa * frontalAreaM2 * cd;
     const liftForceN = qPa * frontalAreaM2 * cl;
     const reynolds = (vMs * this.characteristicLengthM) / nu;

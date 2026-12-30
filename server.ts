@@ -37,6 +37,7 @@ import {
   setAdminSessionCookie,
   verifyAdminSessionToken,
 } from './server/adminConsole';
+import { runTinkeringAgent, TinkeringAgentError } from './server/tinkeringAgent';
 
 const __appRoot = path.dirname(fileURLToPath(import.meta.url));
 dotenv.config({ path: path.resolve(__appRoot, '.env') });
@@ -167,6 +168,30 @@ app.post('/api/ai/study-case/rubric-guide', (req, res) => {
     expectedAnswerOutline: stored.expectedAnswerOutline,
     learningExplanation: stored.learningExplanation,
   });
+});
+
+// ==================== TINKERING LAB AI CODING & CIRCUIT AGENT ====================
+
+app.post('/api/ai/tinkering-agent', async (req, res) => {
+  try {
+    const { prompt, components, wires, code, checks, serialLogs } = req.body || {};
+    const proposal = await runTinkeringAgent({
+      prompt,
+      components: Array.isArray(components) ? components : [],
+      wires: Array.isArray(wires) ? wires : [],
+      code: typeof code === 'string' ? code : '',
+      checks: Array.isArray(checks) ? checks : [],
+      serialLogs: Array.isArray(serialLogs) ? serialLogs : [],
+    });
+    res.json({ proposal });
+  } catch (err: any) {
+    const status = err instanceof TinkeringAgentError ? err.status : 500;
+    const code = err instanceof TinkeringAgentError ? err.code : 'TINKERING_AGENT_FAILED';
+    res.status(status).json({
+      error: err?.message || 'AI Tinkering Agent gagal memproses permintaan.',
+      code,
+    });
+  }
 });
 
 // ==================== ADMIN AUTHENTICATION & CONSOLE ====================

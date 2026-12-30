@@ -10,6 +10,7 @@ import {
   Wind,
 } from 'lucide-react';
 import { PRESET_3D_LIST, Preset3DId } from './windTunnel3DModels';
+import { CARBON_FIBER_UI_STYLE } from './windTunnelMaterials';
 
 // ---------------------------------------------------------------------------
 // PURE AERODYNAMICS CALCULATOR ENGINE (Exported for Unit Testing)
@@ -139,7 +140,7 @@ const AirfoilPressureDiagram: React.FC = () => {
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
           <div className="text-xs font-display font-bold text-[#F4F1EA]">
-            1. Diagram Distribusi Tekanan Airfoil (C_p), Coandă &amp; Downwash
+            1. Diagram Distribusi Tekanan Airfoil (C<sub>p</sub>), Coandă &amp; Downwash
           </div>
           <div className="text-[11px] text-[#94A3B8]">
             Geser sudut serang (α) untuk melihat tekanan hisap biru di punggung atas, tekanan tinggi merah di bawah, dan separasi stall (&gt;14°).
@@ -305,16 +306,16 @@ const AirfoilPressureDiagram: React.FC = () => {
         {/* Net Lift Vector & Newton 3rd Law Downwash Vector */}
         <line x1="295" y1="95" x2="295" y2={95 - 52 * liftStrength} stroke="#34D399" strokeWidth="3" markerEnd="url(#arrowGreen)" />
         <text x="304" y="46" fill="#34D399" fontSize="11" fontWeight="700" fontFamily="monospace">
-          F_Lift (Reaksi ke Atas)
+          F Lift (Reaksi ke Atas)
         </text>
 
-        <text x="115" y="28" fill="#7DD3FC" fontSize="10.5" fontWeight="700" fontFamily="monospace">
-          Tekanan Rendah (C_p &lt; 0) · v Tinggi
+        <text x="24" y="28" fill="#7DD3FC" fontSize="10.5" fontWeight="700" fontFamily="monospace">
+          Tekanan Rendah (Cp &lt; 0) · v Tinggi
         </text>
-        <text x="115" y="214" fill="#FDA4AF" fontSize="10.5" fontWeight="700" fontFamily="monospace">
-          Tekanan Tinggi (C_p &gt; 0) · Stagnasi &amp; Kompresi
+        <text x="24" y="214" fill="#FDA4AF" fontSize="10.5" fontWeight="700" fontFamily="monospace">
+          Tekanan Tinggi (Cp &gt; 0) · Stagnasi &amp; Kompresi
         </text>
-        <text x="530" y="196" textAnchor="middle" fill="#38BDF8" fontSize="10.5" fontWeight="700" fontFamily="monospace">
+        <text x="612" y="214" textAnchor="end" fill="#38BDF8" fontSize="10.5" fontWeight="700" fontFamily="monospace">
           Downwash (Aksi Newton III ↓)
         </text>
       </svg>
@@ -432,67 +433,67 @@ const DragPolarAndPresetChart: React.FC = () => {
   return (
     <div className="grid grid-cols-1 xl:grid-cols-12 gap-4">
       {/* Drag Polar Curve */}
-      <div className="xl:col-span-5 rounded-xl bg-slate-950/80 border border-white/10 p-3.5 space-y-2">
+      <div className="xl:col-span-5 rounded-xl bg-slate-950/85 border border-white/10 p-3.5 space-y-2">
         <div className="text-xs font-display font-bold text-[#F4F1EA]">
-          3. Grafik Drag Polar (C_L vs C_D) &amp; Sudut Stall
+          3. Grafik Drag Polar (C<sub>L</sub> vs C<sub>D</sub>) &amp; Sudut Stall
         </div>
         <p className="text-[11px] text-[#94A3B8]">
           Menunjukkan rasio efisiensi aerodinamika (L/D maks) hingga batas kritis sudut stall (α ≈ 15°).
         </p>
-        <svg viewBox="0 0 368 205" className="w-full h-auto rounded-lg bg-[#060A14] border border-white/8">
+        <svg viewBox="0 0 380 210" className="w-full h-auto rounded-lg bg-[#060A14] border border-white/8">
           {/* Grid */}
           {[45, 85, 125, 165].map((y) => (
-            <line key={`gh-${y}`} x1="42" y1={y} x2="352" y2={y} stroke="#1E293B" strokeWidth="1" />
+            <line key={`gh-${y}`} x1="46" y1={y} x2="362" y2={y} stroke="#1E293B" strokeWidth="1" />
           ))}
-          {[100, 160, 220, 280, 340].map((x) => (
+          {[104, 166, 228, 290, 352].map((x) => (
             <line key={`gv-${x}`} x1={x} y1="22" x2={x} y2="176" stroke="#1E293B" strokeWidth="1" />
           ))}
           {/* Axes */}
-          <line x1="42" y1="176" x2="354" y2="176" stroke="#94A3B8" strokeWidth="1.5" />
-          <line x1="42" y1="20" x2="42" y2="176" stroke="#94A3B8" strokeWidth="1.5" />
-          <text x="18" y="30" fill="#7DD3FC" fontSize="11" fontWeight="700" fontFamily="monospace">C_L</text>
-          <text x="332" y="194" fill="#FBBF24" fontSize="11" fontWeight="700" fontFamily="monospace">C_D</text>
+          <line x1="46" y1="176" x2="364" y2="176" stroke="#94A3B8" strokeWidth="1.5" />
+          <line x1="46" y1="20" x2="46" y2="176" stroke="#94A3B8" strokeWidth="1.5" />
+          <text x="20" y="30" fill="#7DD3FC" fontSize="11" fontWeight="700" fontFamily="monospace">CL</text>
+          <text x="344" y="196" fill="#FBBF24" fontSize="11" fontWeight="700" fontFamily="monospace">CD</text>
 
-          {/* Parabolic Drag Polar C_D = C_D0 + k * C_L^2 up to Stall, then sharp drop */}
+          {/* Parabolic Drag Polar CD = CD0 + k * CL^2 up to Stall, then sharp drop */}
           <path
-            d="M 78 164 C 66 136, 72 95, 114 62 C 148 38, 186 34, 210 44 C 232 54, 256 84, 284 114"
+            d="M 82 164 C 70 136, 76 95, 118 62 C 152 38, 190 34, 214 44 C 236 54, 260 84, 288 114"
             fill="none"
             stroke="#38BDF8"
             strokeWidth="2.8"
           />
 
           {/* Tangent line from origin for Max L/D */}
-          <line x1="42" y1="176" x2="140" y2="42" stroke="#34D399" strokeWidth="1.4" strokeDasharray="4 3" />
-          <circle cx="114" cy="62" r="4.5" fill="#34D399" />
-          <text x="122" y="66" fill="#34D399" fontSize="9.5" fontWeight="700" fontFamily="monospace">
-            (L/D)_max · α ≈ 6°
+          <line x1="46" y1="176" x2="144" y2="42" stroke="#34D399" strokeWidth="1.4" strokeDasharray="4 3" />
+          <circle cx="118" cy="62" r="4.5" fill="#34D399" />
+          <text x="128" y="66" fill="#34D399" fontSize="9.5" fontWeight="700" fontFamily="monospace">
+            (L/D) max · α ≈ 6°
           </text>
 
           {/* Stall peak */}
-          <circle cx="204" cy="41" r="5" fill="#FB7185" />
-          <text x="204" y="29" textAnchor="middle" fill="#FB7185" fontSize="9.5" fontWeight="700" fontFamily="monospace">
+          <circle cx="208" cy="41" r="5" fill="#FB7185" />
+          <text x="208" y="29" textAnchor="middle" fill="#FB7185" fontSize="9.5" fontWeight="700" fontFamily="monospace">
             STALL (α ≈ 15°)
           </text>
 
           {/* Post-stall label with generous right padding */}
-          <text x="352" y="132" textAnchor="end" fill="#FDA4AF" fontSize="9.5" fontFamily="monospace">
+          <text x="360" y="134" textAnchor="end" fill="#FDA4AF" fontSize="9.5" fontFamily="monospace">
             Lift anjlok, Drag naik
           </text>
 
           {/* Min Drag point */}
-          <circle cx="71" cy="136" r="4" fill="#FBBF24" />
-          <text x="79" y="140" fill="#FBBF24" fontSize="9" fontFamily="monospace">C_D0 (Min Drag)</text>
+          <circle cx="75" cy="136" r="4" fill="#FBBF24" />
+          <text x="84" y="140" fill="#FBBF24" fontSize="9" fontFamily="monospace">CD0 (Min Drag)</text>
         </svg>
       </div>
 
       {/* 8-Preset Cd Comparison Bar Chart */}
-      <div className="xl:col-span-7 rounded-xl bg-slate-950/80 border border-white/10 p-3.5 space-y-2.5">
+      <div className="xl:col-span-7 rounded-xl bg-slate-950/85 border border-white/10 p-3.5 space-y-2.5">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="text-xs font-display font-bold text-[#F4F1EA]">
-            Perbandingan Koefisien Drag (C_d) &amp; Gaya Angkat/Downforce (C_L) 8 Preset
+            Perbandingan Koefisien Drag (C<sub>d</sub>) &amp; Gaya Angkat/Downforce (C<sub>L</sub>) 8 Model 3D
           </div>
           <span className="text-[10.5px] font-mono text-[#94A3B8]">
-            Urutan dari paling licin (streamlined) → High Downforce
+            Streamlined → Bluff Body / High Downforce
           </span>
         </div>
 
@@ -504,7 +505,7 @@ const DragPolarAndPresetChart: React.FC = () => {
                 ? '#22D3EE'
                 : p.baseCd < 0.38
                 ? '#38BDF8'
-                : p.baseCd < 0.55
+                : p.baseCd < 0.58
                 ? '#F59E0B'
                 : '#FB7185';
             return (
@@ -518,10 +519,10 @@ const DragPolarAndPresetChart: React.FC = () => {
                   </div>
                   <div className="flex items-center gap-3 font-mono text-[11px] tabular-nums shrink-0">
                     <span className="text-[#94A3B8]">
-                      C_L {p.baseCl > 0 ? `+${p.baseCl.toFixed(2)}` : p.baseCl.toFixed(2)}
+                      C<sub>L</sub> {p.baseCl > 0 ? `+${p.baseCl.toFixed(2)}` : p.baseCl.toFixed(2)}
                     </span>
                     <span className="font-bold w-16 text-right" style={{ color: barColor }}>
-                      C_d {p.baseCd.toFixed(3)}
+                      C<sub>d</sub> {p.baseCd.toFixed(3)}
                     </span>
                   </div>
                 </div>
@@ -579,7 +580,10 @@ const AerodynamicsCalculatorPanel: React.FC = () => {
   );
 
   return (
-    <div className="rounded-xl bg-slate-900/75 border border-cyan-400/25 p-4 space-y-4">
+    <div
+      className="rounded-xl bg-slate-900/80 border border-cyan-400/25 p-4 space-y-4"
+      style={CARBON_FIBER_UI_STYLE}
+    >
       <div className="flex flex-wrap items-center justify-between gap-2 pb-2.5 border-b border-white/10">
         <div className="space-y-0.5">
           <div className="flex items-center gap-2 text-sm font-display font-bold text-[#F4F1EA]">
@@ -667,7 +671,7 @@ const AerodynamicsCalculatorPanel: React.FC = () => {
           />
         </label>
         <label className="space-y-1">
-          <span className="block text-[10.5px] font-mono text-[#94A3B8]">Koef. Drag C_d</span>
+          <span className="block text-[10.5px] font-mono text-[#94A3B8]">Koef. Drag C<sub>d</sub></span>
           <input
             type="number"
             min={0}
@@ -682,7 +686,7 @@ const AerodynamicsCalculatorPanel: React.FC = () => {
           />
         </label>
         <label className="space-y-1">
-          <span className="block text-[10.5px] font-mono text-[#94A3B8]">Koef. Lift C_L</span>
+          <span className="block text-[10.5px] font-mono text-[#94A3B8]">Koef. Lift C<sub>L</sub></span>
           <input
             type="number"
             min={-5}
@@ -741,7 +745,7 @@ const AerodynamicsCalculatorPanel: React.FC = () => {
           <div className="text-[10px] text-[#64748B]">{Math.round(result.dynamicPressurePa).toLocaleString('id-ID')} Pa</div>
         </div>
         <div className="rounded-xl bg-slate-950/85 border border-white/10 p-3">
-          <div className="text-[10.5px] text-[#94A3B8]">Gaya Hambat (F_D)</div>
+          <div className="text-[10.5px] text-[#94A3B8]">Gaya Hambat (F<sub>D</sub>)</div>
           <div className="mt-1 text-base font-bold text-[#FB7185]">
             {Math.round(result.dragForceN).toLocaleString('id-ID')} N
           </div>
@@ -749,7 +753,11 @@ const AerodynamicsCalculatorPanel: React.FC = () => {
         </div>
         <div className="rounded-xl bg-slate-950/85 border border-white/10 p-3">
           <div className="text-[10.5px] text-[#94A3B8]">
-            {result.isDownforce ? 'Downforce (F_L)' : 'Gaya Angkat (F_L)'}
+            {result.isDownforce ? (
+              <>Downforce (F<sub>L</sub>)</>
+            ) : (
+              <>Gaya Angkat (F<sub>L</sub>)</>
+            )}
           </div>
           <div
             className={`mt-1 text-base font-bold ${
@@ -832,8 +840,8 @@ export const AerodynamicsTheorySection: React.FC = () => {
           </p>
           <p className="text-xs text-[#CBD5E1] leading-relaxed">
             Gaya angkat (Lift) sejati lahir dari kesatuan tiga mekanisme fisika yang saling tak terpisahkan:
-            <strong className="text-[#38BDF8]"> (1) Prinsip Bernoulli</strong> (percepatan lokal menurunkan tekanan statis C_p &lt; 0 di atas sayap),
-            <strong className="text-[#22D3EE]"> (2) Efek Coandă</strong> (aliran fluida cenderung melekat mengikuti kontur lengkung permukaan), dan
+            <strong className="text-[#38BDF8]"> (1) Prinsip Bernoulli</strong> (percepatan lokal menurunkan tekanan statis C<sub>p</sub> &lt; 0 di atas sayap),
+            <strong className="text-[#22D3EE]"> (2) Efek Coandă</strong> (aliran fluida melekat mengikuti kontur lengkung permukaan &amp; kolong), dan
             <strong className="text-[#34D399]"> (3) Hukum III Newton</strong> (sayap membelokkan massa udara ke bawah / <em>downwash</em>, sehingga udara mendorong sayap ke atas).
           </p>
         </div>
@@ -842,19 +850,19 @@ export const AerodynamicsTheorySection: React.FC = () => {
           <div className="rounded-xl bg-slate-950/75 border border-white/10 p-3.5 space-y-1.5">
             <div className="flex items-center gap-1.5 text-xs font-display font-bold text-[#38BDF8]">
               <Layers className="w-3.5 h-3.5" />
-              <span>Boundary Layer &amp; Separasi</span>
+              <span>Boundary Layer &amp; Kekasaran</span>
             </div>
             <p className="text-[11.5px] text-[#CBD5E1] leading-relaxed">
-              Tepat di permukaan padat, kecepatan udara nol (<em>no-slip</em>). Pada gradien tekanan balik tajam, lapisan batas terlepas menghasilkan pusaran wake bertekanan rendah (sumber utama <strong>Pressure Drag</strong>).
+              Tepat di permukaan padat, kecepatan udara nol (<em>no-slip</em>). Kekasaran material (<strong>Carbon Fiber</strong> vs <strong>Plain Clay</strong>) memengaruhi gesekan kulit &amp; titik separasi wake (<strong>Pressure Drag</strong>).
             </p>
           </div>
           <div className="rounded-xl bg-slate-950/75 border border-white/10 p-3.5 space-y-1.5">
             <div className="flex items-center gap-1.5 text-xs font-display font-bold text-[#60A5FA]">
               <Wind className="w-3.5 h-3.5" />
-              <span>Ground Effect (Venturi)</span>
+              <span>Ground Effect &amp; Aliran Kolong</span>
             </div>
             <p className="text-[11.5px] text-[#CBD5E1] leading-relaxed">
-              Pada F1, Le Mans LMH, dan GT3, celah sempit lantai–aspal bertindak seperti tabung Venturi: udara kolong dipercepat drastis sehingga tekanan anjlok (hisap biru C_p &lt; −1.5) menyedot mobil ke trek.
+              Pada F1 RB22, Alpine A424, dan Corvette GT3, celah sempit lantai–aspal bertindak seperti tabung Venturi: udara kolong dipercepat drastis sehingga tekanan anjlok (hisap biru C<sub>p</sub> &lt; −1.5) menyedot mobil ke trek.
             </p>
           </div>
           <div className="rounded-xl bg-slate-950/75 border border-white/10 p-3.5 space-y-1.5">
@@ -863,7 +871,7 @@ export const AerodynamicsTheorySection: React.FC = () => {
               <span>Supersonik &amp; Gelombang Kejut</span>
             </div>
             <p className="text-[11.5px] text-[#CBD5E1] leading-relaxed">
-              Saat Mach &gt; 1 (F-22 Raptor, Rudal Hipersonik, SpaceX), gangguan tekanan tidak lagi mampu mendahului objek sehingga menumpuk menjadi gelombang kejut miring (<em>oblique / bow shock</em>) dan pemanasan stagnasi.
+              Saat Mach &gt; 1 (F-22 Raptor &amp; SpaceX Falcon 9), gangguan tekanan menumpuk menjadi gelombang kejut miring (<em>oblique / bow shock</em>) dan pemanasan stagnasi di ujung hidung.
             </p>
           </div>
           <div className="rounded-xl bg-slate-950/75 border border-white/10 p-3.5 space-y-1.5">
@@ -872,7 +880,7 @@ export const AerodynamicsTheorySection: React.FC = () => {
               <span>Rujukan Kredibel</span>
             </div>
             <p className="text-[11.5px] text-[#CBD5E1] leading-relaxed">
-              Disusun merujuk <strong>NASA Glenn Beginner&apos;s Guide to Aerodynamics</strong>, <strong>J.D. Anderson (Fundamentals of Aerodynamics)</strong>, <strong>ANSYS/OpenFOAM CFD</strong>, <strong>Veritasium</strong>, dan materi fluida dinamis <strong>Ruangguru</strong>.
+              Disusun merujuk <strong>NASA Glenn Beginner&apos;s Guide to Aerodynamics</strong>, <strong>J.D. Anderson (Fundamentals of Aerodynamics)</strong>, <strong>ANSYS/OpenFOAM CFD</strong>, <strong>Veritasium</strong>, dan fluida dinamis <strong>Ruangguru</strong>.
             </p>
           </div>
         </div>
@@ -897,7 +905,7 @@ export const AerodynamicsTheorySection: React.FC = () => {
       <div className="flex items-center gap-2 text-[11px] text-[#94A3B8] pt-1">
         <Sparkles className="w-3.5 h-3.5 text-[#38BDF8] shrink-0" />
         <span>
-          Tips Eksperimen: Coba bandingkan nilai F_D dan F_L antara <strong>Formula 1</strong> (downforce tinggi) vs <strong>Honda Civic</strong> (efisiensi drag rendah) vs <strong>F-22 Raptor</strong> (profil siluman melayang bebas).
+          Tips Eksperimen: Bandingkan gaya F<sub>D</sub> dan aliran kolong antara <strong>F1 RB22</strong> (Venturi downforce tinggi), <strong>Jeep Rubicon</strong> (bluff body berkolong tinggi), <strong>Shinkansen</strong> (hidung aerodinamis), dan <strong>F-22 Raptor</strong> (dirgantara).
         </span>
       </div>
     </div>
